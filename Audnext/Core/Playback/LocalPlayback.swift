@@ -49,6 +49,7 @@ extension ReaderPlayer {
     book = saved.book
     let layout = try saved.book.checkedTimeline()
     timeline = layout
+    watchCompletion(entry.itemId, cached: copy.completionRevision)
     skip = skipStore?.local(entry.itemId, fallback: saved.skip) ?? saved.skip
     positionMs = saved.position.bookMs
     if saved.sync == nil { notice = "离线同步尚未就绪，本次仅保存本机位置。" }

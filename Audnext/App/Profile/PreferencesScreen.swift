@@ -66,6 +66,15 @@ struct PreferencesScreen: View {
             .font(.footnote).foregroundStyle(Color.muted)
         }
         Toggle("选集和书单自动连播", isOn: $settings.automaticNext)
+        Toggle("整书播完后标记已听完", isOn: $settings.markCompleted)
+          .onChange(of: settings.markCompleted) { _, enabled in
+            if !enabled {
+              if let item = reader.player.current?.itemId { reader.player.manualCompletion(item) }
+              do { try reader.progress.cancelFinishes() } catch { reader.message = ReaderError.message(error) }
+            } else if let item = reader.player.current?.itemId {
+              reader.player.watchCompletion(item)
+            }
+          }
         Toggle("封面手势", isOn: $settings.coverGestures)
         if settings.coverGestures {
           Text("双击封面左侧后退，右侧快进，中间播放或暂停。长按添加书签。")

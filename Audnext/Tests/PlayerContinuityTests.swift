@@ -418,3 +418,33 @@ private struct PlaybackRig {
   #expect(player.initialPosition(30_100, for: rig.episodes[0]) == 30_100)
   await player.shutDown()
 }
+
+@Test(arguments: ["whole", "lastSelection", "disabled", "earlyStop"])
+@MainActor func onlyTheEndOfAnEntireBookMayScheduleCompletion(scenario: String) async throws {
+  let rig = try PlaybackRig()
+  let suite = ReaderID().description
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { rig.clean(); defaults.removePersistentDomain(forName: suite) }
+  let player = rig.player
+  let settings = ReaderSettings(scope: "finish", store: defaults)
+  settings.markCompleted = scenario != "disabled"
+  player.settings = settings
+  player.progress.connected = false
+  let request = scenario == "lastSelection" ? rig.episodes[1] : rig.whole
+  player.play(request)
+  await player.operation?.value
+  if scenario == "earlyStop" {
+    rig.output.tick(12_000)
+    player.stop()
+  } else {
+    if scenario != "lastSelection" {
+      player.seek(61_000)
+      await player.operation?.value
+    }
+    rig.output.tick(90_000)
+  }
+  await player.operation?.value
+  #expect(player.state == .idle)
+  #expect(player.progress.pendingFinishes == (scenario == "whole" ? 1 : 0))
+  await player.shutDown()
+}

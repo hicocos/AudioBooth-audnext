@@ -12,6 +12,7 @@ struct SyncScreen: View {
     List {
       Section {
         LabeledContent("待同步事件", value: "\(queue.pending) 条")
+        if queue.pendingFinishes > 0 { LabeledContent("待确认听完标记", value: "\(queue.pendingFinishes) 本") }
         if reader.skips.pending > 0 {
           LabeledContent("待同步片头片尾", value: "\(reader.skips.pending) 本")
           if let issue = reader.skips.problem { StatusLine(issue) }
@@ -68,6 +69,10 @@ struct SyncScreen: View {
               Text(branch.title).font(.headline)
               Text("\(ListeningTime.clock(branch.last.bookMs)) · \(branch.events.count) 条未确认")
                 .font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+              if branch.completion != nil {
+                Label("进度确认后将核对整书听完状态", systemImage: "checkmark.circle")
+                  .font(.caption).foregroundStyle(Color.muted)
+              }
               if branch.archived {
                 Text("同步期限已过，记录保留在本机。").font(.caption).foregroundStyle(Color.rust)
               } else if let conflict = branch.conflict, reader.online {

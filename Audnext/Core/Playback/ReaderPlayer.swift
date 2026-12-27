@@ -98,6 +98,8 @@ final class ReaderPlayer {
   @ObservationIgnored var hasRecorded = false
   @ObservationIgnored var opening = false
   @ObservationIgnored var pausedSeek: Position?
+  @ObservationIgnored var completionProbe: Task<Void, Never>?
+  @ObservationIgnored var completionRevision: Int64?
   @ObservationIgnored var pausedSince: ContinuousClock.Instant?
   @ObservationIgnored var lastNowPlayingSecond: Int64 = -1
   @ObservationIgnored var generation = ReaderID()
@@ -292,6 +294,7 @@ final class ReaderPlayer {
     book = detail
     timeline = layout
     positionMs = requested ?? range.lowerBound
+    watchCompletion(entry.itemId)
     async let settings = fetchSkip(entry.itemId)
 
     // With a single slot, the release has completed before reaching here.
@@ -369,6 +372,9 @@ final class ReaderPlayer {
       record(.stop)
       if let lease = syncLease { progress.schedule(lease.branchId) }
     }
+    completionProbe?.cancel()
+    completionProbe = nil
+    completionRevision = nil
     hasRecorded = false
     waitingForConnection = false
     opening = false

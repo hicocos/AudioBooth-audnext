@@ -3,6 +3,11 @@ import Foundation
 /// One file per playback branch. The submitted bytes stay frozen while the
 /// player appends later events, even across app upgrades and process death.
 struct ProgressBranch: Codable, Sendable {
+  struct Finish: Codable, Equatable, Sendable {
+    let key: ReaderID
+    let position: Position
+    let expectedRevision: Int64
+  }
   static let suffix = ".progress.json"
   let lease: PlaybackLease
   let title: String
@@ -17,9 +22,11 @@ struct ProgressBranch: Codable, Sendable {
   private(set) var archived = false
   private(set) var finished = false
   private(set) var updatedAt = Date()
+  var completion: Finish?
   var id: ReaderID { lease.branchId }
   var file: String { id.description + Self.suffix }
-  var done: Bool { finished && events.isEmpty && conflict == nil }
+  var pending: Bool { !events.isEmpty || conflict != nil || completion != nil }
+  var done: Bool { finished && !pending }
 
   init(lease: PlaybackLease, title: String, offline: Bool = false) {
     self.offline = offline
@@ -89,6 +96,11 @@ struct ProgressBranch: Codable, Sendable {
   }
 
   func validate(device: ReaderID) throws {
+    if let completion {
+      guard completion.position == last, completion.position.bookMs > 0, !completion.key.isEmpty,
+        (0...9_007_199_254_740_991).contains(completion.expectedRevision)
+      else { throw ReaderError.progress }
+    }
     guard !id.isEmpty, lease.deviceId == device, base >= 0, next > Int64(events.count),
       next <= 9_007_199_254_740_991, last.mediaVersionId == lease.mediaVersionId
     else { throw ReaderError.progress }
@@ -112,7 +124,7 @@ struct ProgressBranch: Codable, Sendable {
   }
 
   mutating func finish() { finished = true }
-  mutating func archive() { archived = true }
+  mutating func archive() { archived = true; completion = nil }
 
   mutating func prepare(limit: Int) throws -> (Batch, Data) {
     guard !archived, conflict == nil, !events.isEmpty else { throw ReaderError.progress }
@@ -142,7 +154,7 @@ struct ProgressBranch: Codable, Sendable {
     events.removeFirst(submitted.events.count)
     if let revision = receipt.nextBaseRevision { base = revision }
     conflict = receipt.conflictId
-    if receipt.outcome == .historyOnly { mode = .historyOnly }
+    if receipt.outcome == .historyOnly { mode = .historyOnly; completion = nil }
   }
 
   mutating func resolve(_ resolution: Resolution) throws {
@@ -150,6 +162,7 @@ struct ProgressBranch: Codable, Sendable {
       resolution.progress.itemId == lease.itemId
     else { throw ReaderError.progress }
     mode = resolution.branchMode
+    if mode != .progress { completion = nil }
     base = resolution.nextBaseRevision
     conflict = nil
   }

@@ -35,6 +35,7 @@ final class ReaderSettings {
   var lastTimerMinutes: Int { didSet { store.set(lastTimerMinutes, forKey: key + "lastTimerMinutes") } }
   var fadeSeconds: Int { didSet { store.set(fadeSeconds, forKey: key + "fadeSeconds") } }
   var rememberBedtime: Bool { didSet { store.set(rememberBedtime, forKey: key + "rememberBedtime") } }
+  var markCompleted: Bool { didSet { store.set(markCompleted, forKey: key + "markCompleted") } }
   var automaticNext: Bool { didSet { store.set(automaticNext, forKey: key + "automaticNext") } }
   var coverGestures: Bool { didSet { store.set(coverGestures, forKey: key + "coverGestures") } }
   var showRemaining: Bool { didSet { store.set(showRemaining, forKey: key + "showRemaining") } }
@@ -86,6 +87,7 @@ final class ReaderSettings {
     lastTimerMinutes = (1...360).contains(timer) ? timer : 30
     fadeSeconds = Self.fadeOptions.contains(fade) ? fade : 0
     rememberBedtime = store.object(forKey: key + "rememberBedtime") as? Bool ?? true
+    markCompleted = store.object(forKey: key + "markCompleted") as? Bool ?? true
     automaticNext = store.object(forKey: key + "automaticNext") as? Bool ?? true
     coverGestures = store.object(forKey: key + "coverGestures") as? Bool ?? true
     showRemaining = store.object(forKey: key + "showRemaining") as? Bool ?? true

@@ -118,16 +118,24 @@ extension ReaderAPI {
 
   func completion(_ item: ReaderID) async throws -> Completion {
     let result: Completion = try await get("items/\(item)/completion")
-    guard result.itemId == item else { throw ReaderError.invalidResponse }
+    guard result.itemId == item, (0...9_007_199_254_740_991).contains(result.revision) else {
+      throw ReaderError.invalidResponse
+    }
     return result
   }
 
-  func toggleCompletion(_ current: Completion) async throws -> Completion {
+  func toggleCompletion(_ current: Completion, key: ReaderID = ReaderID()) async throws -> Completion {
     struct Change: Encodable {
       let expectedRevision: Int64
       let completed: Bool
     }
     let body = try Wire.encode(Change(expectedRevision: current.revision, completed: !current.completed))
-    return try await idempotent(Request(.put, "items/\(current.itemId)/completion", body: body, key: ReaderID()))
+    let result: Completion = try await idempotent(
+      Request(.put, "items/\(current.itemId)/completion", body: body, key: key)
+    )
+    guard result.itemId == current.itemId, result.completed != current.completed,
+      result.revision > current.revision
+    else { throw ReaderError.invalidResponse }
+    return result
   }
 }

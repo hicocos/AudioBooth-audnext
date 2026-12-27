@@ -1,6 +1,27 @@
 import Foundation
 
 extension ReaderPlayer {
+  func watchCompletion(_ item: ReaderID, cached: Int64? = nil) {
+    guard settings?.markCompleted == true, current?.selection == nil else { return }
+    // An unknown baseline can only update revision zero, never undo an
+    // explicit choice made on another device.
+    completionRevision = progress.completions[item]?.revision ?? cached ?? 0
+    guard networkAvailable else { return }
+    completionProbe = Task { [weak self, api] in
+      guard let value = try? await api.completion(item), !Task.isCancelled,
+        let self, current?.itemId == item, completionRevision != nil
+      else { return }
+      progress.observeCompletion(value)
+      completionRevision = value.completed ? nil : value.revision
+    }
+  }
+
+  func manualCompletion(_ item: ReaderID) {
+    guard current?.itemId == item else { return }
+    completionProbe?.cancel()
+    completionRevision = nil
+  }
+
   func receive(_ event: AudioEvent, id: ReaderID) {
     guard outputId == id, let slice else { return }
     switch event {
@@ -87,14 +108,19 @@ extension ReaderPlayer {
     var queued = false
     if let lease = syncLease, offline == nil || lease.syncDeadlineAt > Date() {
       do {
+        let atBookEnd =
+          settings?.markCompleted == true && current?.selection == nil
+          && (action == .stop || action == .pause) && position.bookMs == timeline.durationMs
         try progress.record(
           action,
           at: position,
           listenedMs: listenedMs,
           lease: lease,
           title: book.title,
-          offline: offline != nil
+          offline: offline != nil,
+          finishWithRevision: atBookEnd ? completionRevision : nil
         )
+        if atBookEnd { completionRevision = nil }
         queued = true
         if action == .listen || action == .seek { progress.schedule(lease.branchId) }
       } catch {

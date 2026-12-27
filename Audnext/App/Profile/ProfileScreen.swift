@@ -119,7 +119,8 @@ struct ProfileScreen: View {
     if reader.progress.damaged || reader.bookmarks.damaged || reader.skips.damaged { return "有记录需检查" }
     if reader.progress.conflicts > 0 { return "\(reader.progress.conflicts) 项冲突" }
     if reader.progress.syncing { return "正在同步" }
-    let count = reader.progress.pending + reader.bookmarks.pending.count + reader.skips.pending
+    let count =
+      reader.progress.pending + reader.progress.pendingFinishes + reader.bookmarks.pending.count + reader.skips.pending
     if count > 0 { return "\(count) 条待同步" }
     return "已同步"
   }

@@ -633,6 +633,13 @@ final class Downloads {
 
 extension Downloads {
   private func cacheCompanions(_ copy: OfflineBook) async {
+    if let status = try? await api.completion(copy.book.id), !Task.isCancelled,
+      var current = books[copy.id], current.valid
+    {
+      current.completionRevision = status.revision
+      try? store(current)
+      progress.observeCompletion(status)
+    }
     if let cover = copy.book.cover, let data = try? await api.cover(cover, size: 480),
       data.count <= 2 * 1024 * 1024, !Task.isCancelled
     {

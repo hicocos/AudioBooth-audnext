@@ -84,6 +84,12 @@ final class ReaderContext {
       if result == .saved || result == .conflict { downloads.cacheSkipSettings(value) }
       if result == .conflict || result == .local { message = result?.message }
     }
+    progress.completed = { [weak self] _ in
+      guard let self, active else { return }
+      library.changes += 1
+      if online { Task { [weak self] in await self?.library.reloadHome(force: true) } }
+    }
+    if !settings.markCompleted { try? progress.cancelFinishes() }
     player.journal = journal
     player.settings = settings
     player.loadBedtime(from: files)

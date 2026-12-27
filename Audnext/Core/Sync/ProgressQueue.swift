@@ -13,6 +13,9 @@ final class ProgressQueue {
   private(set) var unsaved: Set<ReaderID> = []
   private(set) var problems: [ReaderID: String] = [:]
   private(set) var lastSaved: Date?
+  private(set) var completions: [ReaderID: Completion] = [:]
+  @ObservationIgnored var completed: (@MainActor (Completion) -> Void)?
+  var pendingFinishes: Int { branches.values.filter { $0.completion != nil }.count }
   private var running: [ReaderID: Task<Void, Never>] = [:]
   @ObservationIgnored private var retries: [ReaderID: Task<Void, Never>] = [:]
   @ObservationIgnored private var failures: [ReaderID: Int] = [:]
@@ -24,7 +27,7 @@ final class ProgressQueue {
   var conflicts: Int { branches.values.filter { $0.conflict != nil }.count }
   var syncing: Bool { !running.isEmpty }
   var pendingBranches: [ProgressBranch] {
-    branches.values.filter { !$0.events.isEmpty || $0.conflict != nil }.sorted { $0.updatedAt > $1.updatedAt }
+    branches.values.filter(\.pending).sorted { $0.updatedAt > $1.updatedAt }
   }
 
   init(api: ReaderAPI, files: DeviceFiles) throws {
@@ -62,12 +65,22 @@ final class ProgressQueue {
     listenedMs: Int64? = nil,
     lease: PlaybackLease,
     title: String,
-    offline: Bool = false
+    offline: Bool = false,
+    finishWithRevision revision: Int64? = nil
   ) throws {
     guard api.identity.deviceId == lease.deviceId else { throw ReaderError.invalidSession }
+    if action == .play || action == .seek {
+      try cancelFinishes(item: lease.itemId)
+    }
     var branch = branches[lease.branchId] ?? ProgressBranch(lease: lease, title: title, offline: offline)
     guard branch.offline == offline, branch.lease.matches(lease) else { throw ReaderError.progress }
     try branch.append(action, position: position, listenedMs: listenedMs, coalesce: !connected)
+    if branch.completion?.position != position { branch.completion = nil }
+    if let revision, branch.mode == .progress, !branch.archived, branch.completion == nil,
+      action == .stop || action == .pause, position.bookMs > 0
+    {
+      branch.completion = .init(key: ReaderID(), position: position, expectedRevision: revision)
+    }
     do { try save(branch) } catch {
       // Keep the complete interval in memory and retain its sequence number.
       // No network submission is allowed until a later save succeeds.
@@ -97,7 +110,7 @@ final class ProgressQueue {
       do { try save(branch) } catch { return }
     }
     guard !stopped, connected, running[id] == nil, retries[id] == nil, let branch = branches[id], !branch.archived,
-      !branch.events.isEmpty || branch.conflict != nil
+      branch.pending
     else { return }
     running[id] = Task { [weak self] in
       guard let self else { return }
@@ -162,7 +175,11 @@ final class ProgressQueue {
         try apply(resolution, branch: id)
         continue
       }
-      guard !branch.events.isEmpty else { break }
+      if branch.events.isEmpty {
+        if let intent = branch.completion { try await submitCompletion(intent, branch: branch) }
+        if branches[id]?.events.isEmpty == false { continue }
+        break
+      }
       let recovering = branch.body != nil
       do {
         let (batch, body) = try branch.prepare(limit: maximum)
@@ -194,6 +211,72 @@ final class ProgressQueue {
         }
         throw ReaderError.server(410, code)
       }
+    }
+  }
+}
+
+extension ProgressQueue {
+  func observeCompletion(_ value: Completion) {
+    if let known = completions[value.itemId], known.revision >= value.revision { return }
+    completions[value.itemId] = value
+  }
+
+  func cancelFinishes(item: ReaderID? = nil) throws {
+    for var branch in branches.values where branch.completion != nil && (item == nil || item == branch.lease.itemId) {
+      branch.completion = nil
+      try save(branch)
+    }
+  }
+
+  func toggleCompletion(_ value: Completion) async throws -> Completion {
+    try cancelFinishes(item: value.itemId)
+    let result = try await api.toggleCompletion(value)
+    observeCompletion(result)
+    completed?(result)
+    return result
+  }
+
+  /// A finish is conditional on the exact committed end of this edition.
+  /// Keep one idempotency key across retry, suspension and cold launch.
+  private func submitCompletion(_ intent: ProgressBranch.Finish, branch: ProgressBranch) async throws {
+    let item = branch.lease.itemId
+    let id = branch.id
+    func current() -> Bool {
+      guard connected && !stopped && !Task.isCancelled,
+        let live = branches[id], live.completion == intent,
+        live.events.isEmpty, live.conflict == nil, live.mode == .progress, !live.archived,
+        live.last == intent.position, live.base == branch.base
+      else { return false }
+      return true
+    }
+    func clear() throws {
+      guard var live = branches[id], live.completion == intent else { return }
+      live.completion = nil
+      try save(live)
+    }
+    guard current() else { return }
+    do {
+      let state = try await api.completion(item)
+      guard current() else { return }
+      observeCompletion(state)
+      guard !state.completed, state.revision == intent.expectedRevision else {
+        try clear()
+        if state.completed { completed?(state) }
+        return
+      }
+      let remote = try await api.progress(item)
+      guard current() else { return }
+      guard remote.position == intent.position, remote.revision == branch.base else {
+        try clear()
+        return
+      }
+      let receipt = try await api.toggleCompletion(state, key: intent.key)
+      guard current() else { return }
+      try clear()
+      observeCompletion(receipt)
+      completed?(receipt)
+    } catch let failure as ReaderError where failure.code == "REVISION_MISMATCH" || failure.invalidatesEntry {
+      try clear()
     }
   }
 }

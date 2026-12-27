@@ -30,7 +30,7 @@ struct BookScreen: View {
     let local: ReaderID?
   }
   @State private var progress: ReadingProgress?
-  @State private var completion: Completion?
+  private var completion: Completion? { reader.progress.completions[id] }
   @State private var problem: String?
   @State private var sheet: Options?
   @State private var changing = false
@@ -218,7 +218,7 @@ struct BookScreen: View {
       let metadata = await (position, status)
       guard requestID == token, !Task.isCancelled else { return }
       progress = metadata.0
-      if !changing { completion = metadata.1 }
+      if !changing, let value = metadata.1 { reader.progress.observeCompletion(value) }
       problem = nil
     } catch {
       guard !Task.isCancelled, requestID == token else { return }
@@ -226,7 +226,6 @@ struct BookScreen: View {
         onlineBook = nil
         introduction = nil
         progress = nil
-        completion = nil
       }
       problem = ReaderError.message(error)
     }
@@ -236,11 +235,11 @@ struct BookScreen: View {
     changing = true
     defer { changing = false }
     do {
-      completion = try await reader.api.toggleCompletion(current)
-      reader.library.changes += 1
+      reader.player.manualCompletion(id)
+      _ = try await reader.progress.toggleCompletion(current)
       reader.message = current.completed ? "已取消听完标记。" : "已标记为听完。"
     } catch {
-      completion = try? await reader.api.completion(id)
+      if let latest = try? await reader.api.completion(id) { reader.progress.observeCompletion(latest) }
       reader.message = ReaderError.message(error)
     }
   }

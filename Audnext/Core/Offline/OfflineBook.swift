@@ -9,6 +9,7 @@ struct OfflineBook: Identifiable, Codable, Sendable {
   var status: Status
   var downloaded: Int64
   let total: Int64
+  var completionRevision: Int64?
   var sync: PlaybackLease?
   var skip: SkipSettings?
   var id: ReaderID { manifest.mediaVersionId }
