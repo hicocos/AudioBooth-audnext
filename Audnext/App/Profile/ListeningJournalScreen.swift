@@ -9,40 +9,45 @@ struct ListeningJournalScreen: View {
   @State private var problem: String?
   @State private var loading = false
   @State private var request = ReaderID()
+  @State private var prepared = false
+  @State private var result: JournalSearch.Result?
 
   private var amounts: [String: Int64] {
-    synced ? samples : reader.journal.days.mapValues(\.listenedMs)
-  }
-
-  private var matches: [String: [DayReading]] {
-    let word = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    return reader.journal.days
-      .filter { selected == nil || $0.key == selected }
-      .mapValues { rows in
-        rows.filter {
-          word.isEmpty || $0.title.localizedStandardContains(word)
-            || $0.chapter?.localizedStandardContains(word) == true
-        }
-      }.filter { !$0.value.isEmpty }
+    synced ? samples : result?.amounts ?? [:]
   }
 
   var body: some View {
-    let groups = matches
-    let keys: [String] = groups.keys.sorted(by: >)
+    let input = prepared ? JournalSearch(text: query, revision: reader.journal.historyRevision) : nil
+    let waiting = input == nil || result?.input != input
+    let keys = result?.dates(for: selected) ?? []
     return List {
       calendarSection
       if query.isEmpty && selected == nil, reader.settings.rememberBedtime, let record = reader.player.bedtime {
         Section { BedtimeHistory(record: record) }
       }
-      if keys.isEmpty { ContentUnavailableView("没有符合条件的本机记录", systemImage: "clock") }
+      if waiting && result == nil { ProgressView("正在整理收听足迹") }
+      if !waiting && keys.isEmpty { ContentUnavailableView("没有符合条件的本机记录", systemImage: "clock") }
       ForEach(keys, id: \.self) { key in
-        historySection(key, entries: groups[key] ?? [])
-      }
+        historySection(key, entries: result?.groups[key] ?? [])
+      }.disabled(waiting)
     }
     .scrollContentBackground(.hidden)
     .readerPage("收听足迹")
     .searchable(text: $query, prompt: "搜索本机书名或章节")
-    .task { await reader.journal.prepare() }
+    .task {
+      await reader.journal.prepare()
+      if !Task.isCancelled { prepared = true }
+    }
+    .task(id: input) {
+      guard let input, result?.input != input else { return }
+      if !input.text.isEmpty && input.text != result?.input.text {
+        do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+      }
+      guard let snapshot = try? await input.results(reader.journal.days), !Task.isCancelled,
+        input.revision == reader.journal.historyRevision
+      else { return }
+      result = snapshot
+    }
     .task(id: synced) { if synced { await load() } }
     .refreshable {
       if synced { await load() } else { reader.player.checkpoint() }
@@ -63,7 +68,7 @@ struct ListeningJournalScreen: View {
         if synced, let problem {
           StatusLine(samples.isEmpty ? problem : "更新失败，暂时显示上次读取的足迹。") { Task { await load() } }
         }
-        if !synced || !samples.isEmpty {
+        if synced ? !samples.isEmpty : result != nil {
           FootprintCalendar(amounts: amounts, selected: $selected)
         } else if loading {
           ProgressView().frame(maxWidth: .infinity, minHeight: 160)

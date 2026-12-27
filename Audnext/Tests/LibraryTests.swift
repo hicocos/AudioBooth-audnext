@@ -137,6 +137,38 @@ import Testing
   #expect(drafts.notes.isEmpty && drafts.pending == [unfinished])
 }
 
+@Test func calendarSearchKeepsDailyTotalsAndCancelsOldQueries() async throws {
+  let now = Date(timeIntervalSince1970: 1_811_297_600)
+  let rows = (0..<40).map { i in
+    DayReading(
+      item: ReaderID(),
+      title: "书名 \(i)",
+      cover: nil,
+      position: Position(mediaVersionId: ReaderID(), trackId: ReaderID(), trackMs: 1200, bookMs: 1200),
+      chapter: i == 11 ? "归航" : "开场",
+      heard: 1500,
+      date: now
+    )
+  }
+  let days = Dictionary(
+    uniqueKeysWithValues: (0..<250).map { offset in
+      (ListeningJournal.key(now.addingTimeInterval(Double(-offset * 86_400))), rows)
+    }
+  )
+  let today = ListeningJournal.key(now)
+  let all = try await JournalSearch(text: "", revision: 12).results(days)
+  #expect(all.dates.count == 250 && all.dates.first == today)
+  #expect(all.groups[today]?.count == 40 && all.amounts[today] == 60_000)
+  let filtered = try await JournalSearch(text: "  归航  ", revision: 12).results(days)
+  #expect(filtered.amounts == all.amounts && filtered.dates(for: today) == [today])
+  #expect(filtered.groups[today]?.map(\.id) == [rows[11].id])
+  let none = try await JournalSearch(text: "无结果", revision: 12).results(days)
+  #expect(none.dates(for: today).isEmpty && none.dates(for: nil).isEmpty && none.amounts == all.amounts)
+  let previous = Task { try await JournalSearch(text: "书名", revision: 12).results(days) }
+  previous.cancel()
+  await #expect(throws: CancellationError.self) { try await previous.value }
+}
+
 @Test func recentHistoryHidesOnlyOneConfirmedRevision() async throws {
   let book = Edition()
   let timeline: Timeline = try Wire.decode(from: Data(book.layout.utf8))

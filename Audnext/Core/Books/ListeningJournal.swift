@@ -10,6 +10,49 @@ struct DayReading: Codable, Identifiable, Sendable {
   var heard: Int64
   var date: Date
   var id: ReaderID { position.mediaVersionId }
+
+  fileprivate func matches(_ text: String) -> Bool {
+    text.isEmpty || title.localizedStandardContains(text) || chapter?.localizedStandardContains(text) == true
+  }
+}
+
+/// The list is filtered, but the calendar always describes all listening.
+/// Keep a snapshot so selecting a day or changing the goal never rescans it.
+struct JournalSearch: Equatable, Sendable {
+  let text: String
+  let revision: Int
+
+  struct Result: Sendable {
+    let input: JournalSearch
+    let amounts: [String: Int64]
+    let groups: [String: [DayReading]]
+    let dates: [String]
+
+    func dates(for selected: String?) -> [String] {
+      guard let selected else { return dates }
+      return groups[selected] == nil ? [] : [selected]
+    }
+  }
+
+  func results(_ days: [String: [DayReading]]) async throws -> Result {
+    let word = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    var groups: [String: [DayReading]] = [:]
+    var amounts: [String: Int64] = [:]
+    for (day, rows) in days where !rows.isEmpty {
+      try Task.checkCancellation()
+      var total: Int64 = 0
+      var matching: [DayReading] = []
+      for (index, row) in rows.enumerated() {
+        if index.isMultiple(of: 64) { try Task.checkCancellation() }
+        total = ListeningJournal.sum(total, row.heard)
+        if !word.isEmpty && row.matches(word) { matching.append(row) }
+      }
+      amounts[day] = total
+      if word.isEmpty { groups[day] = rows } else if !matching.isEmpty { groups[day] = matching }
+    }
+    try Task.checkCancellation()
+    return Result(input: self, amounts: amounts, groups: groups, dates: groups.keys.sorted(by: >))
+  }
 }
 
 struct IndexedNote: Codable, Identifiable, Sendable {
@@ -82,9 +125,13 @@ final class ListeningJournal {
         entries[row.id] = row
       }
     }
-    return entries.values.filter {
-      text.isEmpty || $0.title.localizedStandardContains(text) || $0.chapter?.localizedStandardContains(text) == true
-    }.sorted { $0.date > $1.date }
+    var matching: [DayReading] = []
+    for (index, row) in entries.values.enumerated() {
+      if index.isMultiple(of: 64) { try Task.checkCancellation() }
+      if row.matches(text) { matching.append(row) }
+    }
+    try Task.checkCancellation()
+    return matching.sorted { $0.date > $1.date }
   }
 
   /// Only finalized listening intervals contribute time. A seek can update
