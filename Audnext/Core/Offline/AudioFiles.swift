@@ -79,9 +79,10 @@ actor AudioFiles {
   }
 
   // Only decide whether to write. Capacity is never stored or sent to a site.
-  private func checkSpace(_ manifest: DownloadManifest) throws {
+  private func checkSpace(_ manifest: DownloadManifest, indices: [Int]) throws {
     var required: Int64 = 0
-    for entry in manifest.files {
+    for index in indices {
+      let entry = manifest.files[index]
       try Task.checkCancellation()
       let finished = try url(entry, version: manifest.mediaVersionId)
       let partial = try url(entry, version: manifest.mediaVersionId, partial: true)
@@ -106,19 +107,31 @@ actor AudioFiles {
     let bytes: Int64
     let networkBytes: Int64
     let track: Int
+    var verified = false
   }
 
   func transfer(
     _ manifest: DownloadManifest,
     api: ReaderAPI,
     wifiOnly: Bool = false,
+    selection: DownloadSelection? = nil,
     report: @MainActor @Sendable (Sample) -> Void
   ) async throws {
     let version = manifest.mediaVersionId
     try manager.createDirectory(at: directory(version), withIntermediateDirectories: true)
-    try checkSpace(manifest)
+    // Verify a previously completed subset first. Only the explicitly
+    // selected files contribute to the space check or network requests.
+    let indices: [Int]
+    if let selection {
+      try selection.validate(manifest, downloaded: .max, complete: false)
+      indices = (selection.ready.sorted() + selection.requested.subtracting(selection.ready).sorted()).map { $0 - 1 }
+    } else {
+      indices = Array(manifest.files.indices)
+    }
+    try checkSpace(manifest, indices: indices)
     var completed: Int64 = 0
-    for (index, entry) in manifest.files.enumerated() {
+    for index in indices {
+      let entry = manifest.files[index]
       try Task.checkCancellation()
       let destination = try url(entry, version: version)
       let partial = try url(entry, version: version, partial: true)
@@ -142,7 +155,7 @@ actor AudioFiles {
         try manager.moveItem(at: partial, to: destination)
       }
       completed += entry.lengthBytes
-      await report(Sample(bytes: completed, networkBytes: 0, track: index + 1))
+      await report(Sample(bytes: completed, networkBytes: 0, track: index + 1, verified: true))
     }
   }
 

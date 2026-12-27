@@ -112,7 +112,7 @@ PY
 }
 
 if [[ "$capture" == true ]]; then
-  screens=(home discover search book notes related intro player night effects repeat profile login speed sleep journal chapters captions preferences playback-options tools network security reminders history about membership connection marks downloads offline-shelf review storage queue skip export large large-home wide)
+  screens=(home discover search book notes related intro player night effects repeat profile login speed sleep journal chapters captions preferences playback-options tools network security reminders history about membership connection marks downloads choose-download undo offline-shelf review storage queue skip export large large-home wide)
   capture_layouts "$device" "" "${screens[@]}"
 fi
 
@@ -129,6 +129,6 @@ if [[ -n "$small" ]]; then
   xcrun simctl status_bar "$small" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
   check_audio "$small"
   if [[ "$capture" == true ]]; then
-    capture_layouts "$small" "small-" home player sleep search journal login wide preferences
+    capture_layouts "$small" "small-" home player sleep search journal login wide preferences choose-download
   fi
 fi

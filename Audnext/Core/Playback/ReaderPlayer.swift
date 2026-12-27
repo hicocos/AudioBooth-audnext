@@ -250,6 +250,25 @@ final class ReaderPlayer {
     precededBy earlier: [PlayRequest] = [],
     decision: OfflineResumeChoice.Decision? = nil
   ) {
+    // An explicit local play on a partial edition becomes an ordered
+    // selection. Ordinary streaming and existing lists keep their scope.
+    if let version = entry.download, entry.selection == nil, following == nil, decision == nil,
+      let downloads, downloads.allowed, let copy = downloads.books[version], copy.selection != nil
+    {
+      do {
+        let list = try copy.selectedQueue(entry, local: downloads.positions[version])
+        let start = PlayRequest(
+          entry.itemId,
+          title: copy.book.title,
+          selection: list.current.selection,
+          position: list.current.position,
+          download: version,
+          fromDirectory: entry.position != nil && entry.startsChapter
+        )
+        play(start, then: list.following, precededBy: list.preceding ?? [])
+      } catch { notice = ReaderError.message(error) }
+      return
+    }
     // Reopening the current book can resume its list. Choosing a new list
     // (even one with a single item) or an individual episode replaces it.
     let sameEntry =
@@ -317,6 +336,7 @@ final class ReaderPlayer {
     try Task.checkCancellation()
     if entry.stream == nil, preferDownloaded, detail.permissions.download,
       downloads?.books[layout.mediaVersionId]?.valid == true,
+      downloads?.books[layout.mediaVersionId]?.covers(entry) == true,
       downloads?.allowed == true
     {
       try await openDownloaded(layout.mediaVersionId, entry: entry)
@@ -631,6 +651,7 @@ final class ReaderPlayer {
       guard let downloads, downloads.allowed, let copy = downloads.books[version],
         copy.book.id == current.itemId, copy.valid
       else { notice = ReaderError.downloadDenied.errorDescription; return }
+      guard copy.covers(current) else { notice = ReaderError.missingTrack.errorDescription; return }
     } else if !networkAvailable {
       notice = ReaderError.network.errorDescription
       return
@@ -744,6 +765,7 @@ final class ReaderPlayer {
       next.download == nil || next.download == current.download, let timeline,
       hasSession, !opening
     else { return nil }
+    if let offline, downloads?.books[offline.version]?.covers(next) != true { return nil }
     return try? selection.checked(in: timeline)
   }
 

@@ -85,7 +85,7 @@ private func fileEntry(_ data: Data, edition: Edition, second: Bool = false) -> 
   await #expect(throws: ReaderError.damagedAudio) { try await storage.verifiedURL(entry, version: edition.version) }
 }
 
-private func authorizedBook(_ edition: Edition) throws -> OfflineBook {
+func authorizedBook(_ edition: Edition) throws -> OfflineBook {
   let json = String(decoding: edition.detail, as: UTF8.self)
     .replacingOccurrences(of: #""download":false"#, with: #""download":true"#)
   let detail: BookDetail = try Wire.decode(from: Data(json.utf8))

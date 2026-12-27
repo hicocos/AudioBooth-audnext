@@ -17,6 +17,7 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
   case offlineExpired
   case downloadDenied
   case damagedAudio
+  case missingTrack
   case retryLater(code: String, seconds: Int)
   case explanation(String)
   case server(Int, String, reason: String? = nil)
@@ -72,6 +73,7 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
     case .mediaChanged: return "音频版本或文件已变化，请移除旧副本后重新下载。"
     case .offlineExpired: return "离线许可已过期或设备时间异常，请联网检查许可。"
     case .downloadDenied: return "站点或当前账号没有授权下载这本书。"
+    case .missingTrack: return "这一集还没有下载。请选择已下载的单集，或联网后补充下载。"
     case .damagedAudio: return "文件校验失败，请联网修复下载。"
     case .progress: return "进度回执不匹配，已保留本机记录。请稍后重试。"
     case .retryLater(_, let seconds): return "站点繁忙，请在 \(seconds) 秒后重试。"

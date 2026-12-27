@@ -102,11 +102,13 @@ struct TrackResults: Sendable {
   static func matching(
     _ term: String,
     in timeline: Timeline,
-    excluding included: Set<ReaderID> = []
+    excluding included: Set<ReaderID> = [],
+    available: Set<Int>? = nil
   ) async throws -> Self {
     if !term.isEmpty { try await Task.sleep(for: .milliseconds(130)) }
     try Task.checkCancellation()
-    let tracks = timeline.matchingTracks(term)
+    var tracks = timeline.matchingTracks(term)
+    if let available { tracks = tracks.filter { available.contains($0.ordinal) } }
     try Task.checkCancellation()
     return Self(tracks: tracks, ids: Set(tracks.map(\.id)).subtracting(included))
   }

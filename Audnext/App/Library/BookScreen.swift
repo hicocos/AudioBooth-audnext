@@ -60,7 +60,12 @@ struct BookScreen: View {
               if reader.online {
                 BookDownload(book: book)
               } else {
-                Label("离线收听 · 本机副本", systemImage: "iphone").font(.subheadline).foregroundStyle(Color.muted)
+                if let parts = localCopy?.selection {
+                  Label("离线收听 · 本机已下载 \(parts.ready.count) 集", systemImage: "iphone")
+                    .font(.subheadline).foregroundStyle(Color.muted)
+                } else {
+                  Label("离线收听 · 本机副本", systemImage: "iphone").font(.subheadline).foregroundStyle(Color.muted)
+                }
               }
               if let introduction {
                 BookIntroduction(text: introduction, space: id) {

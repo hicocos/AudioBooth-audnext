@@ -3,6 +3,7 @@ import SwiftUI
 struct DownloadsScreen: View {
   @Environment(ReaderContext.self) private var reader
   @State private var removing: OfflineBook?
+  @State private var adding: OfflineBook?
   @State private var search = ""
   @State private var problem: String?
   @State private var batch: DownloadBatch.Mode?
@@ -90,7 +91,7 @@ struct DownloadsScreen: View {
               .listRowBackground(Color.clear)
           }
           ForEach(books) { copy in
-            DownloadRow(copy: copy) { removing = copy }
+            DownloadRow(copy: copy, add: { adding = copy }, remove: { removing = copy })
               .swipeActions(allowsFullSwipe: false) {
                 Button("移除", role: .destructive) { removing = copy }
               }
@@ -152,6 +153,9 @@ struct DownloadsScreen: View {
     } message: { copy in
       Text("将删除《\(copy.book.title)》的本机音频。站点上的书目和收藏会保留。")
     }
+    .sheet(item: $adding) { copy in
+      TrackPicker(book: copy.book, timeline: copy.manifest.timeline, downloading: true)
+    }
     .sheet(item: $batch) { mode in
       DownloadBatchSheet(mode: mode, reader: reader)
     }
@@ -196,6 +200,7 @@ private struct DownloadTotal: View {
 private struct DownloadRow: View {
   @Environment(ReaderContext.self) private var reader
   let copy: OfflineBook
+  let add: @MainActor () -> Void
   let remove: @MainActor () -> Void
 
   private var downloads: Downloads { reader.downloads }
@@ -210,31 +215,35 @@ private struct DownloadRow: View {
         VStack(alignment: .leading, spacing: 6) {
           Text(copy.book.title).font(.headline).foregroundStyle(Color.ink).lineLimit(2)
           Text(downloads.state(copy)).font(.caption.bold()).foregroundStyle(playable ? Color.forest : Color.muted)
-          Text("\(bytes(downloaded)) / \(bytes(copy.total))").font(.caption.monospacedDigit()).foregroundStyle(
+          if let parts = copy.selection {
+            Text("本机 \(parts.ready.count) 集 · 已选 \(parts.requested.count) / \(copy.manifest.files.count)")
+              .font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+          }
+          Text("\(bytes(downloaded)) / \(bytes(copy.targetBytes))").font(.caption.monospacedDigit()).foregroundStyle(
             Color.muted
           )
         }
         Spacer(minLength: 0)
         action
       }
-      if !playable || active {
-        ProgressView(value: ListeningTime.fraction(downloaded, of: copy.total))
+      if !playable || active || copy.status == .incomplete {
+        ProgressView(value: ListeningTime.fraction(downloaded, of: copy.targetBytes))
         HStack {
           if let slot = downloads.waiting.firstIndex(of: copy.id), downloads.active != copy.id {
             Text("等待队列 · 第 \(slot + 1) 位")
           } else if downloads.active == copy.id, let speed = downloads.bytesPerSecond, speed > 0 {
             Text(bytes(speed) + "/秒")
-            if copy.total > downloaded {
-              let remaining = min(604_800, (copy.total - downloaded) / speed)
+            if copy.targetBytes > downloaded {
+              let remaining = min(604_800, (copy.targetBytes - downloaded) / speed)
               if remaining > 0 && remaining < 604_800 { Text("约剩 " + ListeningTime.duration(remaining * 1000)) }
             }
           }
           Spacer()
-          Text(ListeningTime.percent(downloaded, of: copy.total))
+          Text(ListeningTime.percent(downloaded, of: copy.targetBytes))
         }
         .font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
       }
-      if copy.status == .ready {
+      if copy.hasLocalAudio {
         Text("许可至 \(copy.expires.formatted(date: .abbreviated, time: .shortened))")
           .font(.caption).foregroundStyle(copy.valid ? Color.muted : Color.rust)
         if let local = downloads.positions[copy.id] {
@@ -244,6 +253,22 @@ private struct DownloadRow: View {
       }
       if let issue = downloads.problems[copy.id] {
         Text(issue).font(.caption).foregroundStyle(Color.rust)
+      }
+      if copy.selection != nil {
+        HStack {
+          if reader.online && downloads.allowed && !active && copy.canExtend {
+            Button("追加下载", systemImage: "plus.circle", action: add)
+          }
+          if playable && active {
+            Button("播放已下载", systemImage: "play.fill") { play() }
+          }
+          if playable && !active && copy.status == .incomplete {
+            Button("继续下载", systemImage: "arrow.down.circle") { downloads.resume(copy.id) }
+              .disabled(!reader.online)
+          }
+        }
+        .font(.subheadline.weight(.medium)).buttonStyle(.borderless)
+        .disabled(downloads.busy.contains(copy.id))
       }
       HStack {
         if playable { NavigationLink("专辑详情", value: ReaderRoute.book(copy.book.id, version: copy.id)) }
@@ -270,7 +295,7 @@ private struct DownloadRow: View {
       ProgressView().frame(width: 44)
     } else if playable {
       SymbolButton("播放本机副本", "play.fill") {
-        reader.play(PlayRequest(copy.book.id, title: copy.book.title, download: copy.id))
+        play()
       }
       .buttonStyle(.borderless).background(Color.foam, in: Circle())
     } else if copy.status == .incomplete || copy.status == .damaged {
@@ -279,6 +304,10 @@ private struct DownloadRow: View {
     } else {
       Image(systemName: "lock").foregroundStyle(Color.muted).frame(width: 44)
     }
+  }
+
+  private func play() {
+    reader.play(PlayRequest(copy.book.id, title: copy.book.title, download: copy.id))
   }
 
   private func renew() {

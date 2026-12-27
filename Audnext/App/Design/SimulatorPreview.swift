@@ -42,7 +42,7 @@ struct SimulatorPreview: View {
         if mode == "sleep" { view.settings.theme = "dark" }
         if [
           "player", "night", "effects", "repeat", "speed", "sleep", "captions", "chapters", "wide", "large", "queue",
-          "skip",
+          "skip", "choose-download", "undo",
         ].contains(
           mode
         ) {
@@ -66,6 +66,15 @@ struct SimulatorPreview: View {
               Array(entries.dropFirst()) + fixture.samples.dropFirst().map { PlayRequest($0.id, title: $0.title) }
           }
           if mode == "skip" { view.player.positionMs = 78_300 }
+          if mode == "undo" {
+            view.settings.showSeekUndo = true
+            view.settings.backOverride = 5_000
+            view.player.seekStep = 30_000
+            view.player.userSeek(1_202_000)
+          } else {
+            view.settings.showSeekUndo = false
+            view.settings.backOverride = 0
+          }
           if ["night", "speed", "wide"].contains(mode) {
             view.player.useAlbumSpeed(true)
             view.player.setSpeed(1.25)
@@ -134,6 +143,10 @@ struct SimulatorPreview: View {
     case "connection": NavigationStack { ConnectionCheckScreen(item: reader.library.home?.recentlyAdded.first?.id) }
     case "marks": NavigationStack { BookmarkIndexScreen() }
     case "downloads": NavigationStack { DownloadsScreen() }
+    case "choose-download":
+      if let book = reader.player.book, let timeline = book.timeline {
+        TrackPicker(book: book, timeline: timeline, downloading: true)
+      }
     case "review": DownloadBatchSheet(mode: .check, reader: reader)
     case "storage": DownloadBatchSheet(mode: .remove, reader: reader)
     case "skip": if let item = reader.player.book?.id { SkipEditor(item: item) }
@@ -340,6 +353,27 @@ private struct PreviewTransport: Transport {
     index["items"] = try json(
       ["items": page, "current_page": 1, "total_pages": 12, "next_cursor": "more"] as [String: Any]
     )
+    let parts = layout.tracks.map { track in
+      let resource = ReaderID()
+      let hash = Wire.digest(Data(track.id.description.utf8))
+      return DownloadFile(
+        resourceId: resource,
+        trackIds: [track.id],
+        url: "/api/v1/media/\(layout.mediaVersionId)/downloads/\(resource)",
+        contentType: "audio/mpeg",
+        lengthBytes: Int64(28_230_000 + 766_240 * track.ordinal),
+        etag: "\"\(hash)\"",
+        sha256: hash
+      )
+    }
+    let manifest = DownloadManifest(
+      itemId: lead.id,
+      mediaVersionId: layout.mediaVersionId,
+      timeline: layout,
+      offlineValidUntil: Date().addingTimeInterval(7 * 86_400),
+      files: parts
+    )
+    index["items/\(lead.id)/media-versions/\(layout.mediaVersionId)/download"] = try Wire.encode(manifest)
     index["items/\(lead.id)"] = try Wire.encode(detail)
     index["items/\(lead.id)/progress"] = try json(first)
     index["items/\(lead.id)/completion"] = try json(

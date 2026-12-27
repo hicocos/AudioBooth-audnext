@@ -268,8 +268,8 @@ struct SourcePanel: View {
               }
             }.disabled(!reader.online)
           }
-          if let version = player.timeline?.mediaVersionId, reader.downloads.allowed,
-            reader.downloads.books[version]?.valid == true
+          if let version = player.timeline?.mediaVersionId, reader.downloads.allowed, let current = player.current,
+            let copy = reader.downloads.books[version], copy.valid, copy.covers(current)
           {
             Button {
               dismiss()

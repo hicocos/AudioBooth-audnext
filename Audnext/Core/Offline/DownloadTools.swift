@@ -50,7 +50,7 @@ final class DownloadBatch {
       guard downloads.active != copy.id, !downloads.waiting.contains(copy.id), !downloads.busy.contains(copy.id)
       else { return false }
       switch self {
-      case .check: return copy.status == .ready || copy.status == .revoked || copy.status == .changed
+      case .check: return copy.hasLocalAudio || copy.status == .revoked || copy.status == .changed
       case .remove: return player.current?.itemId != copy.book.id
       }
     }
@@ -87,7 +87,8 @@ final class DownloadBatch {
       do {
         guard let copy = downloads.books[target.id], copy.book.id == target.book.id,
           copy.checkedAt == target.checkedAt, copy.added == target.added, copy.status == target.status,
-          copy.downloaded == target.downloaded, mode.eligible(copy, downloads: downloads, player: player)
+          copy.downloaded == target.downloaded, copy.selection == target.selection,
+          mode.eligible(copy, downloads: downloads, player: player)
         else { throw ReaderError.explanation("记录已变化或正在使用，已跳过。") }
         switch mode {
         case .check:

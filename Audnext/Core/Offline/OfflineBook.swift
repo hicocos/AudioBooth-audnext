@@ -13,6 +13,7 @@ struct OfflineBook: Identifiable, Codable, Sendable {
   var sync: PlaybackLease?
   var skip: SkipSettings?
   var addedAt: Date?
+  var selection: DownloadSelection?
   var added: Date { addedAt ?? checkedAt }
   var id: ReaderID { manifest.mediaVersionId }
   var file: String { id.description + Self.suffix }
@@ -21,12 +22,12 @@ struct OfflineBook: Identifiable, Codable, Sendable {
   var resumeFile: String { id.description + ".resume.json" }
   var expires: Date { min(manifest.offlineValidUntil, checkedAt.addingTimeInterval(30 * 86400)) }
   var valid: Bool {
-    status == .ready && downloaded == total && total > 0 && book.permissions.download && book.canPlay
+    hasLocalAudio && book.permissions.download && book.canPlay
       && expires > Date() && checkedAt.timeIntervalSinceNow < 300
   }
 
   func needsCheck(now: Date = Date()) -> Bool {
-    status == .ready && (!valid || expires.timeIntervalSince(now) <= 3 * 86_400)
+    hasLocalAudio && (!valid || expires.timeIntervalSince(now) <= 3 * 86_400)
   }
 
   func authorize() throws {
@@ -34,16 +35,18 @@ struct OfflineBook: Identifiable, Codable, Sendable {
     case .ready: break
     case .changed: throw ReaderError.mediaChanged
     case .revoked: throw ReaderError.downloadDenied
+    case .incomplete where hasLocalAudio: break
     case .incomplete, .damaged: throw ReaderError.damagedAudio
     }
     guard book.permissions.download, book.canPlay else { throw ReaderError.downloadDenied }
-    guard downloaded == total, total > 0 else { throw ReaderError.damagedAudio }
+    guard hasLocalAudio else { throw ReaderError.damagedAudio }
     guard valid else { throw ReaderError.offlineExpired }
   }
 
   func validate(device: ReaderID) throws {
-    guard try manifest.validate(for: book) == total, (0...total).contains(downloaded),
-      status != .ready || downloaded == total, skip == nil || skip?.itemId == book.id
+    try selection?.validate(manifest, downloaded: downloaded, complete: status == .ready)
+    guard try manifest.validate(for: book) == total, downloaded >= 0, downloaded <= targetBytes,
+      status != .ready || downloaded == targetBytes, skip == nil || skip?.itemId == book.id
     else {
       throw ReaderError.invalidResponse
     }
@@ -57,7 +60,7 @@ struct OfflineBook: Identifiable, Codable, Sendable {
   var label: String {
     switch status {
     case .incomplete: "已暂停"
-    case .ready: valid ? "已下载" : "许可已过期"
+    case .ready: valid ? (selection == nil ? "已下载" : "已下载 \(requestedCount) 集") : "许可已过期"
     case .revoked: "下载权限已失效"
     case .changed: "音频版本已更新"
     case .damaged: "需要修复"

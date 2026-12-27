@@ -114,7 +114,10 @@ struct AlbumSections: View {
           ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position)
         }
         .buttonStyle(.plain)
-        .disabled(!book.canPlay || !reader.rules.webPlayback)
+        .disabled(
+          !book.canPlay || !reader.rules.webPlayback
+            || (!reader.online && !reader.downloads.hasChapter(chapter, in: book))
+        )
         .id(chapter.id)
       }
     }

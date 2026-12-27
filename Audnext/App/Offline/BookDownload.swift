@@ -4,38 +4,71 @@ struct BookDownload: View {
   @Environment(ReaderContext.self) private var reader
   let book: BookDetail
   @State private var starting = false
+  @State private var picking = false
 
   var body: some View {
     if let version = book.mediaVersionId {
-      if let saved = reader.downloads.books[version] {
-        HStack {
-          NavigationLink(value: ReaderRoute.downloads) {
-            Label(reader.downloads.state(saved), systemImage: "arrow.down.circle")
-          }
-          Spacer()
-          if saved.valid && reader.downloads.allowed {
-            Button("本机播放", systemImage: "iphone") {
-              reader.play(PlayRequest(book.id, title: book.title, download: version))
+      Group {
+        if let saved = reader.downloads.books[version] {
+          HStack(spacing: 12) {
+            NavigationLink(value: ReaderRoute.downloads) {
+              Label(reader.downloads.state(saved), systemImage: "arrow.down.circle")
             }
-          } else {
-            NavigationLink("管理下载", value: ReaderRoute.downloads)
+            Spacer(minLength: 0)
+            if saved.canExtend && canDownload && !reader.downloads.waiting.contains(version)
+              && reader.downloads.active != version
+            {
+              Button("追加下载") { picking = true }
+            }
+            if saved.valid && reader.downloads.allowed {
+              Button("本机播放", systemImage: "iphone") {
+                reader.play(PlayRequest(book.id, title: book.title, download: version))
+              }
+            } else {
+              NavigationLink("管理下载", value: ReaderRoute.downloads)
+            }
           }
-        }.font(.subheadline.weight(.medium)).frame(minHeight: 42)
-      } else if reader.downloads.allowed, book.permissions.download && book.canPlay && reader.online {
-        Button {
-          Task {
-            starting = true
-            defer { starting = false }
-            do {
-              try await reader.downloads.enqueue(book)
-              reader.message = "已加入下载队列。"
-            } catch { reader.message = ReaderError.message(error) }
+        } else if canDownload {
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 34) { options.fixedSize(horizontal: true, vertical: false) }
+            VStack(spacing: 4) { options }
           }
-        } label: {
-          if starting { ProgressView() } else { Label("下载整本", systemImage: "arrow.down.circle") }
         }
-        .disabled(starting).font(.subheadline.weight(.medium))
-        .frame(maxWidth: .infinity, minHeight: 44)
+      }
+      .disabled(starting)
+      .font(.subheadline.weight(.medium))
+      .frame(maxWidth: .infinity, minHeight: 44)
+      .sheet(isPresented: $picking) {
+        if let timeline = book.timeline { TrackPicker(book: book, timeline: timeline, downloading: true) }
+      }
+    }
+  }
+
+  private var canDownload: Bool {
+    reader.downloads.allowed && book.permissions.download && book.canPlay && reader.online
+  }
+
+  @ViewBuilder private var options: some View {
+    Button {
+      guard !starting else { return }
+      starting = true
+      Task {
+        defer { starting = false }
+        do {
+          try await reader.downloads.enqueue(book)
+          reader.message = "已加入下载队列。"
+        } catch { reader.message = ReaderError.message(error) }
+      }
+    } label: {
+      Group {
+        if starting { ProgressView() } else { Label("下载整本", systemImage: "arrow.down.circle") }
+      }.frame(minHeight: 44)
+    }
+    if let timeline = book.timeline, timeline.tracks.count > 1 {
+      Button {
+        picking = true
+      } label: {
+        Label("选集下载", systemImage: "checklist").frame(minHeight: 44)
       }
     }
   }

@@ -18,6 +18,7 @@ final class Downloads {
   private(set) var transferBytes: Int64?
   private(set) var bytesPerSecond: Int64?
   @ObservationIgnored private var meter = TransferMeter()
+  @ObservationIgnored private var verified = Set<Int>()
   private(set) var waiting: [ReaderID] = []
   private(set) var problems: [ReaderID: String] = [:]
   private(set) var busy: Set<ReaderID> = []
@@ -80,7 +81,7 @@ final class Downloads {
   /// sorting, the shelf and every visible download permission indicator.
   func displayedBytes(_ copy: OfflineBook) -> Int64 {
     guard active == copy.id, let transferBytes else { return copy.downloaded }
-    return min(copy.total, max(0, transferBytes))
+    return min(copy.targetBytes, max(0, transferBytes))
   }
 
   func ordered(by sort: DownloadSort) -> [OfflineBook] {
@@ -98,7 +99,10 @@ final class Downloads {
   func state(_ copy: OfflineBook) -> String {
     if active == copy.id {
       if copy.status == .ready { return "正在准备离线同步" }
-      if let transferTrack { return "正在下载 · 第 \(transferTrack) / \(copy.manifest.files.count) 轨" }
+      if let transferTrack {
+        if copy.selection != nil { return "正在下载 · 专辑第 \(transferTrack) 集" }
+        return "正在下载 · 第 \(transferTrack) / \(copy.manifest.files.count) 轨"
+      }
       return "正在检查下载"
     }
     if waiting.contains(copy.id) {
@@ -117,16 +121,26 @@ final class Downloads {
     books[copy.id] = copy
   }
 
-  func enqueue(_ book: BookDetail) async throws {
+  func enqueue(_ book: BookDetail, tracks: Set<ReaderID>? = nil) async throws {
     guard allowed, let version = book.mediaVersionId else { throw ReaderError.downloadDenied }
     guard connected, !shuttingDown else { throw ReaderError.network }
-    guard busy.insert(version).inserted else { return }
+    guard book.canPlay, book.permissions.download else { throw ReaderError.downloadDenied }
+    guard active != version, !waiting.contains(version), busy.insert(version).inserted else {
+      throw ReaderError.explanation("这本书正在处理，暂停或完成后可继续添加。")
+    }
     defer { busy.remove(version) }
-    if books[version] == nil {
+    if var copy = books[version] {
+      guard copy.book.id == book.id, copy.manifest.timeline == book.timeline else { throw ReaderError.mediaChanged }
+      if copy.selection != nil {
+        guard copy.status == .ready || copy.status == .incomplete else { try copy.authorize(); return }
+        try copy.choose(tracks)
+        try store(copy)
+      }
+    } else {
       let manifest = try await api.downloadManifest(for: book)
       try Task.checkCancellation()
-      guard !shuttingDown else { throw CancellationError() }
-      let copy = OfflineBook(
+      guard !shuttingDown, allowed else { throw CancellationError() }
+      var copy = OfflineBook(
         book: book,
         manifest: manifest,
         checkedAt: Date(),
@@ -134,6 +148,7 @@ final class Downloads {
         downloaded: 0,
         total: try manifest.validate(for: book)
       )
+      if tracks != nil { try copy.choose(tracks) }
       try store(copy)
     }
     resume(version)
@@ -305,27 +320,43 @@ final class Downloads {
       // Save the version before it can grant a range, including after a crash.
       try files.save(version, as: releaseFile)
       meter = TransferMeter()
+      verified = []
+      defer { verified.removeAll() }
       do {
-        try await audio.transfer(copy.manifest, api: api, wifiOnly: wifiOnly) { [weak self] received in
-          guard let self, active == version, meter.sample(received) else { return }
+        try await audio.transfer(copy.manifest, api: api, wifiOnly: wifiOnly, selection: copy.selection) {
+          [weak self] received in
+          guard let self, active == version else { return }
+          if received.verified, copy.selection != nil { verified.insert(received.track) }
+          guard meter.sample(received) else { return }
           transferTrack = received.track
           bytesPerSecond = meter.bytesPerSecond
           transferBytes = received.bytes
         }
       } catch {
-        if let sample = meter.last { books[version]?.downloaded = sample.bytes }
+        // An interrupted expansion leaves existing, fully verified tracks
+        // playable. A .part file never becomes an eligible track.
+        if var saved = books[version], saved.status == .incomplete || saved.status == .damaged {
+          if let selection = saved.selection {
+            let ready = selection.ready.union(verified)
+            let minimum = try DownloadSelection.size(ready, in: saved.manifest)
+            saved.selection?.ready = ready
+            saved.downloaded = max(minimum, meter.last?.bytes ?? saved.downloaded)
+          } else if let sample = meter.last {
+            saved.downloaded = sample.bytes
+          }
+          books[version] = saved
+        }
         transferBytes = nil
         try? await releasePrevious()
         throw error
       }
-      books[version]?.downloaded = copy.total
+      books[version]?.downloaded = copy.targetBytes
       transferBytes = nil
       bytesPerSecond = nil
       try? await releasePrevious()
       try Task.checkCancellation()
-      guard var ready = books[version] else { return }
-      ready.status = .ready
-      ready.downloaded = ready.total
+      guard var ready = books[version], ready.status == .incomplete || ready.status == .damaged else { return }
+      ready.finishTransfer()
       try store(ready)
       await cacheCompanions(ready)
       try Task.checkCancellation()
@@ -466,7 +497,8 @@ final class Downloads {
       copy.addedAt = copy.added
       copy.checkedAt = Date()
       if copy.status == .revoked || copy.status == .changed {
-        copy.status = copy.downloaded == copy.total ? .ready : .incomplete
+        let complete = copy.selection.map { $0.ready == $0.requested } ?? true
+        copy.status = complete && copy.downloaded == copy.targetBytes ? .ready : .incomplete
       }
       try store(copy)
       problems[version] = nil
@@ -613,6 +645,7 @@ final class Downloads {
     try copy.authorize()
     guard layout.contains(position) else { throw ReaderError.mediaChanged }
     if position.bookMs >= layout.durationMs { position = layout.position(at: 0) }
+    guard copy.includes(layout.track(at: position.bookMs)) else { throw ReaderError.missingTrack }
     return OfflineStart(
       version: version,
       book: copy.book,
@@ -641,6 +674,7 @@ final class Downloads {
     guard let copy = books[version], allowed else { throw ReaderError.downloadDenied }
     try copy.authorize()
     guard track.ordinal > 0, track.ordinal <= copy.manifest.files.count else { throw ReaderError.mediaChanged }
+    guard copy.includes(track) else { throw ReaderError.missingTrack }
     let entry = copy.manifest.files[track.ordinal - 1]
     guard entry.trackIds == [track.id] else { throw ReaderError.mediaChanged }
     let token = invalidations[version]
@@ -648,6 +682,7 @@ final class Downloads {
       let url = try await audio.verifiedURL(entry, version: version)
       let current = try currentCopy(version, since: token)
       try current.authorize()
+      guard current.includes(track) else { throw ReaderError.missingTrack }
       return url
     } catch {
       // A damaged upcoming track cannot interrupt a different, verified
@@ -733,11 +768,12 @@ extension Downloads {
     guard allowed else { return nil }
     if let expected = entry.download ?? entry.selection?.version ?? entry.position?.mediaVersionId {
       guard let copy = books[expected], copy.book.id == entry.itemId, copy.valid else { return nil }
+      if entry.selection != nil || entry.download == nil { return copy.covers(entry) ? copy : nil }
       return copy
     }
     // Without a known edition, never guess between multiple local versions.
     var found: OfflineBook?
-    for copy in books.values where copy.book.id == entry.itemId && copy.valid {
+    for copy in books.values where copy.book.id == entry.itemId && copy.valid && copy.covers(entry) {
       if found != nil { return nil }
       found = copy
     }
@@ -753,6 +789,7 @@ extension Downloads {
     let version = lease.mediaVersionId
     guard allowed, !connected, var copy = books[version], !busy.contains(version), copy.valid,
       copy.book.id == lease.itemId, timeline == copy.manifest.timeline, timeline.contains(point),
+      copy.includes(timeline.track(at: point.bookMs)),
       lease.deviceId == api.identity.deviceId, lease.syncDeadlineAt > Date()
     else { throw ReaderError.unavailable }
     let previous = copy.sync

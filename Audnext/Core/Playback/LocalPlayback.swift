@@ -28,6 +28,7 @@ extension ReaderPlayer {
     guard let downloads, let copy = downloads.books[version], copy.book.id == entry.itemId else {
       throw ReaderError.unavailable
     }
+    guard copy.covers(entry) else { throw ReaderError.missingTrack }
     let requested = try entry.start(in: copy.manifest.timeline).map(copy.manifest.timeline.position(at:))
     let saved: OfflineStart
     do {
@@ -87,6 +88,7 @@ extension ReaderPlayer {
   func switchToLocalCopy() -> Bool {
     guard switchOnDisconnect, !networkAvailable, let downloads, let current,
       let activeLease, let timeline, positionMs < range.upperBound,
+      downloads.books[timeline.mediaVersionId]?.covers(current) == true,
       let copy = try? downloads.continueLocally(
         lease: activeLease,
         point: timeline.position(at: positionMs),

@@ -166,6 +166,11 @@ struct LocalListOrder: Codable, Sendable {
         track = byVersion[copy.id]?[key]
       }
       if member.source.trackId != nil && track == nil { return nil }
+      if let track {
+        guard copy.includes(track) else { return nil }
+      } else if copy.selection != nil {
+        return nil
+      }
       let preview = PreviewInfo(
         coverUrl: copy.book.cover?.url,
         durationMs: track?.durationMs ?? copy.book.durationMs,
@@ -241,9 +246,12 @@ final class ReadingLists {
     try Task.checkCancellation()
     guard downloads.allowed else { return [] }
     // Rights can change while the local index is being read.
-    let available = Set(downloads.books.values.filter(\.valid).map(\.id))
     return result.compactMap { list in
-      let selected = list.items.filter { entry in entry.mediaVersionId.map(available.contains) == true }
+      let selected = list.items.filter { entry in
+        guard let id = entry.mediaVersionId, let copy = downloads.books[id], copy.valid else { return false }
+        if let track = entry.selection?.track { return copy.includes(track) }
+        return copy.selection == nil
+      }
       guard !selected.isEmpty else { return nil }
       return BookCollection(collectionId: list.id, revision: list.revision, name: list.name, items: selected)
     }

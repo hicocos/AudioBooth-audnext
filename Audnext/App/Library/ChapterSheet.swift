@@ -15,6 +15,7 @@ struct ChapterRow: View {
       same ? player.chapter?.id == chapter.id : progress > 0 && book.timeline?.chapter(at: progress)?.id == chapter.id
     let playing = selected && same && player.state == .playing
     let ms = selected && same ? player.clockMs : progress
+    let missing = !reader.online && !reader.downloads.hasChapter(chapter, in: book)
     HStack(spacing: 10) {
       Group {
         if playing {
@@ -34,7 +35,7 @@ struct ChapterRow: View {
         }
       }
       Spacer()
-      Text(ListeningTime.clock(chapter.durationMs))
+      Text(missing ? "未下载" : ListeningTime.clock(chapter.durationMs))
         .font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
     }
     .padding(.horizontal, 10).frame(minHeight: 52)
@@ -101,7 +102,10 @@ struct ChapterSheet: View {
                 ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position)
               }
               .buttonStyle(.plain)
-              .disabled(!book.canPlay || !reader.rules.webPlayback)
+              .disabled(
+                !book.canPlay || !reader.rules.webPlayback
+                  || (!reader.online && !reader.downloads.hasChapter(chapter, in: book))
+              )
               .id(chapter.id)
             }
           }
@@ -175,6 +179,7 @@ struct TrackPicker: View {
   let book: BookDetail
   let timeline: Timeline
   var destination: BookCollection?
+  var downloading = false
   var completed: (() -> Void)?
   @State private var selection: Set<ReaderID> = []
   @State private var text = ""
@@ -182,17 +187,36 @@ struct TrackPicker: View {
   @State private var add = false
   @State private var saving = false
   @State private var results: TrackResults?
-  @State private var applied: String?
+  @State private var sizes: [ReaderID: Int64] = [:]
+  @State private var applied: Filter?
+  private struct Filter: Equatable {
+    let term: String
+    let online: Bool
+    let parts: DownloadSelection?
+  }
   @State private var included = Set<ReaderID>()
 
   var body: some View {
     let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let copy = reader.downloads.books[timeline.mediaVersionId]
+    let filter = Filter(term: term, online: reader.online, parts: copy?.selection)
     let shown = results?.tracks ?? []
     let matching = results?.ids ?? []
     let checked = matching.isSubset(of: selection)
     NavigationStack {
       List {
         if let problem { StatusLine(problem) }
+        if downloading {
+          Section {
+            Text(book.title).font(.headline)
+            if let plan = copy?.selection {
+              Text("已选入下载 \(plan.requested.count) 集 · 可收听 \(copy.valid ? plan.ready.count : 0) 集")
+                .foregroundStyle(Color.muted)
+            }
+          } footer: {
+            Text("按原始音轨下载，可输入 2、5-12、18 批量选择。已有文件会先校验。")
+          }
+        }
         if let destination {
           Section {
             Text(book.title).font(.headline)
@@ -203,7 +227,7 @@ struct TrackPicker: View {
         }
         if destination == nil || reader.rules.collectionTracks == true {
           Section {
-            if applied != term {
+            if applied != filter {
               ProgressView().frame(maxWidth: .infinity, minHeight: 60)
             } else if shown.isEmpty {
               ContentUnavailableView("没有匹配的单集", systemImage: "magnifyingglass", description: Text("输入标题或集数，例如 1,5-12。"))
@@ -216,21 +240,47 @@ struct TrackPicker: View {
               Spacer()
               Button(checked && !matching.isEmpty ? "取消全选结果" : "全选结果") {
                 if checked { selection.subtract(matching) } else { selection.formUnion(matching) }
-              }.disabled(matching.isEmpty || applied != term)
+              }.disabled(matching.isEmpty || applied != filter)
             }
           }
         }
       }
       .searchable(text: $text, prompt: "集名、集数或范围，例如 5-12")
-      .task(id: term) {
-        guard applied != term else { return }
-        let existing = destination?.existingTracks(in: book.id) ?? []
-        guard let found = try? await TrackResults.matching(term, in: timeline, excluding: existing),
+      .task(id: filter) {
+        guard applied != filter else { return }
+        var existing = destination?.existingTracks(in: book.id) ?? []
+        if downloading, let copy {
+          if let parts = copy.selection {
+            existing = Set(timeline.tracks.lazy.filter { parts.requested.contains($0.ordinal) }.map(\.id))
+          } else {
+            existing = Set(timeline.tracks.map(\.id))
+          }
+        }
+        let permitted = !filter.online && !downloading ? filter.parts?.ready : nil
+        guard
+          let found = try? await TrackResults.matching(term, in: timeline, excluding: existing, available: permitted),
           !Task.isCancelled
         else { return }
+        selection.subtract(existing)
+        if let permitted {
+          selection = selection.intersection(timeline.tracks.lazy.filter { permitted.contains($0.ordinal) }.map(\.id))
+        }
+        #if AUDNEXT_SCREENSHOTS && DEBUG && targetEnvironment(simulator)
+        if downloading, applied == nil, ProcessInfo.processInfo.environment["AUDNEXT_SCREEN"] == "choose-download" {
+          selection = Set(found.tracks.prefix(2).map(\.id))
+        }
+        #endif
         included = existing
         results = found
-        applied = term
+        applied = filter
+      }
+      .task(id: reader.online) {
+        guard downloading && reader.online else { return }
+        if let copy {
+          sizes = copy.manifest.trackSizes
+        } else if let manifest = try? await reader.api.downloadManifest(for: book), !Task.isCancelled {
+          sizes = manifest.trackSizes
+        }
       }
       .safeAreaInset(edge: .bottom) {
         if destination == nil || reader.rules.collectionTracks == true {
@@ -238,7 +288,7 @@ struct TrackPicker: View {
         }
       }
       .disabled(saving)
-      .readerPage("选择音轨")
+      .readerPage(downloading ? "选集下载" : "选择音轨")
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() }.disabled(saving) }
         ToolbarItem(placement: .topBarTrailing) {
@@ -262,7 +312,9 @@ struct TrackPicker: View {
         Text("\(track.ordinal)").font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
         Text(track.title).foregroundStyle(Color.ink).lineLimit(2)
         Spacer()
-        Text(present ? "已加入" : ListeningTime.clock(track.durationMs)).font(.caption.monospacedDigit()).foregroundStyle(
+        Text(present ? "已加入" : (sizes[track.id].map { bytes($0) } ?? ListeningTime.clock(track.durationMs))).font(
+          .caption.monospacedDigit()
+        ).foregroundStyle(
           Color.muted
         )
       }
@@ -276,10 +328,12 @@ struct TrackPicker: View {
   private var actions: some View {
     VStack(spacing: 8) {
       HStack {
-        Text("已选 \(selection.count) 集").font(.caption).foregroundStyle(Color.muted)
+        Text(selectionLabel).font(.caption).foregroundStyle(Color.muted)
         Spacer()
         if saving {
           ProgressView()
+        } else if downloading {
+          if reader.downloads.needsWiFi { Text("等待 Wi-Fi").font(.caption).foregroundStyle(Color.muted) }
         } else if let destination {
           Button("加入当前书单") { Task { await join(destination, members: members) } }
             .disabled(!reader.online || selection.isEmpty)
@@ -287,10 +341,31 @@ struct TrackPicker: View {
           Button("加入书单") { add = true }.disabled(selection.isEmpty)
         }
       }.font(.subheadline.weight(.medium)).frame(minHeight: 40)
-      if destination == nil && book.canPlay && reader.rules.webPlayback {
+      if downloading {
+        Button("下载所选单集") { Task { await downloadSelected() } }.buttonStyle(PrimaryButtonStyle())
+          .disabled(!reader.online || !reader.downloads.allowed || selection.isEmpty || saving)
+      } else if destination == nil && book.canPlay && reader.rules.webPlayback {
         Button("按集数顺序播放") { play() }.buttonStyle(PrimaryButtonStyle()).disabled(selection.isEmpty)
       }
     }
+  }
+
+  private var selectionLabel: String {
+    let title = "已选 \(selection.count) 集"
+    guard downloading && !selection.isEmpty && !sizes.isEmpty else { return title }
+    let sum = selection.reduce(Int64(0)) { total, id in total + (sizes[id] ?? 0) }
+    return title + " · " + bytes(sum)
+  }
+
+  private func downloadSelected() async {
+    guard !saving, !selection.isEmpty else { return }
+    saving = true
+    defer { saving = false }
+    do {
+      try await reader.downloads.enqueue(book, tracks: selection)
+      reader.message = "已加入下载队列 · \(selection.count) 集"
+      dismiss()
+    } catch { problem = ReaderError.message(error) }
   }
 
   private func join(_ list: BookCollection, members: [CollectionMember]) async {
