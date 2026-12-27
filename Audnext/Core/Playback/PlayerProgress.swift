@@ -79,7 +79,11 @@ extension ReaderPlayer {
       guard state == .playing, wantsPlayback else { return }
       observeTime(min(range.upperBound, slice.bookTime(ms)))
     case .ended:
-      if let ms = output.mediaMs { observeTime(min(range.upperBound, slice.bookTime(ms))) }
+      // A periodic tick can restart an interval before AVFoundation posts
+      // the item's end notification. During the new seek there is no valid
+      // media clock yet, even though the underlying item is still the same.
+      guard let ms = output.mediaMs, wantsPlayback else { return }
+      observeTime(min(range.upperBound, slice.bookTime(ms)))
       if outputId == id { finishSlice() }
     case .failed(let reason):
       recover(reason)

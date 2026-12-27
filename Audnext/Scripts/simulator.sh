@@ -60,22 +60,6 @@ app="$work/DerivedData/Build/Products/Debug-iphonesimulator/Audnext.app"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 xcrun simctl status_bar "$device" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
-screens=(home discover search book notes related intro player night effects repeat profile login speed sleep journal chapters captions preferences playback-options tools network security membership connection marks downloads review storage queue skip export large large-home wide)
-for screen in "${screens[@]}"; do
-  SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$device" com.audnext.preview \
-    -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
-  if [[ "$screen" == "home" ]]; then sleep 12; else sleep 5; fi
-  xcrun simctl io "$device" screenshot "$out/$screen.png"
-  xcrun simctl terminate "$device" com.audnext.preview
-done
-python3 - "$out" "${screens[@]}" <<'PY'
-from pathlib import Path
-import sys,hashlib
-files = [Path(sys.argv[1]) / (mode + ".png") for mode in sys.argv[2:]]
-if len({hashlib.sha256(f.read_bytes()).digest() for f in files}) != len(files):
-    raise SystemExit("Unexpected duplicate or missing previews")
-PY
-
 # Check actual AVQueuePlayer behavior separately from the layout fixtures.
 check_audio() {
   local target="$1" data report i
@@ -95,6 +79,22 @@ check_audio() {
 }
 check_audio "$device"
 
+screens=(home discover search book notes related intro player night effects repeat profile login speed sleep journal chapters captions preferences playback-options tools network security membership connection marks downloads review storage queue skip export large large-home wide)
+for screen in "${screens[@]}"; do
+  SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$device" com.audnext.preview \
+    -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+  if [[ "$screen" == "home" ]]; then sleep 12; else sleep 5; fi
+  xcrun simctl io "$device" screenshot "$out/$screen.png"
+  xcrun simctl terminate "$device" com.audnext.preview
+done
+python3 - "$out" "${screens[@]}" <<'PY'
+from pathlib import Path
+import sys,hashlib
+files = [Path(sys.argv[1]) / (mode + ".png") for mode in sys.argv[2:]]
+if len({hashlib.sha256(f.read_bytes()).digest() for f in files}) != len(files):
+    raise SystemExit("Unexpected duplicate or missing previews")
+PY
+
 if [[ -n "$small" ]]; then
   if [[ "$booted" = true ]]; then
     xcrun simctl status_bar "$device" clear
@@ -106,6 +106,7 @@ if [[ -n "$small" ]]; then
   xcrun simctl bootstatus "$small" -b
   xcrun simctl install "$small" "$app"
   xcrun simctl status_bar "$small" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
+  check_audio "$small"
   for screen in home player sleep search journal login wide preferences; do
     SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$small" com.audnext.preview \
       -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
@@ -113,5 +114,4 @@ if [[ -n "$small" ]]; then
     xcrun simctl io "$small" screenshot "$out/small-$screen.png"
     xcrun simctl terminate "$small" com.audnext.preview
   done
-  check_audio "$small"
 fi

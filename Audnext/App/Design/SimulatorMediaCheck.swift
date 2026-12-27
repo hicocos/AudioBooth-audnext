@@ -208,6 +208,25 @@ final class SimulatorMediaCheck {
     progress.connected = false
     await api.setConnectivity(false)
     let player = ReaderPlayer(api: api, sessions: sessions, progress: progress, output: output, downloads: downloads)
+    let onEvent = output.event
+    var recent: [String] = []
+    output.event = { [weak player] id, event in
+      let current = player?.outputId == id
+      onEvent?(id, event)
+      guard let player else { return }
+      recent.append(
+        "\(current ? "active" : "old") \(event) -> \(player.state), \(player.positionMs) ms, pass \(player.loop?.pass ?? 0)"
+      )
+      if recent.count > 24 { recent.removeFirst() }
+    }
+    var passed = false
+    defer {
+      if !passed {
+        report.append(contentsOf: recent)
+        report.append("reader \(player.state), \(player.positionMs) ms, pass \(player.loop?.pass ?? 0)")
+      }
+      output.event = onEvent
+    }
     player.settings = ReaderSettings(scope: suite, store: store)
     player.networkAvailable = false
     player.journal = ListeningJournal(files: files)
@@ -245,6 +264,7 @@ final class SimulatorMediaCheck {
     let resume: LocalResume? = try files.load(copy.resumeFile)
     guard resume?.position.bookMs == position else { throw ReaderError.progress }
     report.append("unplug protected, persisted \(position) ms")
+    passed = true
   }
 
   private static func silence() -> Data {

@@ -124,7 +124,13 @@ final class AudioPlayer: AudioOutput {
   }
 
   func limitPlayback(to ms: Int64?) {
-    player.currentItem?.forwardPlaybackEndTime = ms.map { CMTime(value: $0, timescale: 1_000) } ?? .invalid
+    guard let item = player.currentItem else { return }
+    // A redundant end-time change while repositioning can interrupt the
+    // seek. In particular every intermediate repeat has the same cutoff.
+    let end = ms.map { CMTime(value: $0, timescale: 1_000) } ?? .invalid
+    let previous = item.forwardPlaybackEndTime
+    guard previous.isValid != end.isValid || (end.isValid && CMTimeCompare(previous, end) != 0) else { return }
+    item.forwardPlaybackEndTime = end
   }
 
   func fullyBuffered(through endMs: Int64) -> Bool {

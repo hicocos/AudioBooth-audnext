@@ -64,6 +64,12 @@ import Testing
   output.event?(first, .ended)
   #expect(player.loop?.pass == 2)
   let second = try #require(output.current)
+  // A late notification can reach the new observer on the same item
+  // while the second pass is still seeking back to its start.
+  output.mediaMs = nil
+  output.event?(second, .ended)
+  #expect(player.loop?.pass == 2 && player.positionMs == 5_000 && !player.waitingForConnection)
+  #expect(player.recoveryCount == 0 && output.current == second)
   output.tick(9_998)
   output.event?(second, .ended)
   #expect(player.loop?.pass == 3 && output.limit == nil)
