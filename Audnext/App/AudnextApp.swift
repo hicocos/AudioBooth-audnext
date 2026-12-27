@@ -13,9 +13,7 @@ struct AudnextApp: App {
           ReaderTabs()
             .environment(reader)
             .id(reader.api.identity.deviceKey)
-            .preferredColorScheme(
-              reader.settings.theme == "dark" ? .dark : reader.settings.theme == "light" ? .light : nil
-            )
+            .modifier(ReaderAppearance(settings: reader.settings))
             .task {
               await reader.start()
               for await _ in reader.api.expiration {
@@ -52,8 +50,11 @@ struct AudnextApp: App {
           SignInScreen()
         }
       }
+      .sheet(item: Binding(get: { model.network.prompt }, set: { model.network.prompt = $0 })) { request in
+        LocalNetworkSheet(request: request).environment(model)
+      }
       .environment(model)
-      .tint(Color.forest)
+      .tint(Color("Forest"))
       .task { await model.start() }
     }
   }
@@ -62,12 +63,55 @@ struct AudnextApp: App {
 @MainActor @Observable
 final class AppModel {
   let store = KeychainStore()
+  let network = NetworkState()
   private(set) var reader: ReaderContext?
   private(set) var busy = false
   private(set) var restoring = true
   var lastSite: String = ""
   var problem: String?
   var retryRestore = false
+  var suggestedUser = ""
+  private(set) var profiles: [ReaderProfile] = []
+  var vault: AccountVault { AccountVault(store: store) }
+
+  func refreshProfiles() {
+    do { profiles = try vault.profiles() } catch { problem = ReaderError.message(error) }
+  }
+
+  func switchAccount(to profile: ReaderProfile? = nil) async {
+    guard !busy, profile?.id != reader?.api.identity.deviceKey || profile == nil else { return }
+    busy = true
+    problem = nil
+    retryRestore = false
+    UserDefaults.standard.set(true, forKey: Self.signedOut)
+    if let reader {
+      await reader.close()
+      do { try await reader.api.deactivate() } catch { problem = ReaderError.message(error) }
+      self.reader = nil
+    }
+    lastSite = profile?.site ?? ""
+    suggestedUser = profile?.username ?? ""
+    if let profile {
+      do { retryRestore = try vault.select(profile.id) } catch { problem = ReaderError.message(error) }
+    }
+    refreshProfiles()
+    busy = false
+    if retryRestore { await restore() }
+  }
+
+  func removeProfile(_ profile: ReaderProfile) async {
+    guard !busy else { return }
+    if reader?.api.identity.deviceKey == profile.id { await signOut() }
+    do {
+      try vault.leave(profile.id, removeProfile: true)
+      if lastSite == profile.site && (suggestedUser.isEmpty || suggestedUser == profile.username) {
+        lastSite = ""
+        suggestedUser = ""
+      }
+      retryRestore = reader == nil && (try? vault.current()) != nil
+      refreshProfiles()
+    } catch { problem = ReaderError.message(error) }
+  }
 
   @ObservationIgnored private var didStart = false
   private static let signedOut = "audnext.signed-out"
@@ -75,6 +119,7 @@ final class AppModel {
   func start() async {
     guard !didStart else { return }
     didStart = true
+    refreshProfiles()
     guard !UserDefaults.standard.bool(forKey: Self.signedOut) else {
       restoring = false
       return
@@ -84,6 +129,7 @@ final class AppModel {
 
   func restore() async {
     guard reader == nil, !busy, restoring || retryRestore else { return }
+    let requested = retryRestore
     restoring = true
     retryRestore = false
     busy = true
@@ -92,19 +138,25 @@ final class AppModel {
     do {
       guard let saved = try RememberedLogin.read(from: store) else { return }
       lastSite = saved.site
-      let site = Site(origin: try Origin(saved.site), store: store)
+      let site = self.site(at: try Origin(saved.site))
+      if requested && !site.permitted {
+        retryRestore = true
+        network.request(site.origin) { [weak self] in await self?.restore() }
+        return
+      }
       let rules: SiteRules
       do {
         rules = try await site.rules()
-      } catch ReaderError.network {
+      } catch ReaderError.network, ReaderError.localPaused {
         let offline = try ReaderAPI(offline: site, saved: saved)
         let files = try DeviceFiles(identity: offline.identity)
         guard let cached: SiteRules = try files.load("site.json"),
           try !files.names(ending: OfflineBook.suffix).isEmpty
-        else { throw ReaderError.network }
+        else { throw site.permitted ? ReaderError.network : ReaderError.localPaused }
         try cached.check()
-        let context = try ReaderContext(api: offline, site: site, rules: cached, offlineOnly: true)
+        let context = try ReaderContext(api: offline, site: site, rules: cached, network: network, offlineOnly: true)
         reader = context
+        UserDefaults.standard.removeObject(forKey: Self.signedOut)
         return
       }
       let api = try await site.restore(saved)
@@ -113,6 +165,10 @@ final class AppModel {
       retryRestore = (try? RememberedLogin.read(from: store)) != nil
       problem = ReaderError.message(error)
     }
+  }
+
+  func site(at origin: Origin) -> Site {
+    Site(origin: origin, store: store, approval: origin.isLocalHTTP ? network.approval : nil)
   }
 
   func signIn(
@@ -138,11 +194,12 @@ final class AppModel {
       remember: remember
     )
     try await install(api: api, site: site, rules: rules)
+    refreshProfiles()
   }
 
   private func install(api: ReaderAPI, site: Site, rules: SiteRules) async throws {
     do {
-      reader = try ReaderContext(api: api, site: site, rules: rules)
+      reader = try ReaderContext(api: api, site: site, rules: rules, network: network)
       UserDefaults.standard.removeObject(forKey: Self.signedOut)
       problem = nil
       retryRestore = false
@@ -167,6 +224,8 @@ final class AppModel {
       problem = "已离开本机账号，未能确认站点退出结果，请在站点检查设备。"
     }
     self.reader = nil
+    suggestedUser = ""
+    refreshProfiles()
     busy = false
   }
 }

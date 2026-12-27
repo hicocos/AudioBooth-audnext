@@ -8,9 +8,10 @@ struct ShelfScreen: View {
     case recent = "在听"
   }
   @Environment(ReaderContext.self) private var reader
-  @State private var tab = ShelfTab.books
+  private var tab: ShelfTab { reader.shelfTab }
 
   var body: some View {
+    @Bindable var reader = reader
     VStack(spacing: 12) {
       HStack {
         Text("书架").font(.largeTitle.bold()).foregroundStyle(Color.ink)
@@ -20,7 +21,7 @@ struct ShelfScreen: View {
         }.accessibilityLabel("本机下载")
         SearchLink()
       }.padding(.horizontal, 20).padding(.top, 12)
-      Picker("书架内容", selection: $tab) {
+      Picker("书架内容", selection: $reader.shelfTab) {
         ForEach(ShelfTab.allCases, id: \.self) { item in
           if item != .tracks || reader.rules.trackFavorites == true {
             Text(item.rawValue).tag(item)
@@ -43,14 +44,14 @@ struct ShelfScreen: View {
             }
           }.padding(.horizontal, 20)
         }
-        .task(id: reader.library.selectedLibrary) { await reader.library.loadRecent(reset: true) }
+        .task(id: reader.library.selectedLibrary) { await reader.library.reloadHome() }
         .refreshable { await reader.library.loadRecent() }
       }
     }
     .toolbar(.hidden, for: .navigationBar)
-    .background(Color.paper.ignoresSafeArea())
+    .background { ReaderBackdrop() }
     .onChange(of: reader.rules.trackFavorites) {
-      if reader.rules.trackFavorites != true && tab == .tracks { tab = .books }
+      if reader.rules.trackFavorites != true && tab == .tracks { reader.shelfTab = .books }
     }
   }
 }

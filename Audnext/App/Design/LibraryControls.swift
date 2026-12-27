@@ -118,7 +118,7 @@ struct ContinuingScreen: View {
       }.padding(.horizontal, 20).padding(.bottom, 20)
     }
     .readerPage("在听")
-    .task(id: library.selectedLibrary) { await library.loadRecent(reset: true) }
+    .task(id: library.selectedLibrary) { await library.reloadHome() }
     .refreshable { await library.loadRecent() }
   }
 }

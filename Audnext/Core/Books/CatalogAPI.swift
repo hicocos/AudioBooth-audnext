@@ -48,18 +48,28 @@ extension ReaderAPI {
     return try await page("me/continue", query: query, cursor: cursor)
   }
 
-  func books(_ filter: CatalogFilter, cursor: String? = nil) async throws -> Page<BookSummary> {
-    try await page("items", query: filter.query(), cursor: cursor)
+  func books(
+    _ filter: CatalogFilter,
+    cursor: String? = nil,
+    numbered: Bool = false,
+    limit: Int = 24
+  ) async throws -> Page<BookSummary> {
+    var query = try filter.query()
+    if numbered { query["include_total"] = "true" }
+    return try await page("items", query: query, cursor: cursor, limit: limit)
   }
 
   func entities(
     _ kind: EntityKind,
     library: ReaderID?,
     text: String,
-    cursor: String? = nil
+    cursor: String? = nil,
+    numbered: Bool = false
   ) async throws -> Page<DiscoveryEntity> {
     var query = ["kind": kind.rawValue, "availability": "available"]
     let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard q.count <= 128 else { throw ReaderError.explanation("搜索内容请控制在 128 个字以内。") }
+    if numbered { query["include_total"] = "true" }
     if !q.isEmpty { query["q"] = q }
     query["library_id"] = library?.description
     return try await page("discovery/entities", query: query, cursor: cursor)

@@ -89,7 +89,14 @@ struct BookmarkSheet: View {
     return HStack(spacing: 10) {
       Button {
         dismiss()
-        reader.play(PlayRequest(book.id, title: book.title, position: mark.position))
+        reader.play(
+          PlayRequest(
+            book.id,
+            title: book.title,
+            position: mark.position,
+            download: reader.online ? nil : mark.position.mediaVersionId
+          )
+        )
       } label: {
         VStack(alignment: .leading, spacing: 8) {
           HStack {
@@ -117,13 +124,22 @@ struct BookmarkSheet: View {
 
   private func load(_ more: Bool) async {
     guard reader.online else {
-      let cached = book.mediaVersionId.map(reader.downloads.storedBookmarks) ?? []
+      reader.journal.prepareNotes()
+      let cached =
+        reader.journal.notes[book.id]?.map(\.mark) ?? book.mediaVersionId.map(reader.downloads.storedBookmarks) ?? []
       await store.load(reset: true) { _ in Page(items: cached, nextCursor: nil) }
       return
     }
     reader.bookmarks.retry()
     await store.load(more: more) { cursor in try await reader.api.bookmarks(for: book.id, cursor: cursor) }
     if let version = book.mediaVersionId, store.problem == nil && store.loaded {
+      reader.journal.index(
+        store.items,
+        item: book.id,
+        title: book.title,
+        timeline: book.timeline,
+        complete: store.nextCursor == nil
+      )
       reader.downloads.cacheBookmarks(store.items, for: version, complete: store.nextCursor == nil)
     }
   }
@@ -150,6 +166,7 @@ struct BookmarkSheet: View {
   private func remove(_ mark: Bookmark) async {
     do {
       try await reader.api.deleteBookmark(mark)
+      reader.journal.removeMark(mark)
       let version = mark.position.mediaVersionId
       let remaining = reader.downloads.storedBookmarks(version).filter { $0.id != mark.id }
       reader.downloads.cacheBookmarks(remaining, for: version)
@@ -261,6 +278,7 @@ private struct BookmarkEditor: View {
     guard let original else { return }
     do {
       let snapshot = try await reader.api.bookmarkSnapshot(for: book.id)
+      reader.journal.index(snapshot, item: book.id, title: book.title, timeline: book.timeline, complete: true)
       if let version = book.mediaVersionId { reader.downloads.cacheBookmarks(snapshot, for: version) }
       problem = nil
       saved()
@@ -286,6 +304,7 @@ private struct BookmarkEditor: View {
     do {
       if let original {
         let mark = try await reader.api.saveBookmark(original, item: book.id, position: original.position, note: text)
+        reader.journal.index([mark], item: book.id, title: book.title, timeline: book.timeline, complete: false)
         reader.downloads.cacheBookmarks([mark], for: mark.position.mediaVersionId, complete: false)
         saved()
       } else {

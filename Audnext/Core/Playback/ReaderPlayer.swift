@@ -6,6 +6,7 @@ final class ReaderPlayer {
   let api: ReaderAPI
   let sessions: PlaybackSessions
   let progress: ProgressQueue
+  var journal: ListeningJournal?
   let output: any AudioOutput
   let downloads: Downloads?
   var offline: OfflineStart?

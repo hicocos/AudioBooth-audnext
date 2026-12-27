@@ -73,7 +73,7 @@ struct BookScreen: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
           Menu {
-            Button("分享书籍", systemImage: "square.and.arrow.up") { sheet = .share }
+            if !reader.site.origin.isLocalHTTP { Button("分享书籍", systemImage: "square.and.arrow.up") { sheet = .share } }
             Button("收听记录", systemImage: "clock.arrow.circlepath") { sheet = .history }
             Button("加入书单", systemImage: "text.badge.plus") { sheet = .list }
             if book.timeline != nil, reader.rules.collectionTracks == true || (book.canPlay && reader.rules.webPlayback)

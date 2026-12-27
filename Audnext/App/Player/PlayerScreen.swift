@@ -4,6 +4,7 @@ struct PlayerScreen: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.verticalSizeClass) private var vertical
   @Environment(\.dynamicTypeSize) private var type
+  @Environment(\.readerMotion) private var animate
   @State private var panel: Panel?
   @State private var captured: Position?
   @State private var selectedTrack: Track?
@@ -54,7 +55,7 @@ struct PlayerScreen: View {
       }
     }
     .toolbar(.hidden, for: .navigationBar)
-    .background(Color.paper.ignoresSafeArea())
+    .background { ReaderBackdrop() }
     .sheet(item: $panel) { panel in
       switch panel {
       case .jump:
@@ -103,7 +104,7 @@ struct PlayerScreen: View {
       Spacer()
       HStack(spacing: 6) {
         if player.state == .playing {
-          Image(systemName: "waveform").symbolEffect(.variableColor.iterative, options: .repeating)
+          Image(systemName: "waveform").symbolEffect(.variableColor.iterative, options: .repeating, isActive: animate)
         }
         Text(status).lineLimit(1)
       }
@@ -114,7 +115,7 @@ struct PlayerScreen: View {
           Button("跳转到指定时间", systemImage: "clock") { showTimeJump() }
         }
         if reader.online, let book = player.book {
-          Button("分享书籍", systemImage: "square.and.arrow.up") { panel = .share }
+          if !reader.site.origin.isLocalHTTP { Button("分享书籍", systemImage: "square.and.arrow.up") { panel = .share } }
           Button("收听记录", systemImage: "clock.arrow.circlepath") { panel = .history }
           Button("加入书单", systemImage: "text.badge.plus") { panel = .addBook }
           if reader.rules.collectionTracks == true, let track = player.track {

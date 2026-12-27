@@ -6,7 +6,20 @@ final class ReaderLibrary {
   let api: ReaderAPI
   var rules: SiteRules
   var account: Account?
-  var selectedLibrary: ReaderID?
+  let cache: LibraryCache
+  private let settings: ReaderSettings
+  var selectedLibrary: ReaderID? {
+    didSet {
+      guard oldValue != selectedLibrary else { return }
+      settings.library = selectedLibrary
+      invalidateHome()
+    }
+  }
+  private(set) var isPreview = false
+  @ObservationIgnored var warm: (@MainActor ([Cover]) -> Void)?
+  @ObservationIgnored private var homeTask: Task<Void, Never>?
+  @ObservationIgnored private var homeDate: ContinuousClock.Instant?
+  @ObservationIgnored private var closed = false
   private(set) var libraries: [Library] = []
   private(set) var home: LibraryHome?
   let listening = PageStore<ContinuingBook>()
@@ -19,11 +32,13 @@ final class ReaderLibrary {
   var tracksChanged = 0
   var collectionsChanged = 0
   @ObservationIgnored private var homeRequest = ReaderID()
-  @ObservationIgnored private var loadedLibrary: ReaderID?
 
-  init(api: ReaderAPI, rules: SiteRules) {
+  init(api: ReaderAPI, rules: SiteRules, settings: ReaderSettings) {
     self.api = api
     self.rules = rules
+    self.settings = settings
+    selectedLibrary = settings.library
+    cache = LibraryCache(identity: api.identity)
   }
 
   var libraryName: String { libraries.first { $0.id == selectedLibrary }?.name ?? "全部书库" }
@@ -42,27 +57,70 @@ final class ReaderLibrary {
     }
   }
 
-  func reloadHome() async {
-    let id = ReaderID()
-    let library = selectedLibrary
-    let reset = library != loadedLibrary
-    if reset { home = nil }
-    loadedLibrary = library
-    homeRequest = id
+  func invalidateHome() {
+    homeRequest = ReaderID()
+    homeTask?.cancel()
+    homeTask = nil
+    homeDate = nil
+    home = nil
     homeError = nil
-    loadingHome = true
-    defer { if homeRequest == id { loadingHome = false } }
-    async let feed = api.home(library: library)
-    async let recent: Void = loadRecent(reset: reset)
-    do {
-      let snapshot = try await feed
-      try Task.checkCancellation()
-      guard homeRequest == id, library == selectedLibrary else { return }
-      home = snapshot
-    } catch {
-      if homeRequest == id && !Task.isCancelled { homeError = ReaderError.message(error) }
+    isPreview = false
+    loadingHome = false
+    listening.clear()
+  }
+
+  func close() async {
+    closed = true
+    invalidateHome()
+    await cache.clear(closing: true)
+  }
+
+  /// Independent lifetime lets a fast tab switch reuse the first load.
+  func reloadHome(force: Bool = false) async {
+    guard !closed else { return }
+    if !force {
+      if let homeTask { await homeTask.value; return }
+      if let homeDate, homeDate.duration(to: .now) < .seconds(30), listening.problem == nil { return }
     }
-    await recent
+    homeTask?.cancel()
+    let id = ReaderID()
+    homeRequest = id
+    loadingHome = true
+    homeError = nil
+    let task = Task { [weak self] in
+      guard let self else { return }
+      defer {
+        if homeRequest == id { loadingHome = false; homeTask = nil }
+      }
+      let library = selectedLibrary
+      async let recent: Void = loadRecent()
+      async let feed = api.home(library: library)
+      if home == nil, let saved = await cache.preview(library), homeRequest == id, !Task.isCancelled {
+        home = saved.display
+        isPreview = true
+      }
+      do {
+        let overview = try await feed
+        guard !Task.isCancelled, homeRequest == id else { return }
+        home = overview
+        isPreview = false
+        homeDate = .now
+        warm?(overview.recentlyAdded.prefix(4).compactMap(\.cover))
+        await cache.store(HomePreview(overview, library: library))
+      } catch {
+        guard !Task.isCancelled, homeRequest == id else { return }
+        homeError = ReaderError.message(error)
+        homeDate = nil
+        if (error as? ReaderError)?.removesPreview == true {
+          home = nil
+          isPreview = false
+          await cache.clear()
+        }
+      }
+      await recent
+    }
+    homeTask = task
+    await task.value
   }
 
   func loadRecent(reset: Bool = false, more: Bool = false) async {

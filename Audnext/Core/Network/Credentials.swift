@@ -13,18 +13,6 @@ struct RememberedLogin: Sendable, Codable {
   let refresh: String
   let expiresAt: Date
 
-  static func read(from store: any SecureStore) throws -> Self? {
-    guard let data = try store.read(storageKey) else { return nil }
-    guard let saved = try? Wire.decode(Self.self, from: data),
-      saved.expiresAt > Date(), Credentials.valid(saved.refresh),
-      let origin = try? Origin(saved.site), origin.value == saved.site,
-      !saved.deviceId.isEmpty, !saved.userId.isEmpty
-    else {
-      try store.write(nil, for: storageKey)
-      return nil
-    }
-    return saved
-  }
 }
 
 struct Credentials: Sendable {
@@ -35,7 +23,7 @@ struct Credentials: Sendable {
   let access: String
   let expiresAt: Date
   let saved: RememberedLogin
-  var cookie: String { "\(Self.accessName)=\(access)" }
+  var cookie: String { "\(identity.origin.accessCookieName)=\(access)" }
 
   init(_ response: Response, origin: Origin, user: ReaderID? = nil, device: ReaderID? = nil) throws {
     struct Auth: Decodable {
@@ -53,8 +41,13 @@ struct Credentials: Sendable {
       auth.accessExpiresAt > Date(), auth.refreshExpiresAt > Date()
     else { throw ReaderError.invalidSession }
 
-    access = try Self.secret(in: header, name: Self.accessName, path: "/api/v1")
-    let refresh = try Self.secret(in: header, name: Self.refreshName, path: "/api/v1/auth/refresh")
+    access = try Self.secret(in: header, name: origin.accessCookieName, path: "/api/v1", secure: !origin.isLocalHTTP)
+    let refresh = try Self.secret(
+      in: header,
+      name: origin.refreshCookieName,
+      path: "/api/v1/auth/refresh",
+      secure: !origin.isLocalHTTP
+    )
     identity = ReaderIdentity(origin: origin, userId: auth.userId, deviceId: auth.device.deviceId)
     expiresAt = auth.accessExpiresAt
     saved = RememberedLogin(
@@ -66,11 +59,11 @@ struct Credentials: Sendable {
     )
   }
 
-  static func issuedAccess(_ response: Response) -> String? {
+  static func issuedAccess(_ response: Response, origin: Origin) -> String? {
     guard response.status == 200, let header = response.cookies,
-      let access = try? secret(in: header, name: accessName, path: "/api/v1")
+      let access = try? secret(in: header, name: origin.accessCookieName, path: "/api/v1", secure: !origin.isLocalHTTP)
     else { return nil }
-    return "\(accessName)=\(access)"
+    return "\(origin.accessCookieName)=\(access)"
   }
 
   static func valid(_ token: String) -> Bool {
@@ -79,7 +72,7 @@ struct Credentials: Sendable {
 
   // Foundation can coalesce multiple Set-Cookie fields. Split at the next
   // cookie pair, never at the comma in an unrelated Expires attribute.
-  private static func secret(in header: String, name: String, path: String) throws -> String {
+  private static func secret(in header: String, name: String, path: String, secure: Bool) throws -> String {
     let fields = header.replacingOccurrences(
       of: #",\s*(?=[^,\s;=]+=)"#,
       with: "\n",
@@ -98,7 +91,7 @@ struct Credentials: Sendable {
         attributes[key] = split.count == 2 ? String(split[1]) : ""
       }
       guard secret == nil, valid(value), attributes["domain"] == nil, attributes["path"] == path,
-        attributes["secure"] == "", attributes["httponly"] == "",
+        secure ? attributes["secure"] == "" : attributes["secure"] == nil, attributes["httponly"] == "",
         let age = Int(attributes["max-age"] ?? ""), age > 0
       else { throw ReaderError.invalidSession }
       secret = value

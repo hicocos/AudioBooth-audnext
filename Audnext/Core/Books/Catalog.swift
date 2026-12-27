@@ -3,9 +3,11 @@ import Foundation
 struct Page<Entry: Decodable & Sendable>: Decodable, Sendable {
   let items: [Entry]
   let nextCursor: String?
+  var currentPage: Int? = nil
+  var totalPages: Int? = nil
 
   func map<T: Decodable & Sendable>(_ transform: (Entry) -> T) -> Page<T> {
-    Page<T>(items: items.map(transform), nextCursor: nextCursor)
+    Page<T>(items: items.map(transform), nextCursor: nextCursor, currentPage: currentPage, totalPages: totalPages)
   }
 }
 
@@ -45,7 +47,7 @@ enum EntityKind: String, CaseIterable, Sendable {
   var label: String {
     switch self {
     case .authors: "作者"
-    case .narrators: "演播"
+    case .narrators: "演播者"
     case .series: "系列"
     }
   }
@@ -80,8 +82,8 @@ struct Cover: Codable, Hashable, Sendable {
   }
 }
 
-struct BookSummary: Decodable, Identifiable, Sendable {
-  struct Card: Decodable, Sendable {
+struct BookSummary: Codable, Identifiable, Sendable {
+  struct Card: Codable, Sendable {
     let authors: [String]
     let narrators: [String]
     let hasAudio: Bool
@@ -163,7 +165,7 @@ struct ContinuingBook: Decodable, Identifiable, Sendable {
 }
 
 struct LibraryHome: Decodable, Sendable {
-  struct Counts: Decodable, Sendable {
+  struct Counts: Codable, Sendable {
     let readableItems: Int
     let completedItems: Int
     let inProgressItems: Int
@@ -209,7 +211,7 @@ struct CatalogFilter: Hashable, Sendable {
     var label: String {
       switch self {
       case .all: "全部"
-      case .notStarted: "未听"
+      case .notStarted: "未开始"
       case .inProgress: "在听"
       case .completed: "已听完"
       }

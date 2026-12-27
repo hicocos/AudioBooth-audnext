@@ -114,6 +114,20 @@ extension ReaderPlayer {
     }
   }
 
+  func suspendLocalNetwork() {
+    guard current != nil, offline == nil, !waitingForConnection, opening || hasSession else { return }
+    opening = false
+    replace { _ in }
+    if wantsPlayback {
+      waitForNetwork()
+    } else {
+      settle()
+      clearOutput()
+      state = .paused
+      publish()
+    }
+  }
+
   func waitForNetwork(canChangeSource: Bool = true) {
     settle()
     clearOutput()
@@ -268,7 +282,8 @@ extension ReaderPlayer {
       url: url,
       cookieValue: access.cookieValue,
       expiresAt: access.expiresAt,
-      path: access.path
+      path: access.path,
+      local: access.local
     )
     let id = ReaderID()
     if output.stage(.stream(permission), id: id) {

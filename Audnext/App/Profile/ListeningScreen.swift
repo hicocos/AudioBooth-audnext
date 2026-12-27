@@ -53,6 +53,7 @@ struct ListeningScreen: View {
       }.padding(20)
     }
     .readerPage("收听统计")
+    .toolbar { NavigationLink("足迹日历", value: ReaderRoute.localHistory) }
     .task(id: days) { await load() }
     .refreshable { await load() }
   }

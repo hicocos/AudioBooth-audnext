@@ -19,20 +19,31 @@ struct ProfileScreen: View {
         VStack(spacing: 0) {
           row("本机下载", icon: "arrow.down.circle", route: .downloads, value: "\(reader.downloads.books.count) 本")
           Divider()
+          row("收听历史", icon: "clock.arrow.circlepath", route: .localHistory)
+          Divider()
+          row("我的书签", icon: "bookmark", route: .marks)
+          Divider()
           row("进度同步", icon: "arrow.triangle.2.circlepath", route: .conflicts, value: syncLabel)
           Divider()
           if reader.online {
             row("收听统计", icon: "chart.bar", route: .listening)
             Divider()
-            row("站内消息", icon: "bell", route: .notifications, value: reader.unread == 0 ? "" : "\(reader.unread) 条未读")
+            row(
+              "消息中心",
+              icon: "bell",
+              route: .notifications,
+              value: reader.unread == 0 ? (reader.hasNewAnnouncement ? "新公告" : "") : "\(reader.unread) 条未读"
+            )
             Divider()
             row("我的反馈", icon: "text.bubble", route: .feedback)
           } else {
-            Button("重新连接站点") { Task { await reader.refresh() } }
+            Button("重新连接站点") { Task { await reader.resumeNetwork() } }
               .frame(maxWidth: .infinity, minHeight: 52)
           }
         }.readerCard(inset: 14)
         VStack(spacing: 0) {
+          row("服务器与账号", icon: "server.rack", route: .accounts)
+          Divider()
           if reader.online {
             row("设备管理", icon: "desktopcomputer", route: .devices)
             Divider()
@@ -46,7 +57,7 @@ struct ProfileScreen: View {
           .background(Color.card, in: RoundedRectangle(cornerRadius: 15))
       }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 26)
     }
-    .background(Color.paper.ignoresSafeArea())
+    .background { ReaderBackdrop() }
     .toolbar(.hidden, for: .navigationBar)
     .refreshable { await reader.refresh() }
     .task { if reader.online { await reader.refreshUnread() } }
@@ -68,6 +79,9 @@ struct ProfileScreen: View {
         VStack(alignment: .leading, spacing: 5) {
           Text(reader.library.account?.username ?? "读者").font(.title2.bold()).foregroundStyle(Color.ink)
           Text(reader.rules.name).font(.subheadline.weight(.medium)).foregroundStyle(Color.forest)
+          if reader.site.origin.isLocalHTTP {
+            Text("局域网 · 未加密").font(.caption.weight(.semibold)).foregroundStyle(Color.rust)
+          }
           Text(reader.site.origin.value).font(.caption).foregroundStyle(Color.muted).textSelection(.enabled)
         }
         Spacer()

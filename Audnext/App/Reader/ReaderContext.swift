@@ -1,5 +1,4 @@
 import Foundation
-import Network
 import Observation
 import UIKit
 
@@ -16,9 +15,23 @@ final class ReaderContext {
   let sessions: PlaybackSessions
   let settings: ReaderSettings
   let downloads: Downloads
+  let journal: ListeningJournal
   let bookmarks: BookmarkOutbox
   var tab: ReaderTab = .home
+  var shelfTab: ShelfScreen.ShelfTab = .books
+  var shelfSequence = 0
   var playSequence = 0
+  var announcement: String {
+    rules.announcement?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+  }
+  var announcementDigest: String { Wire.digest(Data(announcement.utf8)) }
+  var hasNewAnnouncement: Bool { !announcement.isEmpty && settings.announcementSeen != announcementDigest }
+
+  func showShelf(_ section: ShelfScreen.ShelfTab) {
+    shelfTab = section
+    shelfSequence += 1
+    tab = .shelf
+  }
   var message: String?
   var unread = 0
   var feedbackRevision = 0
@@ -26,22 +39,24 @@ final class ReaderContext {
   var offlineOnly: Bool
   var refreshing = false
   var active = true
-  @ObservationIgnored private let monitor = NWPathMonitor()
+  let network: NetworkState
   @ObservationIgnored private var grace: UIBackgroundTaskIdentifier = .invalid
   @ObservationIgnored private var graceId = ReaderID()
 
-  init(api: ReaderAPI, site: Site, rules: SiteRules, offlineOnly: Bool = false) throws {
+  init(api: ReaderAPI, site: Site, rules: SiteRules, network: NetworkState, offlineOnly: Bool = false) throws {
+    self.network = network
     self.offlineOnly = offlineOnly
     self.api = api
     self.site = site
-    library = ReaderLibrary(api: api, rules: rules)
     let files = try DeviceFiles(identity: api.identity)
     settings = ReaderSettings(scope: api.identity.accountKey)
+    library = ReaderLibrary(api: api, rules: rules, settings: settings)
     progress = try ProgressQueue(api: api, files: files)
     sessions = try PlaybackSessions(api: api, files: files)
     downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+    journal = ListeningJournal(files: files)
     bookmarks = try BookmarkOutbox(api: api, files: files, downloads: downloads)
-    covers = CoverStore(api: api, downloads: downloads)
+    covers = CoverStore(api: api, downloads: downloads, disk: library.cache)
     player = ReaderPlayer(
       api: api,
       sessions: sessions,
@@ -49,7 +64,14 @@ final class ReaderContext {
       output: AudioPlayer(covers: covers),
       downloads: downloads
     )
-    downloads.networkPolicy(wifiOnly: settings.wifiOnly)
+    player.journal = journal
+    bookmarks.journal = journal
+    downloads.journal = journal
+    library.warm = { [weak self] items in
+      guard let self, active, network.unmetered && online else { return }
+      covers.prefetch(Array(items.prefix(3)), network: network)
+    }
+    downloads.networkPolicy(wifiOnly: settings.wifiOnly, available: network.wifi)
     downloads.connectivity(!offlineOnly, permitsDownloads: rules.webPlayback && rules.webDownload != false)
     if offlineOnly {
       online = false
@@ -81,38 +103,50 @@ final class ReaderContext {
 
   var rules: SiteRules { library.rules }
 
+  var requiresConsent: Bool { site.origin.isLocalHTTP && network.approved != site.origin }
+
   func start() async {
-    monitor.pathUpdateHandler = { [weak self] path in
-      let connected = path.status == .satisfied
-      let wifi = connected && (path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet))
-      Task { @MainActor [weak self] in
-        guard let self, active else { return }
-        downloads.networkPolicy(wifiOnly: settings.wifiOnly, available: wifi)
-        guard online != connected else { return }
-        if offlineOnly {
-          if connected { await refresh() }
-          return
-        }
-        online = connected
-        progress.connected = connected
-        player.networkAvailable = connected
-        await api.setConnectivity(connected)
-        guard active, online == connected else { return }
-        if connected { player.reconnect() }
-        downloads.connectivity(connected, permitsDownloads: rules.webPlayback && rules.webDownload != false)
-        if connected { await refresh() }
-      }
+    network.changed = { [weak self] in
+      Task { @MainActor [weak self] in await self?.updateNetwork() }
     }
-    monitor.start(queue: DispatchQueue(label: "com.audnext.reader.connection"))
-    if !offlineOnly { await refresh(includeSite: false) }
+    await updateNetwork(initial: true)
+  }
+
+  func resumeNetwork() async {
+    guard active else { return }
+    if requiresConsent {
+      network.request(site.origin) { [weak self] in await self?.updateNetwork() }
+    } else {
+      await refresh()
+    }
+  }
+
+  private func updateNetwork(initial: Bool = false) async {
+    guard active else { return }
+    let connected = network.online != false && site.permitted
+    downloads.networkPolicy(wifiOnly: settings.wifiOnly, available: network.wifi)
+    if offlineOnly {
+      if connected && network.online == true { await refresh() }
+      return
+    }
+    let changed = online != connected
+    online = connected
+    progress.connected = connected
+    player.networkAvailable = connected
+    downloads.connectivity(connected, permitsDownloads: rules.webPlayback && rules.webDownload != false)
+    if requiresConsent { player.suspendLocalNetwork() }
+    await api.setConnectivity(connected)
+    guard active, online == connected, connected else { return }
+    if changed { player.reconnect() }
+    if initial || changed { await refresh(includeSite: !initial) }
   }
 
   func refreshUnread() async {
     if let count = try? await api.unreadCount(messages: rules.siteMessages == true) { unread = count }
   }
 
-  func refresh(includeSite: Bool = true) async {
-    guard active, !refreshing else { return }
+  func refresh(includeSite: Bool = true, forceHome: Bool = false) async {
+    guard active, !refreshing, site.permitted else { return }
     refreshing = true
     defer { refreshing = false }
     if offlineOnly {
@@ -140,13 +174,16 @@ final class ReaderContext {
       player.stop()
       message = ReaderError.server(403, "APP_PLAYBACK_REQUIRED").errorDescription
     }
+    async let overview: Void = library.reloadHome(force: forceHome)
     async let account = api.account()
     async let inbox: Void = refreshUnread()
     async let libraries: Void = library.reloadLibraries()
     async let cleanup: Void? = try? sessions.recover()
     do {
       let value = try await account
+      guard active else { return }
       library.account = value
+      try? AccountVault(store: site.store).update(api.identity.deviceKey, username: value.username, label: rules.name)
       progress.limit = min(100, max(1, value.limits.syncBatch))
     } catch { if !Task.isCancelled { message = ReaderError.message(error) } }
     if active {
@@ -165,7 +202,7 @@ final class ReaderContext {
     await libraries
     await inbox
     _ = await cleanup
-    if includeSite { await library.reloadHome() }
+    await overview
   }
 
   func play(_ entry: PlayRequest, then queue: [PlayRequest] = []) {
@@ -218,7 +255,7 @@ final class ReaderContext {
 
   func close() async {
     active = false
-    monitor.cancel()
+    network.changed = nil
     bookmarks.stop()
     async let transfer: Void = downloads.shutdown()
     await player.shutDown()
@@ -226,6 +263,7 @@ final class ReaderContext {
     await sessions.shutdown()
     endGrace()
     covers.clear()
+    await library.close()
   }
 }
 

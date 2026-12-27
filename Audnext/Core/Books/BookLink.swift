@@ -16,6 +16,7 @@ struct BookLink: Hashable, Sendable {
   }
 
   var address: URL? {
+    guard !origin.isLocalHTTP else { return nil }
     var text = origin.value + "/app/#/reader/book/\(item)"
     if let atMs, let version { text += "?at_ms=\(atMs)&version=\(version)" }
     return URL(string: text)

@@ -44,6 +44,7 @@ struct Request: Sendable {
     var request = URLRequest(url: url)
     request.httpMethod = method.rawValue
     request.httpShouldHandleCookies = false
+    if origin.isLocalHTTP { request.allowsCellularAccess = false }
     request.timeoutInterval = path.hasSuffix("/close") || path.hasSuffix("/logout") ? 6 : 25
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     if method != .get {
@@ -55,7 +56,7 @@ struct Request: Sendable {
     }
     if let key { request.setValue(key.description, forHTTPHeaderField: "Idempotency-Key") }
     if let range {
-      request.allowsCellularAccess = !range.wifiOnly
+      request.allowsCellularAccess = !range.wifiOnly && !origin.isLocalHTTP
       request.setValue("bytes=\(range.start)-\(range.end)", forHTTPHeaderField: "Range")
       request.setValue(range.etag, forHTTPHeaderField: "If-Range")
       request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
@@ -127,22 +128,45 @@ private final class DenyRedirects: NSObject, URLSessionTaskDelegate {
 }
 
 final class SiteTransport: Transport {
-  private let session: URLSession
+  private let secureSession: URLSession
+  private let origin: Origin?
+  private let approval: LocalApproval?
 
-  init() {
+  init(origin: Origin? = nil, approval: LocalApproval? = nil) {
+    self.origin = origin
+    self.approval = approval
+    secureSession = Self.makeSession(localOnly: false)
+  }
+
+  static func makeSession(localOnly: Bool) -> URLSession {
     let config = URLSessionConfiguration.ephemeral
+    if localOnly {
+      config.allowsCellularAccess = false
+      config.connectionProxyDictionary = [:]
+    }
     config.httpCookieStorage = nil
     config.httpShouldSetCookies = false
     config.urlCache = nil
     config.urlCredentialStorage = nil
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
     config.timeoutIntervalForResource = 45
-    session = URLSession(configuration: config, delegate: DenyRedirects(), delegateQueue: nil)
+    return URLSession(configuration: config, delegate: DenyRedirects(), delegateQueue: nil)
   }
 
-  deinit { session.invalidateAndCancel() }
+  deinit { secureSession.invalidateAndCancel() }
 
   func send(_ request: URLRequest) async throws -> Response {
+    guard let url = request.url, origin?.owns(url) != false else { throw ReaderError.invalidSite }
+    let local: LocalConnection?
+    if url.scheme == "https" {
+      local = nil
+    } else {
+      guard let origin, origin.isLocalHTTP, let approved = approval?.current(for: origin), approved.valid,
+        !request.allowsCellularAccess
+      else { throw ReaderError.localPaused }
+      local = approved
+    }
+    let session = local?.session ?? secureSession
     let (data, result): (Data, URLResponse)
     do {
       if request.value(forHTTPHeaderField: "Range") != nil {
@@ -169,8 +193,10 @@ final class SiteTransport: Transport {
       throw failure
     } catch {
       try Task.checkCancellation()
+      if local?.valid == false { throw ReaderError.localPaused }
       throw ReaderError.network
     }
+    guard local?.valid != false else { throw ReaderError.localPaused }
     guard let http = result as? HTTPURLResponse, http.url == request.url, data.count <= 32 * 1024 * 1024 else {
       throw ReaderError.invalidResponse
     }

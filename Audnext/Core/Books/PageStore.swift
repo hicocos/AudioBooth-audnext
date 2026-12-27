@@ -12,6 +12,15 @@ final class PageStore<Item: Decodable & Identifiable & Sendable> {
   private(set) var problem: String?
   @ObservationIgnored private var requestId = ReaderID()
 
+  func clear() {
+    requestId = ReaderID()
+    items = []
+    nextCursor = nil
+    loading = false
+    loaded = false
+    problem = nil
+  }
+
   func load(
     more: Bool = false,
     reset: Bool = false,
@@ -40,7 +49,10 @@ final class PageStore<Item: Decodable & Identifiable & Sendable> {
       nextCursor = fresh.isEmpty ? nil : page.nextCursor
       loaded = true
     } catch {
-      if requestId == id && !Task.isCancelled { problem = ReaderError.message(error) }
+      if requestId == id && !Task.isCancelled {
+        if (error as? ReaderError)?.removesPreview == true { clear() }
+        problem = ReaderError.message(error)
+      }
     }
   }
 }

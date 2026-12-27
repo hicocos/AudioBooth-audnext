@@ -2,13 +2,11 @@ import SwiftUI
 
 struct HomeScreen: View {
   @Environment(ReaderContext.self) private var reader
-  @State private var showAnnouncement = false
-
   private var library: ReaderLibrary { reader.library }
 
   var body: some View {
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: 22) {
+      LazyVStack(alignment: .leading, spacing: 20) {
         header
         if !reader.online {
           NavigationLink(value: ReaderRoute.downloads) {
@@ -17,32 +15,14 @@ struct HomeScreen: View {
             Image(systemName: "chevron.right")
           }.font(.subheadline.weight(.semibold)).readerCard()
         }
-        if let text = reader.rules.announcement?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-          Button {
-            showAnnouncement = true
-          } label: {
-            HStack(spacing: 9) {
-              Image(systemName: "megaphone")
-              Text(text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-              Image(systemName: "chevron.right").font(.caption)
-            }
-            .font(.subheadline)
-            .foregroundStyle(Color.forest)
-          }
-          .sheet(isPresented: $showAnnouncement) {
-            NavigationStack {
-              ScrollView {
-                Text(text).frame(maxWidth: .infinity, alignment: .leading)
-                  .textSelection(.enabled).lineSpacing(7).padding(22)
-              }
-              .readerPage("站点公告")
-              .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { showAnnouncement = false } }
-              }
-            }
-            .presentationDetents([.medium, .large])
-          }
+        if let lead = library.listening.items.first {
+          ResumeFeature(book: lead)
+        } else if library.listening.loading || !library.listening.loaded && library.listening.problem == nil {
+          PlaceholderFeature()
+        } else {
+          WelcomeFeature()
         }
+        HomeShortcuts()
         if reader.progress.conflicts > 0 || reader.progress.damaged {
           NavigationLink(value: ReaderRoute.conflicts) {
             Label("有收听记录需要确认", systemImage: "arrow.triangle.2.circlepath")
@@ -52,27 +32,13 @@ struct HomeScreen: View {
           .font(.subheadline.weight(.medium)).foregroundStyle(Color.rust)
           .readerCard(inset: 14)
         }
-        if let lead = library.listening.items.first {
-          ResumeFeature(book: lead)
-        } else if library.home != nil {
-          WelcomeFeature()
-        }
         if let error = library.homeError ?? library.listening.problem {
-          StatusLine(error) { Task { await library.reloadHome() } }
+          StatusLine(error) { Task { await library.reloadHome(force: true) } }
         }
         if let home = library.home {
-          LibraryCounts(counts: home.counts)
-          if library.listening.items.count > 1 {
-            VStack(alignment: .leading, spacing: 6) {
-              SectionTitle("最近在听", route: .continuing)
-              ForEach(library.listening.items.dropFirst().prefix(3)) { book in
-                ContinuingRow(book: book)
-              }
-            }
-          }
           if !home.recentlyAdded.isEmpty {
             BookRail(
-              title: "新书上架",
+              title: "最近入库",
               books: home.recentlyAdded,
               route: .catalog(
                 "浏览书库",
@@ -83,33 +49,91 @@ struct HomeScreen: View {
               )
             )
           }
-          if !home.continueSeries.isEmpty {
-            BookRail(title: "接着听系列", books: home.continueSeries)
+          LibraryCounts(counts: home.counts).readerCard(inset: 12)
+          if library.isPreview {
+            Text("上次缓存的馆藏 · 正在联网更新").font(.caption).foregroundStyle(Color.muted)
           }
-          if home.counts.readableItems == 0 {
-            ContentUnavailableView("暂无可见书目", systemImage: "books.vertical", description: Text("试试切换书库，或向站点管理员确认阅读权限。"))
+          if library.listening.items.count > 1 {
+            VStack(alignment: .leading, spacing: 6) {
+              SectionTitle("最近在听", route: .continuing)
+              ForEach(library.listening.items.dropFirst().prefix(3)) { book in ContinuingRow(book: book) }
+            }
+          }
+          if !home.continueSeries.isEmpty { BookRail(title: "接着听系列", books: home.continueSeries) }
+          if home.counts.readableItems == 0 && !library.isPreview {
+            ContentUnavailableView(
+              "暂无可见书目",
+              systemImage: "books.vertical",
+              description: Text("试试切换书库，或向站点管理员确认阅读权限。")
+            )
           }
         } else if library.loadingHome {
-          ProgressView().frame(maxWidth: .infinity).padding(.top, 70)
+          HStack(spacing: 12) {
+            ForEach(0..<3, id: \.self) { _ in
+              RoundedRectangle(cornerRadius: 15).fill(Color.muted.opacity(0.1)).aspectRatio(0.9, contentMode: .fit)
+            }
+          }.accessibilityHidden(true)
         }
       }
-      .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 30)
+      .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 30)
     }
     .toolbar(.hidden, for: .navigationBar)
-    .background(Color.paper.ignoresSafeArea())
+    .background { ReaderBackdrop() }
     .task(id: library.selectedLibrary) { await library.reloadHome() }
-    .refreshable { await reader.refresh() }
+    .refreshable { await reader.refresh(forceHome: true) }
   }
 
   private var header: some View {
-    HStack(spacing: 7) {
-      Image("CloudMark").resizable().scaledToFit().frame(width: 37).accessibilityHidden(true)
-      Text("Audnext").font(.system(.title2, design: .rounded, weight: .bold)).foregroundStyle(Color.ink)
-        .lineLimit(1).minimumScaleFactor(0.8)
-      Spacer(minLength: 5)
-      LibraryPicker()
-      SearchLink()
+    HStack(spacing: 8) {
+      Image("CloudMark").resizable().scaledToFit().frame(width: 38).accessibilityHidden(true)
+      Text("Audnext").font(.system(.title2, design: .rounded, weight: .semibold)).foregroundStyle(Color.forest)
+        .lineLimit(1).minimumScaleFactor(0.75)
+      Spacer(minLength: 2)
+      NavigationLink(value: ReaderRoute.downloads) {
+        Image(systemName: reader.downloads.active == nil ? "arrow.down.circle" : "arrow.down.circle.fill")
+          .frame(width: 44, height: 44).readerSurface(radius: 22)
+      }.accessibilityLabel("本机下载")
+      NavigationLink(value: ReaderRoute.notifications) {
+        Image(systemName: "bell").frame(width: 44, height: 44).readerSurface(radius: 22)
+          .overlay(alignment: .topTrailing) { InboxBadge() }
+      }.accessibilityLabel("消息中心，\(reader.unread) 条未读" + (reader.hasNewAnnouncement ? "，有新公告" : ""))
+      NavigationLink(value: ReaderRoute.search) {
+        HStack(spacing: 5) {
+          Image(systemName: "magnifyingglass"); Text("找书").lineLimit(1)
+        }
+        .font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 44).readerSurface(radius: 22)
+      }
     }
+    .foregroundStyle(Color.forest)
+  }
+}
+
+private struct InboxBadge: View {
+  @Environment(ReaderContext.self) private var reader
+  var body: some View {
+    if reader.unread > 0 {
+      Text(reader.unread > 99 ? "99+" : String(reader.unread)).font(.caption2.bold())
+        .foregroundStyle(.white).padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
+        .background(.red, in: Capsule()).offset(x: 3, y: -3)
+    } else if reader.hasNewAnnouncement {
+      Circle().fill(.red).frame(width: 10, height: 10).padding(3)
+    }
+  }
+}
+
+private struct PlaceholderFeature: View {
+  var body: some View {
+    HStack(spacing: 16) {
+      RoundedRectangle(cornerRadius: 17).fill(Color.muted.opacity(0.12)).frame(width: 106, height: 110)
+      VStack(alignment: .leading, spacing: 12) {
+        ForEach([0.49, 0.90, 0.76], id: \.self) { width in
+          GeometryReader { frame in
+            Capsule().fill(Color.muted.opacity(0.12)).frame(width: frame.size.width * width)
+          }.frame(height: 12)
+        }
+        ProgressView().controlSize(.small)
+      }.frame(maxWidth: .infinity)
+    }.frame(minHeight: 128).readerCard().accessibilityElement(children: .ignore).accessibilityLabel("正在读取上次收听")
   }
 }
 
@@ -119,83 +143,50 @@ private struct ResumeFeature: View {
   let book: ContinuingBook
 
   private var ms: Int64 {
-    reader.player.book?.id == book.id ? reader.player.positionMs : book.position.bookMs
+    reader.player.book?.id == book.id && reader.player.timeline?.mediaVersionId == book.position.mediaVersionId
+      ? reader.player.positionMs : book.position.bookMs
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 19) {
-      HStack {
-        Label("继续收听", systemImage: "waveform").font(.subheadline.bold())
-        Spacer()
-        NavigationLink(value: ReaderRoute.continuing) {
-          HStack(spacing: 4) {
-            Text("全部在听"); Image(systemName: "chevron.right").font(.caption2.bold())
-          }
-          .font(.caption.weight(.medium))
-          .frame(minHeight: 30)
-        }
-      }
-      .foregroundStyle(Color(red: 0.69, green: 0.95, blue: 0.86))
+    let layout =
+      type.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+      : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+    layout {
       NavigationLink(value: ReaderRoute.book(book.id)) {
-        HStack(spacing: 18) {
-          BookArtwork(cover: book.preview?.cover, title: book.title, size: 360, radius: 12)
-            .frame(width: type.isAccessibilitySize ? 74 : 92, height: type.isAccessibilitySize ? 92 : 113)
-            .shadow(color: .black.opacity(0.3), radius: 8, y: 5)
-          VStack(alignment: .leading, spacing: 9) {
-            Text(book.title).font(.title3.bold()).lineLimit(3).multilineTextAlignment(.leading)
-            if let total = book.preview?.durationMs, total > 0 {
-              ProgressView(value: ListeningTime.fraction(ms, of: total))
-                .tint(Color(red: 0.48, green: 0.91, blue: 0.77))
-              Text("还剩 \(ListeningTime.duration(max(0, total - ms)))")
-                .font(.caption).foregroundStyle(.white.opacity(0.86))
-            } else {
-              Text("已听 \(ListeningTime.clock(ms))").font(.caption)
-            }
-          }.frame(maxWidth: .infinity, alignment: .leading)
+        BookArtwork(cover: book.preview?.cover, title: book.title, size: 360, radius: 16)
+          .frame(width: 109, height: 123)
+          .shadow(color: Color.black.opacity(0.12), radius: 8, y: 5)
+      }.buttonStyle(.plain).accessibilityLabel("查看专辑")
+      VStack(alignment: .leading, spacing: 8) {
+        NavigationLink(value: ReaderRoute.continuing) {
+          Label("上次听到", systemImage: "waveform").font(.caption.weight(.semibold))
         }
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      HStack {
-        Text(ListeningTime.clock(ms)).font(.subheadline.monospacedDigit()).foregroundStyle(.white.opacity(0.86))
-        Spacer()
+        NavigationLink(value: ReaderRoute.book(book.id)) {
+          Text(book.title).font(.title3.bold()).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(Color.ink)
+        }
+        if let total = book.preview?.durationMs, total > 0 {
+          Text("听至 \(ListeningTime.clock(ms)) · \(ListeningTime.percent(ms, of: total))")
+            .font(.caption.monospacedDigit()).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.72)
+          ProgressView(value: ListeningTime.fraction(ms, of: total))
+        } else {
+          Text(ListeningTime.clock(ms)).font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+        }
         if reader.rules.webPlayback, book.preview?.playable != false {
           Button {
             reader.play(PlayRequest(book.id, title: book.title))
           } label: {
-            Label("接着听", systemImage: "play.fill")
-              .font(.subheadline.bold())
-              .padding(.horizontal, 20).frame(minHeight: 43)
-              .background(.white, in: Capsule())
-              .foregroundStyle(Color(red: 0.025, green: 0.24, blue: 0.24))
+            Label("继续收听", systemImage: "play.fill").font(.subheadline.bold())
+              .padding(.horizontal, 15).frame(minHeight: 40)
+              .foregroundStyle(Color.onForest).background(Color.forest, in: Capsule())
           }
         } else {
           NavigationLink("查看详情", value: ReaderRoute.book(book.id))
         }
-      }
-    }
-    .foregroundStyle(.white)
-    .padding(20)
-    .background {
-      GeometryReader { geometry in
-        Image("Bay").resizable().scaledToFill()
-          .frame(width: geometry.size.width, height: geometry.size.height)
-          .overlay {
-            LinearGradient(
-              colors: [
-                Color(red: 0.025, green: 0.2, blue: 0.2).opacity(0.92),
-                Color(red: 0.02, green: 0.16, blue: 0.21).opacity(0.68),
-              ],
-              startPoint: .bottomLeading,
-              endPoint: .topTrailing
-            )
-          }
-      }
-    }
-    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+      }.frame(maxWidth: .infinity, alignment: .leading)
+    }.frame(minHeight: 128).readerCard()
   }
 }
-
 private struct WelcomeFeature: View {
   @Environment(ReaderContext.self) private var reader
 
@@ -212,7 +203,7 @@ private struct WelcomeFeature: View {
       }
       .foregroundStyle(.white)
       .padding(24)
-      .frame(maxWidth: .infinity, minHeight: 170, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: 160, alignment: .leading)
       .background {
         GeometryReader { geometry in
           Image("Bay").resizable().scaledToFill().frame(width: geometry.size.width, height: geometry.size.height)
@@ -267,7 +258,7 @@ struct BookRail: View {
       SectionTitle(title, route: route)
       ScrollView(.horizontal) {
         LazyHStack(alignment: .top, spacing: 15) {
-          ForEach(books) { book in BookTile(book: book).frame(width: 122) }
+          ForEach(books) { book in BookTile(book: book).frame(width: 108) }
         }.scrollTargetLayout()
       }
       .scrollIndicators(.hidden)

@@ -56,19 +56,25 @@ final class AudioPlayer: AudioOutput {
       guard url.isFileURL else { throw ReaderError.unavailable }
       return AVURLAsset(url: url)
     case .stream(let access):
-      guard access.url.scheme == "https", access.url.path.hasPrefix(access.path),
+      let secure = access.url.scheme == "https"
+      guard secure || (access.local?.valid == true && access.local?.origin.owns(access.url) == true),
+        access.url.path.hasPrefix(access.path),
         Credentials.valid(access.cookieValue), access.expiresAt > Date()
       else { throw ReaderError.invalidSession }
       // Omit Domain to get a host-only cookie. The master's version directory
       // also contains the authenticated init and media segments.
       let lifetime = max(1, Int(access.expiresAt.timeIntervalSinceNow))
-      let field =
-        "\(Credentials.accessName)=\(access.cookieValue); Path=\(access.path); Max-Age=\(lifetime); Secure; HttpOnly"
+      let name = secure ? Credentials.accessName : "audiobook-access"
+      let security = secure ? "; Secure" : ""
+      let field = "\(name)=\(access.cookieValue); Path=\(access.path); Max-Age=\(lifetime)\(security); HttpOnly"
       let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": field], for: access.url)
-      guard cookies.count == 1, cookies[0].isSecure, cookies[0].path == access.path else {
+      guard cookies.count == 1, cookies[0].isSecure == secure, cookies[0].path == access.path else {
         throw ReaderError.invalidSession
       }
-      return AVURLAsset(url: access.url, options: [AVURLAssetHTTPCookiesKey: cookies])
+      return AVURLAsset(
+        url: access.url,
+        options: [AVURLAssetHTTPCookiesKey: cookies, AVURLAssetAllowsCellularAccessKey: secure]
+      )
     }
   }
 

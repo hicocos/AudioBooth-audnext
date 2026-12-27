@@ -55,6 +55,7 @@ extension ReaderPlayer {
     hasRecorded = true
     if current?.selection != nil || action == .play { saveQueue() }
     let position = timeline.position(at: ms ?? positionMs)
+    journal?.record(action, book: book, point: position, heard: listenedMs)
     var queued = false
     if let lease = syncLease, offline == nil || lease.syncDeadlineAt > Date() {
       do {

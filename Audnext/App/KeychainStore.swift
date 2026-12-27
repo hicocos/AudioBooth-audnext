@@ -1,8 +1,8 @@
 import Foundation
 import Security
 
-/// Device registrations survive logout. Only the refresh credential of the
-/// active login is stored, and it never migrates to another device or iCloud.
+/// Registrations survive logout. Remembered accounts and their refresh
+/// credentials never migrate to another device or iCloud.
 struct KeychainStore: SecureStore {
   private let service = (Bundle.main.bundleIdentifier ?? "com.audnext.reader") + ".site"
 

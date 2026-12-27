@@ -5,6 +5,17 @@ import Observation
 final class ReaderSettings {
   private let key: String
   private let store: UserDefaults
+  var shortcuts: [String] { didSet { store.set(shortcuts, forKey: key + "shortcuts") } }
+  var library: ReaderID? { didSet { store.set(library?.description, forKey: key + "library") } }
+  var browseSort: CatalogFilter.Sort { didSet { store.set(browseSort.rawValue, forKey: key + "browseSort") } }
+  var announcementSeen: String { didSet { store.set(announcementSeen, forKey: key + "announcementSeen") } }
+  var blueAccent: Bool { didSet { store.set(blueAccent, forKey: key + "blueAccent") } }
+  var glass: Bool { didSet { store.set(glass, forKey: key + "glass") } }
+  var finishChapter: Bool { didSet { store.set(finishChapter, forKey: key + "finishChapter") } }
+  var mixAudio: Bool { didSet { store.set(mixAudio, forKey: key + "mixAudio") } }
+  var fastPace: Bool { didSet { store.set(fastPace, forKey: key + "fastPace") } }
+  var reduceMotion: Bool { didSet { store.set(reduceMotion, forKey: key + "reduceMotion") } }
+  var showList: Bool { didSet { store.set(showList, forKey: key + "showList") } }
   var speed: Double { didSet { store.set(speed, forKey: key + "speed") } }
   var step: Int64 { didSet { store.set(Int(step), forKey: key + "step") } }
   var preference: PlaybackPreference { didSet { store.set(preference.rawValue, forKey: key + "playback") } }
@@ -18,6 +29,18 @@ final class ReaderSettings {
   init(scope: String, store: UserDefaults = .standard) {
     self.store = store
     key = scope + "."
+    shortcuts = store.stringArray(forKey: key + "shortcuts") ?? ["favorites", "lists", "marks", "history"]
+    library = store.string(forKey: key + "library").flatMap(ReaderID.init)
+    browseSort =
+      CatalogFilter.Sort(rawValue: store.string(forKey: key + "browseSort") ?? "") == .recent ? .recent : .title
+    announcementSeen = store.string(forKey: key + "announcementSeen") ?? ""
+    blueAccent = store.bool(forKey: key + "blueAccent")
+    glass = store.object(forKey: key + "glass") as? Bool ?? true
+    finishChapter = store.bool(forKey: key + "finishChapter")
+    mixAudio = store.bool(forKey: key + "mixAudio")
+    fastPace = store.bool(forKey: key + "fastPace")
+    reduceMotion = store.bool(forKey: key + "reduceMotion")
+    showList = store.bool(forKey: key + "showList")
     let saved = store.double(forKey: key + "speed")
     speed = (0.5...3).contains(saved) ? saved : 1
     let jump = store.integer(forKey: key + "step")

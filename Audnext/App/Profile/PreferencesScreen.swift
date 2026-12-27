@@ -13,6 +13,15 @@ struct PreferencesScreen: View {
           Text("浅色").tag("light")
           Text("深色").tag("dark")
         }
+        Picker("主题色", selection: $settings.blueAccent) {
+          Text("松绿").tag(false)
+          Text("海蓝").tag(true)
+        }
+        Picker("界面材质", selection: $settings.glass) {
+          Text("经典").tag(false)
+          Text("玻璃").tag(true)
+        }
+        Toggle("减弱动效", isOn: $settings.reduceMotion)
         Toggle("进度条显示整书时间", isOn: $settings.showBookTime)
         Toggle("锁屏隐藏书名与封面", isOn: $settings.privateLockScreen)
           .onChange(of: settings.privateLockScreen) { _, enabled in reader.player.privateLockScreen = enabled }
@@ -55,9 +64,11 @@ struct PreferencesScreen: View {
         Text("下次起播生效。自动选择会优先播放原音，必要时由站点重封装或转码。仅直放要求整本书的音轨都与设备兼容。")
       }
       Section {
-        Button("清除本次封面缓存") {
-          reader.covers.clear()
-          reader.message = "已清除封面缓存。"
+        Button("清除封面和首页缓存") {
+          Task {
+            await reader.covers.clearAll()
+            reader.message = "已清除封面和首页缓存，本机下载会保留。"
+          }
         }
       } footer: {
         Text("播放偏好只保存在本机，按站点和账号分别记录。片头片尾请在专辑详情中设置。")

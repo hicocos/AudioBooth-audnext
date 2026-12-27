@@ -9,7 +9,10 @@ enum ReaderRoute: Hashable {
   case collection(ReaderID)
   case conflicts
   case listening
+  case localHistory
+  case marks
   case preferences
+  case accounts
   case devices
   case notifications
   case feedback
@@ -26,20 +29,31 @@ struct ReaderTabs: View {
       if !reader.offlineOnly {
         ReaderStack { HomeScreen() }
           .tabItem { Label("首页", systemImage: "house") }.tag(ReaderTab.home)
-        ReaderStack { DiscoverScreen() }
-          .tabItem { Label("发现", systemImage: "safari") }.tag(ReaderTab.discover)
       }
+      ReaderStack { DiscoverScreen() }
+        .tabItem { Label("发现", systemImage: "safari") }.tag(ReaderTab.discover)
       ReaderStack(mini: false) { PlayerScreen() }
         .tabItem { Label("播放", systemImage: "play.circle.fill") }.tag(ReaderTab.player)
       if reader.offlineOnly {
         ReaderStack { DownloadsScreen() }
           .tabItem { Label("下载", systemImage: "arrow.down.circle") }.tag(ReaderTab.shelf)
       } else {
-        ReaderStack { ShelfScreen() }
+        ReaderStack { ShelfScreen() }.id(reader.shelfSequence)
           .tabItem { Label("书架", systemImage: "books.vertical") }.tag(ReaderTab.shelf)
       }
       ReaderStack { ProfileScreen() }
         .tabItem { Label("我的", systemImage: "person") }.tag(ReaderTab.profile).badge(reader.unread)
+    }
+    .safeAreaInset(edge: .top, spacing: 0) {
+      if reader.requiresConsent {
+        Button {
+          Task { await reader.resumeNetwork() }
+        } label: {
+          Label("局域网连接已暂停，点此重新确认", systemImage: "lock.open")
+            .font(.footnote.bold()).foregroundStyle(Color.rust)
+            .frame(maxWidth: .infinity, minHeight: 40).background(.regularMaterial)
+        }
+      }
     }
     .onChange(of: reader.player.speed) { _, rate in reader.settings.speed = rate }
     .overlay(alignment: .top) {
@@ -106,7 +120,10 @@ private struct ReaderStack<Content: View>: View {
     case .collection(let id): CollectionScreen(id: id)
     case .conflicts: SyncScreen()
     case .listening: ListeningScreen()
+    case .localHistory: ListeningJournalScreen()
+    case .marks: BookmarkIndexScreen()
     case .preferences: PreferencesScreen()
+    case .accounts: AccountsScreen()
     case .devices: DevicesScreen()
     case .notifications: InboxScreen()
     case .feedback: FeedbackScreen()

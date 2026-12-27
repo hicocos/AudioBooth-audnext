@@ -5,6 +5,7 @@ import Observation
 /// library. Partial files survive cancellation and are validated on resume.
 @MainActor @Observable
 final class Downloads {
+  var journal: ListeningJournal?
   let api: ReaderAPI
   let files: DeviceFiles
   let audio: AudioFiles
@@ -560,6 +561,13 @@ extension Downloads {
       try? files.save(data, as: copy.coverFile)
     }
     if let snapshot = try? await api.bookmarkSnapshot(for: copy.book.id), !Task.isCancelled {
+      journal?.index(
+        snapshot,
+        item: copy.book.id,
+        title: copy.book.title,
+        timeline: copy.manifest.timeline,
+        complete: true
+      )
       cacheBookmarks(snapshot, for: copy.id)
     }
     if let skip = try? await api.skipSettings(item: copy.book.id), !Task.isCancelled,

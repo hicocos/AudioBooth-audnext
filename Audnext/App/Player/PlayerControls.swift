@@ -6,7 +6,7 @@ struct PlayerBackdrop: View {
 
   var body: some View {
     ZStack {
-      Color.paper
+      ReaderBackdrop()
       if !reduceTransparency, let book = reader.player.book {
         BookArtwork(cover: book.cover, title: book.title, size: 240, radius: 0)
           .blur(radius: 64)

@@ -49,11 +49,22 @@ struct SignInScreen: View {
     .background(Color.paper)
     .foregroundStyle(Color.ink)
     .disabled(working)
-    .onAppear { if address.isEmpty { address = model.lastSite } }
+    .onAppear {
+      if address.isEmpty { address = model.lastSite }
+      if username.isEmpty { username = model.suggestedUser }
+      model.refreshProfiles()
+    }
+    .onChange(of: model.lastSite) { _, selected in
+      if site == nil { address = selected; username = model.suggestedUser }
+    }
     .onChange(of: username) {
       needsCode = false
       code = ""
       newDevice = false
+      model.problem = nil
+    }
+    .onChange(of: code) {
+      if !code.isEmpty { model.problem = nil }
     }
     .sheet(item: $challenge) { challenge in
       VerificationSheet(challenge: challenge) { result in
@@ -122,8 +133,17 @@ struct SignInScreen: View {
     }
     .buttonStyle(PrimaryButtonStyle())
     .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-    Label("仅使用 HTTPS 加密连接。", systemImage: "lock.shield")
+    Label("默认使用 HTTPS。家庭 NAS 可手动输入带 http:// 的私有 IP 地址。", systemImage: "lock.shield")
       .font(.footnote).foregroundStyle(Color.muted)
+    if !model.profiles.isEmpty {
+      RecentAccounts { entry in
+        username = entry.username
+        address = entry.site
+        password = ""
+        await model.switchAccount(to: entry)
+        if model.reader == nil && !model.retryRestore && !entry.hasSession { await connect() }
+      }
+    }
   }
 
   private func input<Content: View>(_ label: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
@@ -148,8 +168,9 @@ struct SignInScreen: View {
     HStack(alignment: .center) {
       VStack(alignment: .leading, spacing: 6) {
         Text(rules.name).font(.title2.bold()).lineLimit(2)
-        Label(site.origin.value, systemImage: "lock.fill")
-          .font(.footnote).foregroundStyle(Color.muted).textSelection(.enabled)
+        Label(site.origin.value, systemImage: site.origin.isLocalHTTP ? "lock.open" : "lock.fill")
+          .font(.footnote).foregroundStyle(site.origin.isLocalHTTP ? Color.rust : Color.muted).textSelection(.enabled)
+        if site.origin.isLocalHTTP { Text("局域网 · 未加密").font(.caption.bold()).foregroundStyle(Color.rust) }
       }
       Spacer()
       Button("切换") { switchSite() }
@@ -192,6 +213,12 @@ struct SignInScreen: View {
             .submitLabel(.go)
             .onSubmit { Task { await login() } }
         }
+        Button("已在网页绑定，返回普通登录") {
+          code = ""
+          needsCode = false
+          model.problem = nil
+          focused = .password
+        }.font(.subheadline)
         if let bot = rules.bot {
           Text("私聊 @\(bot) 获取绑定码。").textSelection(.enabled)
             .font(.footnote).foregroundStyle(Color.muted)
@@ -229,7 +256,11 @@ struct SignInScreen: View {
     model.problem = nil
     defer { checking = false }
     do {
-      let site = Site(origin: try Origin(address), store: model.store)
+      let site = model.site(at: try Origin(address))
+      if !site.permitted {
+        model.network.request(site.origin) { await connect() }
+        return
+      }
       let rules = try await site.rules()
       self.site = site
       self.rules = rules
@@ -243,6 +274,10 @@ struct SignInScreen: View {
 
   private func login(proof: VerificationProof? = nil) async {
     guard let site, let rules, !working else { return }
+    if !site.permitted {
+      model.network.request(site.origin) { await login() }
+      return
+    }
     checking = true
     focused = nil
     showPassword = false
@@ -272,11 +307,11 @@ struct SignInScreen: View {
         needsProof = true
         do { try await verify(site) } catch { model.problem = ReaderError.message(error) }
         return
-      case "TELEGRAM_BINDING_REQUIRED", "TELEGRAM_PROOF_INVALID":
+      case "TELEGRAM_BINDING_REQUIRED" where failure?.isForbidden == true, "TELEGRAM_PROOF_INVALID" where needsCode:
         needsCode = true
         code = ""
         focused = .code
-      case "TELEGRAM_ALREADY_BOUND":
+      case _ where failure?.isUnauthorized == true, "TELEGRAM_ALREADY_BOUND":
         code = ""
         needsCode = false
       case "DEVICE_CHANGED":

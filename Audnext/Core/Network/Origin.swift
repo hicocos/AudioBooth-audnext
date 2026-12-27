@@ -5,6 +5,10 @@ struct Origin: Equatable, Sendable, Hashable {
 
   init(_ input: String) throws {
     let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.hasPrefix("http://") {
+      value = try Self.privateAddress(text)
+      return
+    }
     let address = text.contains("://") ? text : "https://" + text
     guard !text.isEmpty, !address.contains("\\"),
       !address.contains("%"), !address.contains(where: { $0.isWhitespace || $0.isNewline }),
@@ -57,5 +61,5 @@ struct ReaderIdentity: Sendable, Equatable {
   let deviceId: ReaderID
 
   var accountKey: String { Wire.digest(Data("\(origin.value)\n\(userId)".utf8)) }
-  var deviceKey: String { Wire.digest(Data("\(accountKey)\n\(deviceId)".utf8)) }
+  var deviceKey: String { Self.key(site: origin.value, userId: userId, deviceId: deviceId) }
 }

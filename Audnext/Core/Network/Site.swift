@@ -82,10 +82,10 @@ struct LoginForm: Encodable, Sendable {
     deviceId = device
     if let code {
       let normalized = code.filter { !$0.isWhitespace && $0 != "-" }
-      guard normalized.utf8.count == 12,
-        normalized.utf8.allSatisfy({ $0.isTokenByte && $0 != 95 })
+      let alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjklmnpqrstuvwxyz"
+      guard normalized.utf8.count == 12, normalized.allSatisfy({ $0.isASCII && alphabet.contains($0) })
       else { throw ReaderError.explanation("请填写 12 位 Telegram 绑定码。") }
-      telegram = Telegram(code: normalized)
+      telegram = Telegram(code: normalized.uppercased())
     } else {
       telegram = nil
     }
@@ -99,15 +99,28 @@ struct Site: Sendable {
   let transport: any Transport
   let store: any SecureStore
 
-  init(origin: Origin, store: any SecureStore, transport: any Transport = SiteTransport()) {
+  let approval: LocalApproval?
+
+  init(origin: Origin, store: any SecureStore, transport: (any Transport)? = nil, approval: LocalApproval? = nil) {
     self.origin = origin
     self.store = store
-    self.transport = transport
+    self.approval = approval
+    self.transport = transport ?? SiteTransport(origin: origin, approval: approval)
+  }
+
+  var permitted: Bool { !origin.isLocalHTTP || approval?.current(for: origin)?.valid == true }
+
+  func send(_ request: Request, cookie: String?) async throws -> Response {
+    let permission = approval?.current(for: origin)
+    guard !origin.isLocalHTTP || permission?.valid == true else { throw ReaderError.localPaused }
+    let result = try await transport.send(request.make(origin: origin, cookie: cookie))
+    guard permission?.valid != false else { throw ReaderError.localPaused }
+    return result
   }
 
   func rules() async throws -> SiteRules {
     let request = Request(.get, "site")
-    let response = try await transport.send(request.make(origin: origin, cookie: nil))
+    let response = try await send(request, cookie: nil)
     let rules = try Wire.decode(SiteRules.self, from: response.check(200))
     try rules.check()
     return rules
@@ -122,7 +135,7 @@ struct Site: Sendable {
     if login.mode == "smart" { return login }
     guard login.mode == "slide" || login.mode == "invisible" else { throw ReaderError.invalidResponse }
     let request = Request(.post, "geetest/challenge", body: try Wire.encode(["scene": "login"]))
-    let response = try await transport.send(request.make(origin: origin, cookie: nil))
+    let response = try await send(request, cookie: nil)
     let result = try Wire.decode(VerificationRules.Challenge.self, from: response.check(200))
     guard result.captchaId == login.captchaId, result.mode == login.mode, let risk = result.riskType,
       (1...4096).contains(risk.utf8.count)
@@ -144,7 +157,7 @@ struct Site: Sendable {
     if !newDevice, let data = try store.read(key) { device = try Wire.decode(ReaderID.self, from: data) }
     let form = try LoginForm(username: account, password: password, device: device, code: code, proof: proof)
     let request = Request(.post, "auth/login", body: try Wire.encode(form))
-    let response = try await transport.send(request.make(origin: origin, cookie: nil))
+    let response = try await send(request, cookie: nil)
     let tokens: Credentials
     do {
       tokens = try await accept(response, device: device)
@@ -153,7 +166,7 @@ struct Site: Sendable {
     }
     do {
       try store.write(Wire.encode(tokens.identity.deviceId), for: key)
-      try store.write(remember ? Wire.encode(tokens.saved) : nil, for: RememberedLogin.storageKey)
+      try AccountVault(store: store).signedIn(tokens.saved, username: account, keep: remember)
     } catch {
       try? await logout(cookie: tokens.cookie)
       throw ReaderError.storage
@@ -167,7 +180,7 @@ struct Site: Sendable {
     } catch {
       // A 200 response may already have created a usable server login.
       // Do not leave it active if the identity or refresh cookie is invalid.
-      if let access = Credentials.issuedAccess(response) {
+      if let access = Credentials.issuedAccess(response, origin: origin) {
         let cleanup = Task { try await logout(cookie: access) }
         _ = try? await cleanup.value
       }
@@ -183,16 +196,17 @@ struct Site: Sendable {
   func rotate(_ saved: RememberedLogin, remember: Bool) async throws -> Credentials {
     guard origin.value == saved.site, saved.expiresAt > Date(), Credentials.valid(saved.refresh)
     else { throw ReaderError.loginRequired }
-    let cookie = "\(Credentials.refreshName)=\(saved.refresh)"
-    let request = try Request(.post, "auth/refresh").make(origin: origin, cookie: cookie)
+    guard permitted else { throw ReaderError.localPaused }
+    let cookie = "\(origin.refreshCookieName)=\(saved.refresh)"
+    let request = Request(.post, "auth/refresh")
     // This credential is single use. A lost response may mean the server
     // consumed it already. Clear it before sending, never replay on relaunch.
-    if remember { try store.write(nil, for: RememberedLogin.storageKey) }
-    let response = try await transport.send(request)
+    if remember { try AccountVault(store: store).consume(saved) }
+    let response = try await send(request, cookie: cookie)
     guard response.status != 401 else { throw ReaderError.loginRequired }
     let tokens = try await accept(response, user: saved.userId, device: saved.deviceId)
     if remember {
-      do { try store.write(Wire.encode(tokens.saved), for: RememberedLogin.storageKey) } catch {
+      do { try AccountVault(store: store).rotated(tokens.saved) } catch {
         try? await logout(cookie: tokens.cookie)
         throw ReaderError.storage
       }
@@ -201,8 +215,8 @@ struct Site: Sendable {
   }
 
   func logout(cookie: String) async throws {
-    let request = try Request(.post, "auth/logout").make(origin: origin, cookie: cookie)
-    let response = try await transport.send(request)
+    let request = Request(.post, "auth/logout")
+    let response = try await send(request, cookie: cookie)
     _ = try response.check(204)
   }
 }

@@ -105,6 +105,10 @@ extension ReaderAPI {
     return NoticeContent(title: entry.title, text: entry.body, reply: nil)
   }
 
+  func deleteNotice(_ notice: ReaderID) async throws {
+    try await perform(Request(.delete, "me/notifications/\(notice)", status: 204))
+  }
+
   func markRead(_ notice: ReaderID) async throws {
     try await perform(Request(.put, "me/notifications/\(notice)/read", status: 204))
   }

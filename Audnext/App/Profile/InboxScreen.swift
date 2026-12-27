@@ -3,6 +3,9 @@ import SwiftUI
 struct InboxScreen: View {
   @Environment(ReaderContext.self) private var reader
   @State private var unread = false
+  @State private var announcements = false
+  @State private var initial = true
+  @State private var removing: SiteNotice?
   @State private var items: [SiteNotice] = []
   @State private var selected: SiteNotice?
   @State private var loading = false
@@ -12,6 +15,35 @@ struct InboxScreen: View {
   @State private var marking = false
 
   var body: some View {
+    VStack(spacing: 8) {
+      Picker("消息类型", selection: $announcements) {
+        Text("站内消息").tag(false)
+        Text(reader.hasNewAnnouncement ? "站点公告 •" : "站点公告").tag(true)
+      }.pickerStyle(.segmented).padding(.horizontal, 18)
+      if announcements {
+        ScrollView {
+          if reader.announcement.isEmpty {
+            ContentUnavailableView("暂无公告", systemImage: "megaphone").padding(.top, 50)
+          } else {
+            VStack(alignment: .leading, spacing: 16) {
+              Label(reader.rules.name, systemImage: "megaphone").font(.headline).foregroundStyle(Color.forest)
+              Text(reader.announcement).lineSpacing(7).textSelection(.enabled).foregroundStyle(Color.ink)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).readerCard().padding(18)
+            .task(id: reader.announcementDigest) { reader.settings.announcementSeen = reader.announcementDigest }
+          }
+        }.refreshable { await reader.refresh() }
+      } else {
+        inbox
+      }
+    }
+    .onAppear {
+      if initial { initial = false; announcements = reader.hasNewAnnouncement && reader.unread == 0 }
+    }
+    .readerPage("消息中心")
+  }
+
+  private var inbox: some View {
     List {
       Toggle("仅看未读", isOn: $unread)
       if let problem { StatusLine(problem) { Task { await load() } } }
@@ -34,6 +66,9 @@ struct InboxScreen: View {
           }
           .padding(.vertical, 7).contentShape(Rectangle())
         }
+        .swipeActions {
+          Button("删除", role: .destructive) { removing = item }
+        }
       }
       if loading {
         ProgressView().frame(maxWidth: .infinity)
@@ -44,7 +79,20 @@ struct InboxScreen: View {
       }
     }
     .listStyle(.plain)
-    .readerPage("站内消息")
+    .scrollContentBackground(.hidden)
+    .confirmationDialog(
+      "从消息中心删除这条消息？",
+      isPresented: Binding(
+        get: { removing != nil },
+        set: { if !$0 { removing = nil } }
+      ),
+      titleVisibility: .visible,
+      presenting: removing
+    ) { entry in
+      Button("删除", role: .destructive) { Task { await remove(entry) } }
+    } message: { _ in
+      Text("删除状态会同步到站点和其他设备。")
+    }
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
@@ -75,6 +123,13 @@ struct InboxScreen: View {
         Task { await reader.refreshUnread() }
       }
     }
+  }
+
+  private func remove(_ notice: SiteNotice) async {
+    do {
+      try await reader.api.deleteNotice(notice.id)
+      await load()
+    } catch ReaderError.server(404, _, _) { await load() } catch { problem = ReaderError.message(error) }
   }
 
   private func readThrough(_ boundary: ReaderID) async {

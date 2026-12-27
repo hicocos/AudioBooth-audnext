@@ -3,6 +3,8 @@ import Foundation
 /// Keep response bodies, credentials and resource URLs out of user-facing errors.
 enum ReaderError: LocalizedError, Equatable, Sendable {
   case invalidSite
+  case invalidLocalAddress
+  case localPaused
   case invalidResponse
   case invalidSession
   case loginRequired
@@ -18,6 +20,16 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
   case retryLater(code: String, seconds: Int)
   case explanation(String)
   case server(Int, String, reason: String? = nil)
+
+  var removesPreview: Bool {
+    switch self {
+    case .loginRequired, .invalidSession, .server(401, _, _), .server(403, _, _), .server(404, _, _): true
+    default: false
+    }
+  }
+
+  var isUnauthorized: Bool { if case .server(401, _, _) = self { return true }; return false }
+  var isForbidden: Bool { if case .server(403, _, _) = self { return true }; return false }
 
   var code: String? {
     if case .retryLater(let code, _) = self { return code }
@@ -40,6 +52,8 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
 
   var errorDescription: String? {
     switch self {
+    case .invalidLocalAddress: return "HTTP 只允许手动输入局域网私有 IP 和可选端口。公网或域名请使用 HTTPS。"
+    case .localPaused: return "局域网 HTTP 连接已暂停，请在可信 Wi-Fi 或有线网络上重新确认。"
     case .invalidSite: return "请输入 HTTPS 站点地址，例如 https://books.example.org，请勿填写子路径。"
     case .invalidResponse: return "站点返回的数据不完整，请刷新后重试。"
     case .invalidSession: return "未收到与当前站点匹配的登录凭据，请检查站点或反向代理设置。"

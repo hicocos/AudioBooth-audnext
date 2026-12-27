@@ -165,6 +165,12 @@ enum ListeningTime {
     return minutes % 60 > 0 ? hours + " \(minutes % 60) 分钟" : hours
   }
 
+  static func percent(_ ms: Int64, of total: Int64?) -> String {
+    let value = fraction(ms, of: total) * 100
+    if value > 0 && value < 0.01 { return "<0.01%" }
+    return String(format: "%.2f%%", value)
+  }
+
   static func fraction(_ ms: Int64, of total: Int64?) -> Double {
     guard let total, total > 0 else { return 0 }
     return min(1, max(0, Double(ms) / Double(total)))

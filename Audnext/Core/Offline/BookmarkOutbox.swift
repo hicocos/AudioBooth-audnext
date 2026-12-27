@@ -17,6 +17,7 @@ struct PendingNote: Identifiable, Codable, Equatable, Sendable {
 final class BookmarkOutbox {
   private let api: ReaderAPI
   private let files: DeviceFiles
+  var journal: ListeningJournal?
   private let downloads: Downloads
   private(set) var pending: [PendingNote] = []
   private(set) var errors: [ReaderID: String] = [:]
@@ -122,6 +123,8 @@ final class BookmarkOutbox {
       guard saved.itemId == draft.item, saved.position == draft.point, saved.note == draft.text else {
         throw ReaderError.invalidResponse
       }
+      let timeline = downloads.books[saved.position.mediaVersionId]?.manifest.timeline
+      journal?.index([saved], item: draft.item, title: draft.title, timeline: timeline, complete: false)
       let existing = downloads.storedBookmarks(saved.position.mediaVersionId).filter { $0.id != saved.id }
       downloads.cacheBookmarks([saved] + existing, for: saved.position.mediaVersionId)
       try files.remove(draft.file)

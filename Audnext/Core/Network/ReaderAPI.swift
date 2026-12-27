@@ -49,7 +49,7 @@ actor ReaderAPI {
   private func invalidate() {
     tokens = nil
     waitingForNetwork = nil
-    if remember { try? site.store.write(nil, for: RememberedLogin.storageKey) }
+    if remember { try? AccountVault(store: site.store).leave(identity.deviceKey) }
     expirationSignal.yield()
     expirationSignal.finish()
   }
@@ -73,12 +73,26 @@ actor ReaderAPI {
 
   private func authorized(rejected: String? = nil, margin: TimeInterval = 45) async throws -> Credentials {
     guard connected else { throw ReaderError.network }
+    guard site.permitted else { throw ReaderError.localPaused }
     guard !loggingOut, let tokens else { throw ReaderError.loginRequired }
     if let rotation { return try await rotation.value }
     if tokens.access == rejected || (rejected == nil && tokens.expiresAt.timeIntervalSinceNow <= margin) {
       return try await rotate(tokens.saved)
     }
     return tokens
+  }
+
+  func deactivate() async throws {
+    guard remember else { try await logout(); return }
+    guard !loggingOut else { return }
+    loggingOut = true
+    if let rotation { _ = try? await rotation.value }
+    defer {
+      tokens = nil
+      waitingForNetwork = nil
+      expirationSignal.finish()
+    }
+    try AccountVault(store: site.store).leave(identity.deviceKey, retainLogin: true)
   }
 
   func logout() async throws {
@@ -93,7 +107,7 @@ actor ReaderAPI {
     var current = tokens
     var cleared = true
     if remember {
-      do { try site.store.write(nil, for: RememberedLogin.storageKey) } catch { cleared = false }
+      do { try AccountVault(store: site.store).leave(identity.deviceKey) } catch { cleared = false }
     }
     // Expired access cannot end a login. Rotate only in memory after the
     // persisted login is cleared, and never write the result back.
@@ -122,8 +136,7 @@ actor ReaderAPI {
     for attempt in 0...1 {
       try Task.checkCancellation()
       guard !loggingOut else { throw ReaderError.loginRequired }
-      let urlRequest = try request.make(origin: identity.origin, cookie: current.cookie)
-      let response = try await site.transport.send(urlRequest)
+      let response = try await site.send(request, cookie: current.cookie)
       guard !loggingOut, tokens != nil else { throw ReaderError.loginRequired }
       if response.status != 401 { return response }
       guard attempt == 0, previous == current.access else {
@@ -167,6 +180,7 @@ struct MediaAccess: Sendable {
   let cookieValue: String
   let expiresAt: Date
   let path: String
+  let local: LocalConnection?
 }
 
 extension ReaderAPI {
@@ -178,7 +192,8 @@ extension ReaderAPI {
       url: url,
       cookieValue: credentials.access,
       expiresAt: credentials.expiresAt,
-      path: "/api/v1/media/\(slice.version)/"
+      path: "/api/v1/media/\(slice.version)/",
+      local: site.approval?.current(for: identity.origin)
     )
   }
 }

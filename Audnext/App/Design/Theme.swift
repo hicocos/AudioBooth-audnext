@@ -2,12 +2,12 @@ import SwiftUI
 
 extension Color {
   static let paper = Color("Paper")
-  static let forest = Color("Forest")
+  static var forest: Color { .accentColor }
   static let onForest = Color("OnForest")
   static let ink = Color("Ink")
   static let muted = Color("Muted")
   static let mist = Color("Mist")
-  static let foam = Color("Foam")
+  static var foam: Color { .accentColor.opacity(0.105) }
   static let rule = Color("Rule")
   static let card = Color("Card")
   static let rust = Color("Rust")
@@ -74,17 +74,87 @@ struct StatusLine: View {
 
 extension View {
   func readerCard(inset: CGFloat = 16) -> some View {
-    padding(inset)
-      .background(Color.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-      .overlay {
-        RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.rule.opacity(0.65), lineWidth: 0.6)
-      }
+    padding(inset).readerSurface()
   }
 
   func readerPage(_ title: String) -> some View {
-    background(Color.paper.ignoresSafeArea())
+    background { ReaderBackdrop() }
       .navigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
-      .toolbarBackground(Color.paper, for: .navigationBar)
+      .toolbarBackground(.automatic, for: .navigationBar)
   }
+}
+
+private struct ReaderGlassKey: EnvironmentKey { static let defaultValue = false }
+private struct ReaderMotionKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+  var readerGlass: Bool {
+    get { self[ReaderGlassKey.self] }
+    set { self[ReaderGlassKey.self] = newValue }
+  }
+  var readerMotion: Bool {
+    get { self[ReaderMotionKey.self] }
+    set { self[ReaderMotionKey.self] = newValue }
+  }
+}
+
+struct ReaderAppearance: ViewModifier {
+  let settings: ReaderSettings
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+  func body(content: Content) -> some View {
+    let accent = settings.blueAccent ? Color("Ocean") : Color("Forest")
+    content
+      .environment(\.readerGlass, settings.glass && !reduceTransparency)
+      .environment(\.readerMotion, !settings.reduceMotion && !reduceMotion)
+      .tint(accent)
+      .accentColor(accent)
+      .preferredColorScheme(settings.theme == "dark" ? .dark : settings.theme == "light" ? .light : nil)
+  }
+}
+
+struct ReaderBackdrop: View {
+  @Environment(\.readerGlass) private var glass
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    Color.paper.overlay {
+      if glass {
+        Image(scheme == .dark ? "TideNight" : "TideDay")
+          .resizable().opacity(scheme == .dark ? 0.44 : 0.38)
+          .overlay(Color.accentColor.opacity(0.025))
+          .accessibilityHidden(true)
+      }
+    }
+    .ignoresSafeArea()
+    .allowsHitTesting(false)
+  }
+}
+
+private struct ReaderSurface: ViewModifier {
+  @Environment(\.readerGlass) private var glass
+  let radius: CGFloat
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    if glass {
+      if #available(iOS 26.0, *) {
+        content.glassEffect(.regular, in: shape)
+      } else {
+        content.background(.thinMaterial, in: shape)
+          .overlay { shape.stroke(.white.opacity(0.34), lineWidth: 1) }
+          .shadow(color: .black.opacity(0.06), radius: 7, y: 3)
+      }
+    } else {
+      content.background(Color.card, in: shape)
+        .overlay { shape.stroke(Color.rule.opacity(0.65), lineWidth: 0.6) }
+    }
+  }
+}
+
+extension View {
+  func readerSurface(radius: CGFloat = 20) -> some View { modifier(ReaderSurface(radius: radius)) }
 }
