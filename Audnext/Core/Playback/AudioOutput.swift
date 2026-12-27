@@ -42,6 +42,7 @@ struct PlayingInfo: Sendable, Equatable {
   let speed: Double
   let seekStep: Int64
   let playing: Bool
+  let online: Bool
   let cover: Cover?
   let favoriteTarget: FavoriteTarget?
   let favorite: Bool

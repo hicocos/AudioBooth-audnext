@@ -246,6 +246,33 @@ private struct PlaybackRig {
   await player.shutDown()
 }
 
+@Test @MainActor func systemArtworkFollowsConnectivityAndPrivacyWithoutChangingTheTrack() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  player.play(rig.whole)
+  await player.operation?.value
+  let cover = try #require(Cover(path: "/api/v1/media/\(rig.edition.version)/covers/\(ReaderID())"))
+  var object = try #require(try JSONSerialization.jsonObject(with: rig.edition.detail) as? [String: Any])
+  object["cover"] = try JSONSerialization.jsonObject(with: Wire.encode(cover))
+  player.book = try Wire.decode(from: JSONSerialization.data(withJSONObject: object))
+  player.publish()
+  let starting = try #require(rig.output.info)
+  #expect(starting.cover == cover && starting.online)
+  player.networkAvailable = false
+  #expect(rig.output.info?.cover == cover && rig.output.info?.online == false)
+  player.privateLockScreen = true
+  player.networkAvailable = true
+  let hidden = try #require(rig.output.info)
+  #expect(hidden.title == "Audnext" && hidden.cover == nil && hidden.chapter == nil && hidden.author == "")
+  #expect(hidden.favoriteTarget == nil && hidden.queueCount == 1 && hidden.online)
+  player.privateLockScreen = false
+  #expect(rig.output.info?.cover == cover && rig.output.info?.selection == starting.selection)
+  #expect(rig.output.loads == 1 && player.state == .playing)
+  await player.shutDown()
+  #expect(rig.output.info == nil)
+}
+
 @Test @MainActor func selectionEndNeverReportsAnUnheardTrack() async throws {
   let rig = try PlaybackRig()
   defer { rig.clean() }

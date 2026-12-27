@@ -14,6 +14,8 @@ final class NowPlayingManager {
   private var clock = NowPlayingClock()
   private var artwork: MPMediaItemArtwork?
   private var artworkTask: Task<Void, Never>?
+  private var needsArtwork = false
+  private var retryOnReconnect = false
   private var binding = ReaderID()
   private var likeHandler: Any?
 
@@ -26,6 +28,8 @@ final class NowPlayingManager {
     artworkTask?.cancel()
     artworkTask = nil
     artwork = nil
+    needsArtwork = false
+    retryOnReconnect = false
     unbindCommands()
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
   }
@@ -55,17 +59,19 @@ final class NowPlayingManager {
     }
     if current?.item != info.item || current?.cover != info.cover {
       artworkTask?.cancel()
+      artworkTask = nil
+      retryOnReconnect = false
       artwork = nil
+      needsArtwork = false
       if let cover = info.cover {
-        artworkTask = Task { [weak self] in
-          guard let self, let image = try? await covers.image(cover, size: 480),
-            !Task.isCancelled, current?.item == info.item, current?.cover == cover
-          else { return }
-          // MediaPlayer may request this image on a non-main queue.
-          artwork = MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
-          publish()
-        }
+        if let cached = covers.preview(cover) { artwork = Self.systemImage(cached) }
+        needsArtwork = covers.cached(cover, size: 480) == nil
+        if needsArtwork { loadArtwork(cover, item: info.item) }
       }
+    } else if needsArtwork, current?.online == false, info.online, let cover = info.cover {
+      // A connectivity change may arrive before the earlier request fails.
+      // Wait for that shared task to finish before starting a fresh one.
+      if artworkTask == nil { loadArtwork(cover, item: info.item) } else { retryOnReconnect = true }
     }
     if changed || current?.favoriteTarget != info.favoriteTarget { bindFavorite(info.favoriteTarget) }
     if info.favoriteTarget != nil,
@@ -75,6 +81,30 @@ final class NowPlayingManager {
     }
     current = info
     if clock.shouldUpdate(info) { publish() }
+  }
+
+  private static func systemImage(_ image: UIImage) -> MPMediaItemArtwork {
+    // MediaPlayer may request this image on a non-main queue.
+    MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
+  }
+
+  private func loadArtwork(_ cover: Cover, item: ReaderID) {
+    retryOnReconnect = false
+    artworkTask = Task { [weak self, covers] in
+      do {
+        let image = try await covers.image(cover, size: 480)
+        guard let self, !Task.isCancelled, current?.item == item, current?.cover == cover else { return }
+        artworkTask = nil
+        needsArtwork = false
+        artwork = Self.systemImage(image)
+        publish()
+      } catch {
+        guard let self, !Task.isCancelled, current?.item == item, current?.cover == cover else { return }
+        artworkTask = nil
+        needsArtwork = (error as? ReaderError)?.canRetry == true
+        if needsArtwork && retryOnReconnect && current?.online == true { loadArtwork(cover, item: item) }
+      }
+    }
   }
 
   private func publish() {

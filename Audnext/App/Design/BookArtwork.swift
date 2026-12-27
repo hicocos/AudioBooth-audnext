@@ -17,7 +17,7 @@ struct BookArtwork: View {
 
   private var thumbnail: UIImage? {
     if displayed == cover, let artwork { return artwork }
-    return reader.covers.cached(cover, size: size)
+    return reader.covers.preview(cover)
   }
 
   private var fallback: some View {

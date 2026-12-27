@@ -117,6 +117,7 @@ extension ReaderPlayer {
         speed: speed,
         seekStep: seekStep,
         playing: state == .playing,
+        online: networkAvailable,
         cover: privateLockScreen ? nil : book.cover,
         favoriteTarget: privateLockScreen ? nil : hearts.target,
         favorite: !privateLockScreen && hearts.active == true,

@@ -30,6 +30,17 @@ final class CoverStore {
     return nil
   }
 
+  /// Smaller images may already be visible on the shelf. Use the best
+  /// available one while the full resolution image loads.
+  func preview(_ cover: Cover?) -> UIImage? {
+    guard let cover else { return nil }
+    for candidate in [480, 360, 240, 120] {
+      let key = "\(cover.mediaVersionId)/\(cover.resourceId)/\(candidate)"
+      if let image = cache.object(forKey: key as NSString) { return image }
+    }
+    return nil
+  }
+
   func image(_ cover: Cover, size: Int) async throws -> UIImage {
     let prefix = "\(cover.mediaVersionId)/\(cover.resourceId)/"
     for candidate in [120, 240, 360, 480] where candidate >= size {
