@@ -16,6 +16,7 @@ enum ReaderRoute: Hashable {
   case preferences
   case accounts
   case devices
+  case exportRecords
   case email
   case notifications
   case feedback
@@ -183,6 +184,7 @@ private struct ReaderStack<Content: View>: View {
     case .preferences: PreferencesScreen()
     case .accounts: AccountsScreen()
     case .devices: DevicesScreen()
+    case .exportRecords: RecordExportScreen()
     case .email: EmailScreen()
     case .notifications: InboxScreen()
     case .feedback: FeedbackScreen()

@@ -91,6 +91,7 @@ struct Response: Sendable {
   let etag: String?
   let contentRange: String?
   let retryAfter: Int?
+  let mimeType: String?
 
   init(
     _ status: Int,
@@ -98,7 +99,8 @@ struct Response: Sendable {
     cookies: String? = nil,
     etag: String? = nil,
     contentRange: String? = nil,
-    retryAfter: Int? = nil
+    retryAfter: Int? = nil,
+    mimeType: String? = nil
   ) {
     self.status = status
     self.data = data
@@ -106,6 +108,7 @@ struct Response: Sendable {
     self.etag = etag
     self.contentRange = contentRange
     self.retryAfter = retryAfter
+    self.mimeType = mimeType
   }
 
   func check(_ expected: Int) throws -> Data {
@@ -173,6 +176,32 @@ final class SiteTransport: Transport {
 
   deinit { secureSession.invalidateAndCancel() }
 
+  private func records(_ request: URLRequest, session: URLSession) async throws -> (Data, URLResponse) {
+    // Keep the personal archive out of the download cache and bound even
+    // an uncompressed, chunked response with no declared length.
+    #if canImport(Darwin)
+    let (stream, response) = try await session.bytes(for: request)
+    guard response.expectedContentLength <= RecordVolume.maximum else {
+      stream.task.cancel()
+      throw ReaderError.invalidResponse
+    }
+    var data = Data()
+    if response.expectedContentLength > 0 { data.reserveCapacity(Int(response.expectedContentLength)) }
+    for try await byte in stream {
+      guard data.count < RecordVolume.maximum else {
+        stream.task.cancel()
+        throw ReaderError.invalidResponse
+      }
+      data.append(byte)
+    }
+    return (data, response)
+    #else
+    let result = try await session.data(for: request)
+    guard result.0.count <= RecordVolume.maximum else { throw ReaderError.invalidResponse }
+    return result
+    #endif
+  }
+
   func send(_ request: URLRequest) async throws -> Response {
     guard let url = request.url, origin?.owns(url) != false else { throw ReaderError.invalidSite }
     let local: LocalConnection?
@@ -187,7 +216,9 @@ final class SiteTransport: Transport {
     let session = local?.session ?? secureSession
     let (data, result): (Data, URLResponse)
     do {
-      if request.value(forHTTPHeaderField: "Range") != nil {
+      if request.httpMethod == "GET", url.path.hasPrefix("/api/v1/me/export/") {
+        (data, result) = try await records(request, session: session)
+      } else if request.value(forHTTPHeaderField: "Range") != nil {
         // A stale If-Range can return the entire album. Spool to a system
         // temporary file and check its actual size before reading any bytes.
         let (file, response) = try await session.download(for: request)
@@ -224,7 +255,8 @@ final class SiteTransport: Transport {
       cookies: http.value(forHTTPHeaderField: "Set-Cookie"),
       etag: http.value(forHTTPHeaderField: "ETag"),
       contentRange: http.value(forHTTPHeaderField: "Content-Range"),
-      retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init)
+      retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init),
+      mimeType: http.mimeType
     )
   }
 }

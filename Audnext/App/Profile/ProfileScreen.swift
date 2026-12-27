@@ -51,6 +51,8 @@ struct ProfileScreen: View {
               row("邮箱与提醒", icon: "envelope", route: .email)
               Divider()
             }
+            row("导出个人记录", icon: "square.and.arrow.down", route: .exportRecords)
+            Divider()
             row("设备管理", icon: "desktopcomputer", route: .devices)
             Divider()
           }
