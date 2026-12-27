@@ -128,7 +128,7 @@ struct MembershipAccess {
         account.rangeOfCharacter(from: .newlines) == nil
       else { throw ReaderError.explanation("请先填写用户名。") }
       username = account
-      scope = "public." + Wire.digest(Data("\(site.origin.value)\n\(account)".utf8))
+      scope = "public." + Wire.digest(Data("\(site.origin.value)\n\(account.lowercased())".utf8))
     }
   }
 

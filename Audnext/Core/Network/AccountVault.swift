@@ -170,7 +170,9 @@ struct AccountVault: Sendable {
   func passwordReset(at origin: Origin, username: String) throws {
     try Self.lock.withLock {
       var ledger = try read()
-      let stale = ledger.profiles.filter { $0.site == origin.value && $0.username.utf8.elementsEqual(username.utf8) }
+      let stale = ledger.profiles.filter {
+        $0.site == origin.value && $0.username.caseInsensitiveCompare(username) == .orderedSame
+      }
       guard !stale.isEmpty else { return }
       for profile in stale {
         if ledger.selected == profile.id { ledger.selected = nil }

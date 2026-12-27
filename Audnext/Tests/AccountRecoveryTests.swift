@@ -64,6 +64,8 @@ private func codeReceipt(permanent: Bool = false) -> Data {
   #expect(await stub.all().count == 1)
   await #expect(throws: ReaderError.network) { try await access.confirm(order, password: " passphrase ") }
   let reopened = try MembershipAccess(site: site, username: "alice", api: api)
+  let differentCase = try MembershipAccess(site: site, username: "Alice", api: api)
+  #expect(try differentCase.pending() == order)
   let saved = try #require(try reopened.pending())
   #expect(saved == order)
   #expect(try wrong.pending() == nil)
