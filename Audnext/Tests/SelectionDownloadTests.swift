@@ -357,12 +357,15 @@ import Testing
   player.setSleep(chapters: 1)
   let timer = player.sleep
   output.tick(27_251)
-  let requests = await stub.all().count
+  // The first play can flush progress concurrently. Only reopening
+  // the content, not a normal progress POST, counts as a new load.
+  let requests = await stub.all().filter { $0.url?.path.hasSuffix("/sync/batches") != true }
   player.play(entry)
   await player.operation?.value
   #expect(player.positionMs == 87_251 && output.loads == 1)
   #expect(player.sleep == timer && player.state == .playing)
-  #expect(await stub.all().count == requests)
+  let after = await stub.all().filter { $0.url?.path.hasSuffix("/sync/batches") != true }
+  #expect(after.count == requests.count)
   #expect(downloads.localMatch(entry.resuming(remote)) == nil)
   await player.shutDown()
   await downloads.shutdown()
