@@ -277,7 +277,7 @@ final class ReaderContext {
     if queue == nil, let point = entry.position, entry.id == player.current?.id, player.hasSession,
       player.timeline?.contains(point) == true
     {
-      player.seek(entry.startsChapter ? player.chapterStart(point.bookMs) : point.bookMs)
+      player.userSeek(entry.startsChapter ? player.chapterStart(point.bookMs) : point.bookMs)
       if !player.wantsPlayback { player.resume() }
     } else {
       player.play(entry, then: queue, precededBy: earlier)

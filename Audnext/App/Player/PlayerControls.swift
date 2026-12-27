@@ -32,7 +32,7 @@ struct PlayerTransport: View {
     HStack(spacing: 0) {
       transport("上一集", "backward.end.fill") { player.previous() }.disabled(!player.canPrevious)
       Spacer(minLength: 0)
-      transport("后退 \(seconds) 秒", "gobackward.\(seconds)") { player.seek(player.positionMs - jump) }
+      transport("后退 \(seconds) 秒", "gobackward.\(seconds)") { player.userSeek(player.positionMs - jump) }
         .disabled(player.timeline == nil)
       Spacer(minLength: 0)
       Button {
@@ -54,7 +54,7 @@ struct PlayerTransport: View {
       }
       .accessibilityLabel(player.wantsPlayback ? "暂停" : "播放")
       Spacer(minLength: 0)
-      transport("前进 \(seconds) 秒", "goforward.\(seconds)") { player.seek(player.positionMs + jump) }
+      transport("前进 \(seconds) 秒", "goforward.\(seconds)") { player.userSeek(player.positionMs + jump) }
         .disabled(player.timeline == nil)
       Spacer(minLength: 0)
       transport("下一集", "forward.end.fill") { player.next() }.disabled(!player.canNext)
@@ -78,6 +78,7 @@ struct PlayerScrubber: View {
   @Environment(ReaderContext.self) private var reader
   @State private var scrubbing: Double?
   @State private var window: ClosedRange<Int64>?
+  @State private var dragScope: SeekScope?
 
   private var span: ClosedRange<Int64> {
     let player = reader.player
@@ -100,21 +101,43 @@ struct PlayerScrubber: View {
     VStack(spacing: 0) {
       Slider(value: value, in: 0...1) { editing in
         if editing {
+          dragScope = player.seekScope
           window = span
-        } else if let fraction = scrubbing {
-          let destination = min(span.upperBound - 1, span.lowerBound + Int64(fraction * Double(total)))
-          scrubbing = nil
-          window = nil
-          player.seek(destination)
         } else {
-          window = nil
+          defer {
+            scrubbing = nil
+            window = nil
+            dragScope = nil
+          }
+          guard let fraction = scrubbing, let dragScope, dragScope == player.seekScope else { return }
+          let destination = min(span.upperBound - 1, span.lowerBound + Int64(fraction * Double(total)))
+          player.userSeek(destination)
         }
       }
       .disabled(total <= 0)
+      .onChange(of: player.seekScope) {
+        dragScope = nil
+        window = nil
+        scrubbing = nil
+      }
+      .overlay(alignment: .bottom) {
+        if scrubbing != nil, let layout = player.timeline, dragScope == player.seekScope {
+          let target = min(span.upperBound - 1, start + elapsed)
+          VStack(spacing: 3) {
+            Text(layout.chapter(at: target)?.title ?? layout.track(at: target).title)
+              .font(.subheadline.weight(.medium)).lineLimit(1)
+            Text("全书 " + ListeningTime.clock(target))
+              .font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+          }
+          .padding(.horizontal, 16).padding(.vertical, 9)
+          .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+          .offset(y: -42).allowsHitTesting(false).accessibilityHidden(true)
+        }
+      }
       .accessibilityLabel("播放进度")
       .accessibilityValue("\(ListeningTime.clock(elapsed))，共 \(ListeningTime.clock(total))")
       .accessibilityAdjustableAction { direction in
-        player.seek(player.positionMs + (direction == .increment ? player.seekStep : -player.seekStep))
+        player.userSeek(player.positionMs + (direction == .increment ? player.seekStep : -player.seekStep))
       }
       HStack {
         Button(action: jump) {
@@ -317,7 +340,7 @@ struct CoverGestures: View {
     if target == previous {
       show(step < 0 ? "已到开头" : "已到末尾")
     } else {
-      player.seek(target)
+      player.userSeek(target)
       let amount = max(1, (abs(target - previous) + 500) / 1_000)
       show((step < 0 ? "后退 " : "快进 ") + "\(amount) 秒")
     }

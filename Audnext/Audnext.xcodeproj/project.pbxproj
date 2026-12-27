@@ -79,6 +79,7 @@
 		7E5083BCA9E83E4D704D0848 /* BookmarkIndexScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5EF22F855F3AFA199802028 /* BookmarkIndexScreen.swift */; };
 		7F97A6101070EFFE0D72889977C00B39 /* Downloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9656F3FAC5801F09C6A9A4C3CDE7F6F /* Downloads.swift */; };
 		8241ADB3D4E56E775920A098 /* AvatarAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5D56399AA3DED1E632D20DD /* AvatarAPI.swift */; };
+		869B6280C45C41D10A481F5A /* ManualSeek.swift in Sources */ = {isa = PBXBuildFile; fileRef = 830DEE2D1F029ED896DA0935 /* ManualSeek.swift */; };
 		8923E0C1D96A0EE6D8BCBCE760E3D6D3 /* PlayerControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5DED329695A411ABC9FAE501D4A242E /* PlayerControls.swift */; };
 		893BCC060FF74F789FCB7018C97EFE98 /* ChapterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80E89A8490B5DE580DDF66BFA8022678 /* ChapterSheet.swift */; };
 		8AFA22E3A62D83DFC98A2998 /* AccountsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A7ACC534ACDEEE1AB722ED3 /* AccountsScreen.swift */; };
@@ -231,6 +232,7 @@
 		80D4E9B1EE60A59C5F9285EAFB40FD22 /* MPL-2.0.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = "MPL-2.0.txt"; sourceTree = "<group>"; };
 		80E89A8490B5DE580DDF66BFA8022678 /* ChapterSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChapterSheet.swift; sourceTree = "<group>"; };
 		81608C4C861910F88EAA1A87 /* TelegramReminders.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TelegramReminders.swift; sourceTree = "<group>"; };
+		830DEE2D1F029ED896DA0935 /* ManualSeek.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ManualSeek.swift; sourceTree = "<group>"; };
 		84008BBE94AC3F011E6768FCE697D64B /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		84A1EE83AE316D0BDB224BF0 /* NetworkState.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NetworkState.swift; sourceTree = "<group>"; };
 		84C1CAF019D0E099ED0DEEAA /* Captions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Captions.swift; sourceTree = "<group>"; };
@@ -608,6 +610,7 @@
 				55E425B1E4EA38F5822E59F4 /* SoundPreset.swift */,
 				7023077BA582EB5916F24C71 /* ListeningLoop.swift */,
 				B46F89854E0EC3FD587A80CE /* SleepTimer.swift */,
+				830DEE2D1F029ED896DA0935 /* ManualSeek.swift */,
 			);
 			name = Playback;
 			path = Playback;
@@ -842,6 +845,7 @@
 				1FE71FDCEB5B50D62AFB3126 /* ReadingHistoryScreen.swift in Sources */,
 				A60AC3E59A704E5DB222D56E /* TelegramReminderScreen.swift in Sources */,
 				ED41D35B18ACBD5DB61D2B66 /* TelegramReminders.swift in Sources */,
+				869B6280C45C41D10A481F5A /* ManualSeek.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

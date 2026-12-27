@@ -8,7 +8,9 @@ final class ReaderPlayer {
   let progress: ProgressQueue
   let hearts: PlaybackFavorites
   var supportsFavorites = false { didSet { if oldValue != supportsFavorites { publish() } } }
-  var sequenceID = ReaderID()
+  var returnPoint: SeekReturn?
+  @ObservationIgnored var returnTimeout: Task<Void, Never>?
+  var sequenceID = ReaderID() { didSet { if sequenceID != oldValue { clearReturnPoint() } } }
   var preceding: [PlayRequest] = []
   var sequenceOffset: Int { preceding.count }
   var hasSequence: Bool { !preceding.isEmpty || !queue.isEmpty }
@@ -28,7 +30,12 @@ final class ReaderPlayer {
   var hasSession: Bool { activeLease != nil || offline != nil }
 
   var book: BookDetail?
-  var current: PlayRequest? { didSet { updateClock(force: true) } }
+  var current: PlayRequest? {
+    didSet {
+      if current?.id != oldValue?.id { clearReturnPoint() }
+      updateClock(force: true)
+    }
+  }
   var queue: [PlayRequest] = [] {
     didSet { saveQueue() }
   }
@@ -185,8 +192,8 @@ final class ReaderPlayer {
     case .previous: previous()
     case .next: next()
     case .favorite(let value, let target): hearts.set(value, for: target)
-    case .move(let delta): seek(positionMs + delta)
-    case .seek(let ms): seek(range.lowerBound + min(max(0, ms), range.upperBound - range.lowerBound))
+    case .move(let delta): userSeek(positionMs + max(-durationMs, min(delta, durationMs)))
+    case .seek(let ms): userSeek(range.lowerBound + min(max(0, ms), range.upperBound - range.lowerBound))
     case .rate(let speed): setSpeed(speed)
     case .audioUnavailable:
       pause()
@@ -387,6 +394,7 @@ final class ReaderPlayer {
   /// Seal the listening interval before handing the lease back. The close
   /// request can now finish in the background without touching a new player.
   private func retire() -> PlaybackLease? {
+    clearReturnPoint()
     settle()
     let old = activeLease
     if hasSession && hasRecorded {
@@ -714,13 +722,13 @@ final class ReaderPlayer {
     if current?.selection != nil {
       if let entry = preceding.last { selectEntry(entry.id) } else { seek(chapterStart(range.lowerBound)) }
     } else {
-      seek(chapterStart(timeline.previous(before: displayedMs)))
+      userSeek(chapterStart(timeline.previous(before: displayedMs)))
     }
   }
 
   func next() {
     guard canNext else { return }
-    if let nextPosition { seek(chapterStart(nextPosition)) } else { advanceQueue() }
+    if let nextPosition { userSeek(chapterStart(nextPosition)) } else { advanceQueue() }
   }
 
   /// Adjacent selections of one edition share the same validated timeline,

@@ -145,11 +145,11 @@ struct CaptionScreen: View {
     return HStack {
       Text(ListeningTime.clock(player.clockMs)).font(.subheadline.monospacedDigit())
       Spacer()
-      SymbolButton("后退", "gobackward") { player.seek(player.positionMs - player.seekStep) }
+      SymbolButton("后退", "gobackward") { player.userSeek(player.positionMs - player.seekStep) }
       SymbolButton(player.wantsPlayback ? "暂停" : "播放", player.wantsPlayback ? "pause.fill" : "play.fill") {
         player.toggle()
       }
-      SymbolButton("前进", "goforward") { player.seek(player.positionMs + player.seekStep) }
+      SymbolButton("前进", "goforward") { player.userSeek(player.positionMs + player.seekStep) }
     }.padding(.horizontal, 18).padding(.vertical, 6).background(.bar)
   }
 
@@ -314,7 +314,7 @@ private struct CaptionViewer: View {
       following = true
       if !query.isEmpty { locateAfterSearch = line.id }
       query = ""
-      reader.player.seek(position)
+      reader.player.userSeek(position)
       if !reader.player.wantsPlayback { reader.player.resume() }
     } label: {
       VStack(alignment: .leading, spacing: 6) {

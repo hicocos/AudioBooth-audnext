@@ -138,3 +138,53 @@ import Testing
   #expect(player.state == .paused && player.positionMs == 500)
   await player.shutDown()
 }
+
+@Test @MainActor func repeatedSeeksUndoAsOneActionWithoutPlayingOrCancellingTimers() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  player.play(rig.whole)
+  await player.operation?.value
+  rig.output.tick(3_041)
+  player.pause()
+  player.setSleep(chapters: 2)
+  let start = ContinuousClock.now
+  player.userSeek(18_041, now: start)
+  let stale = try #require(player.returnPoint)
+  player.userSeek(33_041, now: start.advanced(by: .seconds(1)))
+  let back = try #require(player.returnPoint)
+  #expect(back.point.bookMs == 3_041)
+  player.undoSeek(stale)
+  #expect(player.positionMs == 33_041 && player.returnPoint == back)
+  player.undoSeek(back, now: start.advanced(by: .seconds(4)))
+  #expect(player.state == .paused && player.positionMs == 3_041)
+  #expect(player.returnPoint == nil && player.sleep == .chapter(60_000))
+  #expect(player.pausedSeek?.bookMs == 3_041)
+  player.resume()
+  #expect(rig.output.mediaMs == 3_041 && player.state == .playing)
+  await player.shutDown()
+}
+
+@Test @MainActor func expiredOrReplacedSelectionRejectsAnOldReturnButton() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  player.play(rig.episodes[0], then: [rig.episodes[1]])
+  await player.operation?.value
+  player.handle(.move(15_000))
+  let expired = try #require(player.returnPoint)
+  player.undoSeek(expired, now: expired.expires)
+  #expect(player.positionMs == 15_000 && player.returnPoint == nil)
+  player.handle(.seek(38_000))
+  let old = try #require(player.returnPoint)
+  player.next()
+  await player.operation?.value
+  player.undoSeek(old)
+  #expect(player.current?.selection == rig.episodes[1].selection)
+  #expect(player.returnPoint == nil && player.positionMs == 60_000)
+  player.handle(.seek(15_700))
+  let recent = try #require(player.returnPoint)
+  player.undoSeek(recent)
+  #expect(player.positionMs == 60_000 && player.state == .playing)
+  await player.shutDown()
+}

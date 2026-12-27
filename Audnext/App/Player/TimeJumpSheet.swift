@@ -77,7 +77,7 @@ struct TimeJumpSheet: View {
     guard let point, reader.player.timeline?.mediaVersionId == timeline.mediaVersionId,
       reader.player.range == bounds
     else { return }
-    reader.player.seek(point)
+    reader.player.userSeek(point)
     dismiss()
   }
 }

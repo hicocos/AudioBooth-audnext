@@ -345,14 +345,27 @@ struct PlayerScreen: View {
         HStack(spacing: 10) {
           AudioRouteButton().frame(width: 44, height: 44)
           Spacer(minLength: 0)
-          Button {
-            captured = timeline.position(at: player.displayedMs)
-            panel = .bookmarks
-          } label: {
-            Label("在 \(ListeningTime.clock(player.clockMs)) 添加书签", systemImage: "plus")
-              .font(.caption.weight(.medium)).monospacedDigit()
-              .padding(.vertical, 9).padding(.horizontal, 16)
-              .background(Color.foam, in: Capsule())
+          if let back = player.returnPoint {
+            HStack(spacing: 0) {
+              Button { player.undoSeek(back) } label: {
+                Label("回到 " + ListeningTime.clock(back.point.bookMs), systemImage: "arrow.uturn.backward")
+                  .font(.subheadline.weight(.semibold)).monospacedDigit()
+                  .lineLimit(1).minimumScaleFactor(0.75)
+                  .padding(.leading, 14).frame(minHeight: 44)
+              }
+              .accessibilityHint("撤销刚才的跳转")
+              SymbolButton("关闭撤销提示", "xmark.circle") { player.clearReturnPoint() }
+            }.background(Color.foam, in: Capsule())
+          } else {
+            Button {
+              captured = timeline.position(at: player.displayedMs)
+              panel = .bookmarks
+            } label: {
+              Label("在 \(ListeningTime.clock(player.clockMs)) 添加书签", systemImage: "plus")
+                .font(.caption.weight(.medium)).monospacedDigit()
+                .padding(.vertical, 9).padding(.horizontal, 16)
+                .background(Color.foam, in: Capsule())
+            }
           }
           Spacer(minLength: 0)
           if reader.online && !reader.site.origin.isLocalHTTP && player.hasSequence {
