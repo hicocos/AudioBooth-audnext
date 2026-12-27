@@ -149,6 +149,12 @@ extension DownloadManifest {
 }
 
 extension Downloads {
+  func hasPosition(_ point: Position, item: ReaderID) -> Bool {
+    guard allowed, let copy = books[point.mediaVersionId], copy.book.id == item, copy.valid else { return false }
+    let layout = copy.manifest.timeline
+    return layout.contains(point) && point.bookMs < layout.durationMs && copy.includes(layout.track(at: point.bookMs))
+  }
+
   func hasChapter(_ chapter: Chapter, in book: BookDetail) -> Bool {
     guard allowed, let timeline = book.timeline, let copy = books[timeline.mediaVersionId],
       copy.book.id == book.id, copy.valid

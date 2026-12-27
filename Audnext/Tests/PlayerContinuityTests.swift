@@ -765,3 +765,25 @@ struct PlaybackRig {
   #expect(player.current == second && player.queue.isEmpty)
   await player.shutDown()
 }
+
+@Test @MainActor func bookmarkInsideSelectedTrackPreservesQueueAndRejectsOtherTracks() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  let entries = rig.episodes
+  player.play(entries[0], then: [entries[1]])
+  await player.operation?.value
+  rig.output.tick(4_100)
+  player.pause()
+  let session = player.activeLease
+  let source = player.queueAnchor
+  #expect(player.jumpWithinCurrent(rig.whole.resuming(rig.layout.position(at: 40_920))))
+  #expect(player.state == .playing && player.positionMs == 40_920)
+  #expect(player.activeLease == session && player.queueAnchor == source && player.queue == [entries[1]])
+  #expect(rig.output.loads == 1)
+  #expect(!player.jumpWithinCurrent(rig.whole.resuming(rig.layout.position(at: 60_000))))
+  #expect(!player.jumpWithinCurrent(entries[1].resuming(rig.layout.position(at: 5_000))))
+  #expect(!player.jumpWithinCurrent(rig.whole.onDevice(rig.edition.version).resuming(rig.layout.position(at: 5_000))))
+  #expect(player.positionMs == 40_920 && player.queue == [entries[1]])
+  await player.shutDown()
+}

@@ -313,12 +313,13 @@ final class ReaderContext {
       message = ReaderError.server(403, "APP_PLAYBACK_REQUIRED").errorDescription
       return
     }
-    if queue == nil, let point = entry.position, entry.id == player.current?.id, player.hasSession,
-      player.timeline?.contains(point) == true
+    if !online, let point = entry.position, entry.download != nil,
+      !downloads.hasPosition(point, item: entry.itemId)
     {
-      player.userSeek(entry.startsChapter ? player.chapterStart(point.bookMs) : point.bookMs)
-      if !player.wantsPlayback { player.resume() }
-    } else {
+      message = "此位置没有可收听的本机音频，请联网或补充下载。"
+      return
+    }
+    if queue != nil || !player.jumpWithinCurrent(entry) {
       player.play(entry, then: queue, precededBy: earlier)
     }
     playSequence += 1

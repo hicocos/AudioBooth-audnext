@@ -838,11 +838,12 @@ extension Downloads {
     guard allowed else { return nil }
     if let expected = entry.download ?? entry.selection?.version ?? entry.position?.mediaVersionId {
       guard let copy = books[expected], copy.book.id == entry.itemId, copy.valid else { return nil }
-      if entry.selection != nil || entry.download == nil { return copy.covers(entry) ? copy : nil }
       if let point = entry.position {
-        let layout = copy.manifest.timeline
-        guard layout.contains(point), copy.includes(layout.track(at: point.bookMs)) else { return nil }
+        guard point.mediaVersionId == expected, hasPosition(point, item: entry.itemId),
+          entry.selection == nil || entry.selection?.track.id == point.trackId
+        else { return nil }
       }
+      if entry.selection != nil || entry.download == nil { return copy.covers(entry) ? copy : nil }
       return copy
     }
     // Without a known edition, never guess between multiple local versions.

@@ -162,13 +162,17 @@ struct BookScreen: View {
   private func sharedMoment(_ link: BookLink, book: BookDetail) -> some View {
     HStack {
       if let point = link.point(in: book.timeline) {
+        let available = reader.online || reader.downloads.hasPosition(point, item: id)
         Button {
           ignoredPosition = true
           reader.play(PlayRequest(id, title: book.title, position: point, download: localCopy?.id))
         } label: {
-          Label("从分享位置 \(ListeningTime.clock(point.bookMs)) 收听", systemImage: "play.circle")
+          Label(
+            available ? "从分享位置 \(ListeningTime.clock(point.bookMs)) 收听" : "分享位置尚未下载",
+            systemImage: available ? "play.circle" : "icloud.slash"
+          )
         }
-        .disabled(!book.canPlay || !reader.rules.webPlayback)
+        .disabled(!available || !book.canPlay || !reader.rules.webPlayback)
       } else {
         Text("分享位置已失效，音频版本可能已更新。").foregroundStyle(Color.muted)
       }

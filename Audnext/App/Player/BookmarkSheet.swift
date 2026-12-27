@@ -106,7 +106,8 @@ struct BookmarkSheet: View {
 
   private func bookmark(_ mark: Bookmark) -> some View {
     let current = book.timeline?.contains(mark.position) == true
-    let label = current ? book.timeline?.chapter(at: mark.position.bookMs)?.title : "旧版本位置"
+    let available = reader.online || reader.downloads.hasPosition(mark.position, item: book.id)
+    let label = !current ? "旧版本位置" : !available ? "本机未下载" : book.timeline?.chapter(at: mark.position.bookMs)?.title
     return HStack(spacing: 10) {
       Button {
         if !embedded { dismiss() }
@@ -132,7 +133,7 @@ struct BookmarkSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .multilineTextAlignment(.leading)
         .contentShape(Rectangle())
-      }.buttonStyle(.plain).disabled(!current || !book.canPlay || !reader.rules.webPlayback)
+      }.buttonStyle(.plain).disabled(!current || !available || !book.canPlay || !reader.rules.webPlayback)
       Menu {
         Button("编辑笔记", systemImage: "pencil") { edit(mark) }
         Button("删除", systemImage: "trash", role: .destructive) { deleting = mark }
@@ -169,6 +170,19 @@ struct BookmarkSheet: View {
     guard let timeline = book.timeline else { return }
     if reader.player.book?.id == book.id, reader.player.timeline?.mediaVersionId == timeline.mediaVersionId {
       edit(nil, point: timeline.position(at: reader.player.displayedMs))
+    } else if !reader.online {
+      guard let local = reader.downloads.books[timeline.mediaVersionId], reader.downloads.allowed, local.valid else {
+        problem = "此专辑没有可用的离线许可。"
+        return
+      }
+      let point = reader.downloads.positions[local.id]?.position ?? timeline.position(at: albumPosition ?? 0)
+      if reader.downloads.hasPosition(point, item: book.id) {
+        edit(nil, point: point)
+      } else if let first = try? local.selectedResume(nil) {
+        edit(nil, point: first)
+      } else {
+        problem = "请先选择本机已下载的单集。"
+      }
     } else if let albumPosition {
       edit(nil, point: timeline.position(at: albumPosition))
     } else {
@@ -366,13 +380,14 @@ struct PendingNoteRow: View {
       if let book, book.id == note.item, reader.rules.webPlayback, book.canPlay,
         book.timeline?.contains(note.point) == true
       {
-        Button("从书签位置收听", systemImage: "play.fill") {
+        let available = reader.downloads.hasPosition(note.point, item: note.item)
+        Button(reader.online || available ? "从书签位置收听" : "本机未下载此位置", systemImage: "play.fill") {
           let version = reader.online ? reader.player.offline?.version : note.point.mediaVersionId
-          let local = version == note.point.mediaVersionId ? version : nil
+          let local = available && version == note.point.mediaVersionId ? version : nil
           if dismissOnPlay { dismiss() }
           reader.play(PlayRequest(book.id, title: book.title, position: note.point, download: local))
         }
-        .disabled(!reader.online && reader.downloads.books[note.point.mediaVersionId]?.valid != true)
+        .disabled(!reader.online && !available)
         .buttonStyle(.borderless).font(.subheadline.weight(.medium))
       }
       if let error = reader.bookmarks.errors[note.id] {

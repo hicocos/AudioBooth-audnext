@@ -116,7 +116,9 @@ struct DeviceHistory: View {
           }
           ForEach(entries) { row in
             HStack(spacing: 12) {
-              let local = reader.downloads.localMatch(PlayRequest(row.item, title: row.title, position: row.position))
+              let local = reader.downloads.localMatch(
+                PlayRequest(row.item, title: row.title, download: row.position.mediaVersionId)
+              )
               NavigationLink(value: ReaderRoute.book(row.item, version: row.position.mediaVersionId)) {
                 HStack(spacing: 12) {
                   BookArtwork(cover: row.cover, title: row.title, radius: 10).frame(width: 58, height: 70)

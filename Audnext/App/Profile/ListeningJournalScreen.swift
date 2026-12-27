@@ -234,17 +234,19 @@ struct JournalPlayButton: View {
   let point: Position
 
   var body: some View {
-    let copy = reader.downloads.books[point.mediaVersionId]
-    let available =
-      reader.downloads.allowed && copy?.valid == true && copy?.book.id == item
-      && copy?.manifest.timeline.contains(point) == true
-    SymbolButton("从 \(ListeningTime.clock(point.bookMs)) 继续收听 \(title)", "play.circle.fill") {
-      reader.play(
-        PlayRequest(item, title: title, position: point, download: reader.online ? nil : point.mediaVersionId)
-      )
+    let available = reader.online || reader.downloads.hasPosition(point, item: item)
+    if !available {
+      Image(systemName: "icloud.slash").foregroundStyle(Color.muted).frame(width: 44, height: 44)
+        .accessibilityLabel("此位置无可用的本机音频")
+    } else {
+      SymbolButton("从 \(ListeningTime.clock(point.bookMs)) 继续收听 \(title)", "play.circle.fill") {
+        reader.play(
+          PlayRequest(item, title: title, position: point, download: reader.online ? nil : point.mediaVersionId)
+        )
+      }
+      .buttonStyle(.borderless)
+      .disabled(!reader.rules.webPlayback)
     }
-    .buttonStyle(.borderless)
-    .disabled(!reader.rules.webPlayback || (!reader.online && !available))
   }
 }
 

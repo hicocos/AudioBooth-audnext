@@ -21,6 +21,20 @@ extension ReaderPlayer {
     return SeekScope(member: current.id, sequence: sequenceID, version: timeline.mediaVersionId)
   }
 
+  /// A bookmark or directory jump within the current episode can keep
+  /// the exact output and queue. Never clamp a different episode into it.
+  func jumpWithinCurrent(_ entry: PlayRequest) -> Bool {
+    guard let point = entry.position, let current, entry.itemId == current.itemId,
+      hasSession, resumeChoice == nil, entry.stream == nil || entry.stream == current.stream,
+      entry.download == nil || entry.download == current.download,
+      entry.selection == nil || entry.selection == current.selection,
+      timeline?.contains(point) == true, (range.lowerBound..<range.upperBound).contains(point.bookMs)
+    else { return false }
+    userSeek(entry.startsChapter ? chapterStart(point.bookMs) : point.bookMs)
+    if !wantsPlayback { resume() }
+    return true
+  }
+
   // Consecutive skip taps undo as one gesture. Internal seeks, loop passes,
   // skip rules and network recovery must not overwrite the original point.
   func userSeek(_ ms: Int64, now: ContinuousClock.Instant = .now) {

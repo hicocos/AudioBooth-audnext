@@ -370,6 +370,9 @@ import Testing
   let after = await stub.all().filter { $0.url?.path.hasSuffix("/sync/batches") != true }
   #expect(after.count == requests.count)
   #expect(downloads.localMatch(entry.resuming(remote)) == nil)
+  #expect(downloads.hasPosition(local, item: copy.book.id))
+  #expect(!downloads.hasPosition(remote, item: copy.book.id))
+  #expect(!downloads.hasPosition(local, item: ReaderID()))
   await player.shutDown()
   await downloads.shutdown()
 }
