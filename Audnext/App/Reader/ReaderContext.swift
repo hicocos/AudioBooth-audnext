@@ -46,7 +46,14 @@ final class ReaderContext {
   @ObservationIgnored private var grace: UIBackgroundTaskIdentifier = .invalid
   @ObservationIgnored private var graceId = ReaderID()
 
-  init(api: ReaderAPI, site: Site, rules: SiteRules, network: NetworkState, offlineOnly: Bool = false) throws {
+  init(
+    api: ReaderAPI,
+    site: Site,
+    rules: SiteRules,
+    network: NetworkState,
+    offlineOnly: Bool = false,
+    inventory: DownloadInventory? = nil
+  ) throws {
     self.network = network
     self.offlineOnly = offlineOnly
     self.api = api
@@ -56,7 +63,7 @@ final class ReaderContext {
     library = ReaderLibrary(api: api, rules: rules, settings: settings)
     progress = try ProgressQueue(api: api, files: files)
     sessions = try PlaybackSessions(api: api, files: files)
-    downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+    downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress, inventory: inventory)
     lists = ReadingLists(api: api, files: files, downloads: downloads)
     skips = try SkipStore(api: api, files: files)
     captions = CaptionLibrary(files: files)
@@ -137,19 +144,27 @@ final class ReaderContext {
   private func updateNetwork(initial: Bool = false) async {
     guard active else { return }
     let connected = network.online != false && site.permitted
+    if !connected {
+      downloads.connectivity(false, permitsDownloads: rules.webPlayback && rules.webDownload != false)
+    }
     downloads.networkPolicy(wifiOnly: settings.wifiOnly, available: network.wifi)
     if offlineOnly {
       if connected && network.online == true { await refresh() }
       return
     }
     let changed = online != connected
-    online = connected
-    progress.connected = connected
-    player.networkAvailable = connected
-    downloads.connectivity(connected, permitsDownloads: rules.webPlayback && rules.webDownload != false)
+    if !connected {
+      online = false
+      progress.connected = false
+      player.networkAvailable = false
+    }
     if requiresConsent { player.suspendLocalNetwork() }
     await api.setConnectivity(connected)
-    guard active, online == connected, connected else { return }
+    guard active, connected, network.online != false, site.permitted else { return }
+    online = true
+    progress.connected = true
+    player.networkAvailable = true
+    downloads.connectivity(true, permitsDownloads: rules.webPlayback && rules.webDownload != false)
     if changed { player.reconnect() }
     if initial || changed { await refresh(includeSite: !initial) }
   }
@@ -160,13 +175,22 @@ final class ReaderContext {
 
   func refresh(includeSite: Bool = true, forceHome: Bool = false) async {
     guard active, !refreshing, site.permitted else { return }
+    guard network.online != false else {
+      if forceHome { message = "当前离线，请在网络恢复后刷新。" }
+      return
+    }
     refreshing = true
     defer { refreshing = false }
     if offlineOnly {
       do {
         let latest = try await site.rules()
+        guard active, network.online != false, site.permitted else { return }
         try await api.reconnect()
         guard active else { return }
+        guard network.online != false && site.permitted else {
+          await api.setConnectivity(false)
+          return
+        }
         library.rules = latest
         try downloads.files.save(latest, as: "site.json")
         progress.connected = true

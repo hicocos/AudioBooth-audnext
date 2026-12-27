@@ -37,32 +37,29 @@ final class Downloads {
   @ObservationIgnored private var attempts: [ReaderID: Int] = [:]
   @ObservationIgnored private var invalidations: [ReaderID: ReaderID] = [:]
   private let releaseFile = "download-release.json"
-  private let queueFile = "transfer-queue.json"
+  private let queueFile = DownloadInventory.queueFile
 
-  init(api: ReaderAPI, files: DeviceFiles, sessions: PlaybackSessions, progress: ProgressQueue) throws {
+  init(
+    api: ReaderAPI,
+    files: DeviceFiles,
+    sessions: PlaybackSessions,
+    progress: ProgressQueue,
+    inventory: DownloadInventory? = nil
+  ) throws {
     self.api = api
     self.files = files
     self.sessions = sessions
     self.progress = progress
     audio = AudioFiles(files)
-    for name in try files.names(ending: OfflineBook.suffix) {
-      do {
-        guard let saved: OfflineBook = try files.load(name), saved.file == name else { throw ReaderError.storage }
-        try saved.validate(device: api.identity.deviceId)
-        books[saved.id] = saved
-        if let point: LocalResume = try files.load(saved.resumeFile), saved.manifest.timeline.contains(point.position) {
-          positions[saved.id] = point
-        }
-      } catch { damaged = true }
+    let snapshot = try inventory ?? DownloadInventory(files: files, identity: api.identity)
+    guard snapshot.owner == api.identity.deviceKey, snapshot.folder == files.folder else {
+      throw ReaderError.invalidSession
     }
-    do {
-      let saved: [ReaderID] = try files.load(queueFile) ?? []
-      var seen = Set<ReaderID>()
-      waitingForStartup = saved.filter { id in
-        guard let status = books[id]?.status else { return false }
-        return (status == .incomplete || status == .damaged) && seen.insert(id).inserted
-      }
-    } catch { damaged = true }
+    books = snapshot.books
+    positions = snapshot.positions
+    waitingForStartup = snapshot.waitingForStartup
+    damaged = snapshot.damaged
+
   }
 
   // Record intent before starting a transfer. A manual pause removes it,
@@ -743,5 +740,44 @@ extension Downloads {
       let book = copy.book
       return term.isEmpty || [book.title, book.author, book.narrator].contains { $0.localizedStandardContains(term) }
     }
+  }
+}
+
+/// Decode large timelines, manifests and saved positions once, before
+/// installing a reader. Only the matching device directory can consume it.
+struct DownloadInventory: Sendable {
+  static let queueFile = "transfer-queue.json"
+  let owner: String
+  let folder: URL
+  private(set) var books: [ReaderID: OfflineBook] = [:]
+  private(set) var positions: [ReaderID: LocalResume] = [:]
+  private(set) var damaged = false
+  private(set) var waitingForStartup: [ReaderID] = []
+
+  static func load(for identity: ReaderIdentity) async throws -> Self {
+    try Self(files: DeviceFiles(identity: identity), identity: identity)
+  }
+
+  init(files: DeviceFiles, identity: ReaderIdentity) throws {
+    owner = identity.deviceKey
+    folder = files.folder
+    for name in try files.names(ending: OfflineBook.suffix) {
+      do {
+        guard let saved: OfflineBook = try files.load(name), saved.file == name else { throw ReaderError.storage }
+        try saved.validate(device: identity.deviceId)
+        books[saved.id] = saved
+        if let point: LocalResume = try files.load(saved.resumeFile), saved.manifest.timeline.contains(point.position) {
+          positions[saved.id] = point
+        }
+      } catch { damaged = true }
+    }
+    do {
+      let saved: [ReaderID] = try files.load(Self.queueFile) ?? []
+      var seen = Set<ReaderID>()
+      waitingForStartup = saved.filter { id in
+        guard let status = books[id]?.status else { return false }
+        return (status == .incomplete || status == .damaged) && seen.insert(id).inserted
+      }
+    } catch { damaged = true }
   }
 }

@@ -469,3 +469,61 @@ private func authorizedBook(_ edition: Edition) throws -> OfflineBook {
   #expect(downloads.books[copy.id]?.status == .damaged)
   await player.shutDown()
 }
+
+@Test @MainActor func aSlowSiteProbeCanOpenValidDownloadsWithoutConsumingLogin() async throws {
+  let local = try authorizedBook(Edition())
+  let login = try Credentials(Fixture.auth(), origin: Fixture.origin)
+  let store = MemoryStore()
+  let vault = AccountVault(store: store)
+  try vault.signedIn(login.saved, username: "sample", keep: true)
+  let stub = Stub { request, _ in
+    #expect(request.url?.path == "/api/v1/site")
+    #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
+    try await Task.sleep(for: .seconds(30))
+    throw ReaderError.network
+  }
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(ReaderID().description)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let files = try DeviceFiles(identity: login.identity, root: root)
+  try files.save(local, as: local.file)
+  let rules = Data(#"{"name":"旧站点","setup_required":false,"maintenance":false,"web_playback":true}"#.utf8)
+  try files.save(Wire.decode(SiteRules.self, from: rules), as: "site.json")
+  let site = Site(origin: Fixture.origin, store: store, transport: stub)
+  let offline = try await RestorePlan.load(site: site, saved: login.saved, reachable: false, root: root)
+  #expect(offline.local && offline.inventory.books[local.id]?.valid == true)
+  #expect(await stub.all().isEmpty)
+  let slow = try await RestorePlan.load(
+    site: site,
+    saved: login.saved,
+    reachable: true,
+    root: root,
+    grace: .milliseconds(50)
+  )
+  #expect(slow.local && slow.rules.name == "旧站点")
+  #expect(try vault.current()?.refresh == login.saved.refresh)
+  let other = ReaderIdentity(origin: Fixture.origin, userId: ReaderID(), deviceId: Fixture.device)
+  let unrelated = try DeviceFiles(identity: other, root: root)
+  let api = try Fixture.client(stub)
+  #expect(throws: ReaderError.invalidSession) {
+    _ = try Downloads(
+      api: api,
+      files: unrelated,
+      sessions: PlaybackSessions(api: api, files: unrelated),
+      progress: ProgressQueue(api: api, files: unrelated),
+      inventory: slow.inventory
+    )
+  }
+  let restricted = Site(origin: Fixture.origin, store: store, transport: Stub { _, _ in Response(403) })
+  await #expect(throws: ReaderError.server(403, "")) {
+    try await RestorePlan.load(site: restricted, saved: login.saved, reachable: true, root: root)
+  }
+  let available = Site(origin: Fixture.origin, store: store, transport: Stub { _, _ in Response(200, data: rules) })
+  let fresh = try await RestorePlan.load(site: available, saved: login.saved, reachable: true, root: root)
+  #expect(!fresh.local && fresh.inventory.books.count == 1)
+  var revoked = local
+  revoked.status = .revoked
+  try files.save(revoked, as: local.file)
+  await #expect(throws: ReaderError.network) {
+    try await RestorePlan.load(site: site, saved: login.saved, reachable: false, root: root)
+  }
+}

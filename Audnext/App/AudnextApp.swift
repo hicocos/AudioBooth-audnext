@@ -155,23 +155,22 @@ final class AppModel {
         network.request(site.origin) { [weak self] in await self?.restore() }
         return
       }
-      let rules: SiteRules
-      do {
-        rules = try await site.rules()
-      } catch ReaderError.network, ReaderError.localPaused {
+      let plan = try await RestorePlan.load(site: site, saved: saved, reachable: network.online)
+      if plan.local {
         let offline = try ReaderAPI(offline: site, saved: saved)
-        let files = try DeviceFiles(identity: offline.identity)
-        guard let cached: SiteRules = try files.load("site.json"),
-          try !files.names(ending: OfflineBook.suffix).isEmpty
-        else { throw site.permitted ? ReaderError.network : ReaderError.localPaused }
-        try cached.check()
-        let context = try ReaderContext(api: offline, site: site, rules: cached, network: network, offlineOnly: true)
-        reader = context
+        reader = try ReaderContext(
+          api: offline,
+          site: site,
+          rules: plan.rules,
+          network: network,
+          offlineOnly: true,
+          inventory: plan.inventory
+        )
         UserDefaults.standard.removeObject(forKey: Self.signedOut)
         return
       }
       let api = try await site.restore(saved)
-      try await install(api: api, site: site, rules: rules)
+      try await install(api: api, site: site, rules: plan.rules, inventory: plan.inventory)
     } catch {
       if let identity = restoringIdentity, (error as? ReaderError)?.removesPreview == true {
         await LibraryCache(identity: identity).clear()
@@ -211,9 +210,11 @@ final class AppModel {
     refreshProfiles()
   }
 
-  private func install(api: ReaderAPI, site: Site, rules: SiteRules) async throws {
+  private func install(api: ReaderAPI, site: Site, rules: SiteRules, inventory: DownloadInventory? = nil) async throws {
     do {
-      reader = try ReaderContext(api: api, site: site, rules: rules, network: network)
+      let snapshot: DownloadInventory
+      if let inventory { snapshot = inventory } else { snapshot = try await DownloadInventory.load(for: api.identity) }
+      reader = try ReaderContext(api: api, site: site, rules: rules, network: network, inventory: snapshot)
       UserDefaults.standard.removeObject(forKey: Self.signedOut)
       problem = nil
       retryRestore = false

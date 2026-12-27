@@ -246,3 +246,53 @@ struct Site: Sendable {
     _ = try response.check(204)
   }
 }
+
+/// An offline launch requires an unexpired remembered account, cached site
+/// policy and at least one live grant. Bound only the public site probe.
+/// Never cancel or race the single-use credential exchange to save time.
+struct RestorePlan: Sendable {
+  let rules: SiteRules
+  let local: Bool
+  let inventory: DownloadInventory
+
+  static func load(
+    site: Site,
+    saved: RememberedLogin,
+    reachable: Bool?,
+    root: URL? = nil,
+    grace: Duration = .seconds(4)
+  ) async throws -> Self {
+    guard saved.valid, site.origin.value == saved.site else { throw ReaderError.loginRequired }
+    let identity = ReaderIdentity(origin: site.origin, userId: saved.userId, deviceId: saved.deviceId)
+    let files = try DeviceFiles(identity: identity, root: root)
+    let cached: SiteRules? = try? files.load("site.json")
+    let canRead = cached?.webPlayback == true && cached?.webDownload != false
+    let connected = reachable != false && site.permitted
+    return try await withThrowingTaskGroup(of: SiteRules?.self) { group in
+      if connected {
+        group.addTask {
+          do { return try await site.rules() } catch ReaderError.network, ReaderError.localPaused { return nil }
+        }
+      }
+      defer { group.cancelAll() }
+      let inventory = try DownloadInventory(files: files, identity: identity)
+      let canFallback = canRead && inventory.books.values.contains(where: \.valid)
+      if connected {
+        if canFallback {
+          group.addTask {
+            try await Task.sleep(for: grace)
+            return nil
+          }
+        }
+        let rules = try await group.next() ?? nil
+        try Task.checkCancellation()
+        if let rules { return Self(rules: rules, local: false, inventory: inventory) }
+      }
+      guard canFallback, let cached else {
+        throw site.permitted ? ReaderError.network : ReaderError.localPaused
+      }
+      try cached.check()
+      return Self(rules: cached, local: true, inventory: inventory)
+    }
+  }
+}
