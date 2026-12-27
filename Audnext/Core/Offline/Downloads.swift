@@ -14,6 +14,9 @@ final class Downloads {
   private(set) var books: [ReaderID: OfflineBook] = [:]
   private(set) var positions: [ReaderID: LocalResume] = [:]
   private(set) var active: ReaderID?
+  private(set) var transferTrack: Int?
+  private(set) var bytesPerSecond: Int64?
+  @ObservationIgnored private var meter = TransferMeter()
   private(set) var waiting: [ReaderID] = []
   private(set) var problems: [ReaderID: String] = [:]
   private(set) var busy: Set<ReaderID> = []
@@ -72,16 +75,26 @@ final class Downloads {
   }
 
   var ordered: [OfflineBook] {
-    books.values.sorted {
+    let order = Dictionary(waiting.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+    return books.values.sorted {
       if $0.id == active { return $1.id != active }
       if $1.id == active { return false }
-      return $0.checkedAt > $1.checkedAt
+      let left = order[$0.id] ?? Int.max
+      let right = order[$1.id] ?? Int.max
+      if left != right { return left < right }
+      if $0.checkedAt != $1.checkedAt { return $0.checkedAt > $1.checkedAt }
+      return $0.book.title.localizedStandardCompare($1.book.title) == .orderedAscending
     }
   }
 
   func state(_ copy: OfflineBook) -> String {
-    if active == copy.id { return "正在下载" }
+    if active == copy.id {
+      if copy.status == .ready { return "正在准备离线同步" }
+      if let transferTrack { return "正在下载 · 第 \(transferTrack) / \(copy.manifest.files.count) 轨" }
+      return "正在检查下载"
+    }
     if waiting.contains(copy.id) {
+      if !allowed { return "站点已暂停下载" }
       if !connected { return "等待联网" }
       if needsWiFi { return "等待 Wi-Fi" }
       if retries[copy.id] != nil { return "稍后自动重试" }
@@ -119,13 +132,43 @@ final class Downloads {
   }
 
   func resume(_ version: ReaderID) {
-    guard !shuttingDown, let copy = books[version], copy.status != .ready, active != version,
+    guard !shuttingDown, let copy = books[version], copy.status == .incomplete || copy.status == .damaged,
+      active != version,
       !waiting.contains(version)
     else { return }
     problems[version] = nil
     waiting.append(version)
     saveQueue()
     pump()
+  }
+
+  func prioritize(_ version: ReaderID) {
+    guard !shuttingDown, version != active, let index = waiting.firstIndex(of: version), index > 0 else { return }
+    waiting.remove(at: index)
+    waiting.insert(version, at: 0)
+    saveQueue()
+    pump()
+  }
+
+  func resumeAll() {
+    guard !shuttingDown else { return }
+    var known = Set(waiting)
+    for copy in ordered where copy.status == .incomplete && copy.id != active && known.insert(copy.id).inserted {
+      problems[copy.id] = nil
+      waiting.append(copy.id)
+    }
+    saveQueue()
+    pump()
+  }
+
+  func pauseAll() {
+    waiting = []
+    waitingForStartup = []
+    attempts.removeAll()
+    for task in retries.values { task.cancel() }
+    retries.removeAll()
+    worker?.cancel()
+    saveQueue()
   }
 
   private func pump() {
@@ -139,6 +182,8 @@ final class Downloads {
       guard let self else { return }
       await transfer(version)
       active = nil
+      transferTrack = nil
+      bytesPerSecond = nil
       worker = nil
       if books[version]?.status == .ready { waiting.removeAll { $0 == version } }
       if !waiting.contains(version) { attempts[version] = nil }
@@ -148,6 +193,7 @@ final class Downloads {
   }
 
   func pause(_ version: ReaderID) {
+    waitingForStartup.removeAll { $0 == version }
     waiting.removeAll { $0 == version }
     retries.removeValue(forKey: version)?.cancel()
     attempts[version] = nil
@@ -173,11 +219,11 @@ final class Downloads {
     shuttingDown = true
     releaseRetry?.cancel()
     releaseRetry = nil
-    waiting = []
-    waitingForStartup = []
+    // Switching readers suspends work. Only explicit pauses remove intent.
+    restorePendingTransfers()
     for task in retries.values { task.cancel() }
     retries.removeAll()
-    worker?.cancel()
+    suspendTransfer()
     saveQueue()
     await worker?.value
   }
@@ -202,15 +248,19 @@ final class Downloads {
   func connectivity(_ online: Bool, permitsDownloads: Bool) {
     connected = online
     allowed = permitsDownloads
-    if !waitingForStartup.isEmpty {
-      waiting.append(contentsOf: waitingForStartup)
-      waitingForStartup = []
-    }
+    restorePendingTransfers()
     if !online || !allowed {
       suspendTransfer()
     } else {
       pump()
     }
+  }
+
+  private func restorePendingTransfers() {
+    guard !waitingForStartup.isEmpty else { return }
+    var known = Set(waiting)
+    waiting.append(contentsOf: waitingForStartup.filter { $0 != active && known.insert($0).inserted })
+    waitingForStartup = []
   }
 
   func remove(_ version: ReaderID) async throws {
@@ -244,15 +294,21 @@ final class Downloads {
       // The server reserves download capacity on the first media request.
       // Save the version before it can grant a range, including after a crash.
       try files.save(version, as: releaseFile)
+      meter = TransferMeter()
       do {
         try await audio.transfer(copy.manifest, api: api, wifiOnly: wifiOnly) { [weak self] received in
-          guard let self, active == version else { return }
-          books[version]?.downloaded = received
+          guard let self, active == version, meter.sample(received) else { return }
+          transferTrack = received.track
+          bytesPerSecond = meter.bytesPerSecond
+          books[version]?.downloaded = received.bytes
         }
       } catch {
+        if let sample = meter.last { books[version]?.downloaded = sample.bytes }
         try? await releasePrevious()
         throw error
       }
+      books[version]?.downloaded = copy.total
+      bytesPerSecond = nil
       try? await releasePrevious()
       try Task.checkCancellation()
       guard var ready = books[version] else { return }

@@ -316,3 +316,64 @@ private func authorizedBook(_ edition: Edition) throws -> OfflineBook {
   #expect(timeline.matchingTracks("下").map(\.id) == [edition.second])
   #expect(timeline.matchingTracks("2-1").isEmpty)
 }
+
+@Test func transferSpeedExcludesReusedFileBytesAndThrottlesUI() {
+  let start = ContinuousClock.now
+  var meter = TransferMeter(now: start)
+  func update(_ time: Int, _ total: Int64, delta: Int64) -> Bool {
+    meter.sample(.init(bytes: total, networkBytes: delta, track: 2), now: start.advanced(by: .milliseconds(time)))
+  }
+  #expect(update(0, 100_000, delta: 0))
+  #expect(!update(150, 100_500, delta: 500))
+  #expect(!update(450, 101_000, delta: 500))
+  #expect(update(500, 101_500, delta: 500))
+  #expect(meter.bytesPerSecond == 3_000 && meter.last?.bytes == 101_500)
+  #expect(update(1100, 901_500, delta: 0))
+  #expect(meter.bytesPerSecond == nil)
+}
+
+@Test @MainActor func queueOrderAndUserPausesSurviveAccountSwitch() async throws {
+  let stub = Stub { _, _ in throw ReaderError.network }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  let ids = try (0..<4).map { _ in
+    var copy = try authorizedBook(Edition())
+    copy.status = .incomplete
+    copy.downloaded = 0
+    try files.save(copy, as: copy.file)
+    return copy.id
+  }
+  func open() throws -> Downloads {
+    let manager = try Downloads(
+      api: api,
+      files: files,
+      sessions: PlaybackSessions(api: api, files: files),
+      progress: ProgressQueue(api: api, files: files)
+    )
+    manager.networkPolicy(wifiOnly: true, available: false)
+    manager.connectivity(true, permitsDownloads: true)
+    return manager
+  }
+  let first = try open()
+  for id in ids { first.resume(id) }
+  first.prioritize(ids[3])
+  first.pause(ids[1])
+  first.prioritize(ids[1])
+  let order = [ids[3], ids[0], ids[2]]
+  #expect(first.waiting == order)
+  #expect(Array(first.ordered.prefix(3)).map(\.id) == order)
+  await first.shutdown()
+  let second = try open()
+  #expect(second.waiting == order && second.active == nil)
+  second.resumeAll()
+  second.resumeAll()
+  #expect(second.waiting == order + [ids[1]])
+  second.pauseAll()
+  await second.shutdown()
+  let third = try open()
+  #expect(third.waiting.isEmpty && third.books.count == 4)
+  #expect(await stub.all().isEmpty)
+}

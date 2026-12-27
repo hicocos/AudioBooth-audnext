@@ -102,17 +102,23 @@ actor AudioFiles {
     }
   }
 
+  struct Sample: Sendable {
+    let bytes: Int64
+    let networkBytes: Int64
+    let track: Int
+  }
+
   func transfer(
     _ manifest: DownloadManifest,
     api: ReaderAPI,
     wifiOnly: Bool = false,
-    report: @MainActor @Sendable (Int64) -> Void
+    report: @MainActor @Sendable (Sample) -> Void
   ) async throws {
     let version = manifest.mediaVersionId
     try manager.createDirectory(at: directory(version), withIntermediateDirectories: true)
     try checkSpace(manifest)
     var completed: Int64 = 0
-    for entry in manifest.files {
+    for (index, entry) in manifest.files.enumerated() {
       try Task.checkCancellation()
       let destination = try url(entry, version: version)
       let partial = try url(entry, version: version, partial: true)
@@ -124,6 +130,7 @@ actor AudioFiles {
           manifest: manifest,
           partial: partial,
           completed: completed,
+          track: index + 1,
           wifiOnly: wifiOnly,
           report: report
         )
@@ -135,7 +142,7 @@ actor AudioFiles {
         try manager.moveItem(at: partial, to: destination)
       }
       completed += entry.lengthBytes
-      await report(completed)
+      await report(Sample(bytes: completed, networkBytes: 0, track: index + 1))
     }
   }
 
@@ -145,8 +152,9 @@ actor AudioFiles {
     manifest: DownloadManifest,
     partial: URL,
     completed: Int64,
+    track: Int,
     wifiOnly: Bool,
-    report: @MainActor @Sendable (Int64) -> Void
+    report: @MainActor @Sendable (Sample) -> Void
   ) async throws {
     if manager.fileExists(atPath: partial.path), try length(partial) > entry.lengthBytes {
       try manager.removeItem(at: partial)
@@ -164,7 +172,7 @@ actor AudioFiles {
     let output = try FileHandle(forWritingTo: partial)
     defer { try? output.close() }
     try output.seek(toOffset: UInt64(offset))
-    await report(completed + offset)
+    await report(Sample(bytes: completed + offset, networkBytes: 0, track: track))
     while offset < entry.lengthBytes {
       try Task.checkCancellation()
       guard manifest.offlineValidUntil > Date() else { throw ReaderError.offlineExpired }
@@ -174,8 +182,39 @@ actor AudioFiles {
         throw ReaderError.insufficientSpace
       } catch { throw ReaderError.storage }
       offset += Int64(block.count)
-      await report(completed + offset)
+      await report(Sample(bytes: completed + offset, networkBytes: Int64(block.count), track: track))
     }
     try output.synchronize()
+  }
+}
+
+/// Measure only bytes returned by the network. Verifying existing tracks
+/// and seeking to a partial file must not inflate transfer speed.
+struct TransferMeter {
+  private var stamp: ContinuousClock.Instant
+  private var received: Int64 = 0
+  private(set) var bytesPerSecond: Int64?
+  private(set) var last: AudioFiles.Sample?
+
+  init(now: ContinuousClock.Instant = .now) { stamp = now }
+
+  mutating func sample(_ value: AudioFiles.Sample, now: ContinuousClock.Instant = .now) -> Bool {
+    let first = last == nil
+    last = value
+    received += value.networkBytes
+    let elapsed = stamp.duration(to: now)
+    guard elapsed >= .milliseconds(500) else { return first }
+    let parts = elapsed.components
+    let seconds = Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+    let speed = Double(received) / seconds
+    if received > 0 {
+      let smooth = bytesPerSecond.map { Double($0) * 0.65 + speed * 0.35 } ?? speed
+      bytesPerSecond = Int64(smooth.rounded())
+    } else {
+      bytesPerSecond = nil
+    }
+    received = 0
+    stamp = now
+    return true
   }
 }

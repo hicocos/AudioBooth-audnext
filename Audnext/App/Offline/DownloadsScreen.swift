@@ -9,21 +9,37 @@ struct DownloadsScreen: View {
   @State private var clearing: [ReaderID]?
 
   private var downloads: Downloads { reader.downloads }
-  private var expired: [OfflineBook] {
-    downloads.ordered.filter {
-      $0.status == .ready && $0.expires <= Date() && $0.id != downloads.active && !downloads.busy.contains($0.id)
-    }
+  @State private var filter: Filter = .all
+
+  private enum Filter: String, CaseIterable {
+    case all = "全部"
+    case available = "可收听"
+    case unfinished = "未完成"
+    case issues = "需处理"
   }
 
-  private var books: [OfflineBook] {
-    let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
-    if term.isEmpty { return downloads.ordered }
-    return downloads.ordered.filter {
-      [$0.book.title, $0.book.author, $0.book.narrator].contains { $0.localizedCaseInsensitiveContains(term) }
+  private func matches(_ copy: OfflineBook, term: String) -> Bool {
+    guard
+      term.isEmpty
+        || [copy.book.title, copy.book.author, copy.book.narrator].contains(where: {
+          $0.localizedStandardContains(term)
+        })
+    else { return false }
+    switch filter {
+    case .all: return true
+    case .available: return downloads.allowed && copy.valid
+    case .unfinished: return copy.status == .incomplete || copy.status == .damaged
+    case .issues: return downloads.problems[copy.id] != nil || (copy.status != .incomplete && !copy.valid)
     }
   }
 
   var body: some View {
+    let ordered = downloads.ordered
+    let expired = ordered.filter {
+      $0.status == .ready && $0.expires <= Date() && $0.id != downloads.active && !downloads.busy.contains($0.id)
+    }
+    let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+    let books = ordered.filter { matches($0, term: term) }
     List {
       if !reader.online {
         Section {
@@ -41,7 +57,7 @@ struct DownloadsScreen: View {
           HStack {
             VStack(alignment: .leading, spacing: 6) {
               Text("许可已过期 · \(expired.count) 本").font(.subheadline.bold())
-              Text("本机占用 " + bytes(expired.reduce(0) { $0 + $1.downloaded }))
+              Text("本机占用 " + bytes(expired.downloadedBytes))
                 .font(.caption).foregroundStyle(Color.muted)
             }
             Spacer()
@@ -67,6 +83,18 @@ struct DownloadsScreen: View {
         .listRowBackground(Color.clear)
       } else {
         Section {
+          Picker("下载状态", selection: $filter) {
+            ForEach(Filter.allCases, id: \.self) { value in Text(value.rawValue).tag(value) }
+          }
+          .pickerStyle(.segmented)
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+        }
+        Section {
+          if books.isEmpty {
+            ContentUnavailableView("没有匹配的下载", systemImage: "magnifyingglass", description: Text("试试其他书名或下载状态。"))
+              .listRowBackground(Color.clear)
+          }
           ForEach(books) { copy in
             DownloadRow(copy: copy) { removing = copy }
               .swipeActions {
@@ -75,9 +103,9 @@ struct DownloadsScreen: View {
           }
         } header: {
           HStack {
-            Text("共 \(downloads.books.count) 本")
+            Text("共 \(books.count) 本")
             Spacer()
-            Text(bytes(downloads.books.values.reduce(0) { $0 + $1.downloaded }))
+            Text("本机占用 " + bytes(books.downloadedBytes))
           }
         } footer: {
           Text("下载在前台进行，返回应用后会从断点继续。每次联网播放会检查站点授权。移除副本不会删除未同步的收听记录。")
@@ -92,11 +120,11 @@ struct DownloadsScreen: View {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
           Button("继续未完成的下载", systemImage: "arrow.down") {
-            for item in downloads.ordered where item.status == .incomplete { downloads.resume(item.id) }
+            downloads.resumeAll()
           }.disabled(!reader.online || !downloads.allowed)
           Button("全部暂停", systemImage: "pause") {
-            for item in downloads.ordered { downloads.pause(item.id) }
-          }
+            downloads.pauseAll()
+          }.disabled(downloads.active == nil && downloads.waiting.isEmpty)
           Button("检查离线许可", systemImage: "checkmark.shield") {
             Task { await checkAll() }
           }.disabled(!reader.online || refreshing)
@@ -190,7 +218,23 @@ private struct DownloadRow: View {
         Spacer(minLength: 0)
         action
       }
-      if !playable || active { ProgressView(value: copy.fraction) }
+      if !playable || active {
+        ProgressView(value: copy.fraction)
+        HStack {
+          if let slot = downloads.waiting.firstIndex(of: copy.id), downloads.active != copy.id {
+            Text("等待队列 · 第 \(slot + 1) 位")
+          } else if downloads.active == copy.id, let speed = downloads.bytesPerSecond, speed > 0 {
+            Text(bytes(speed) + "/秒")
+            if copy.total > copy.downloaded {
+              let remaining = min(604_800, (copy.total - copy.downloaded) / speed)
+              if remaining > 0 && remaining < 604_800 { Text("约剩 " + ListeningTime.duration(remaining * 1000)) }
+            }
+          }
+          Spacer()
+          Text(ListeningTime.percent(copy.downloaded, of: copy.total))
+        }
+        .font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+      }
       if copy.status == .ready {
         Text("许可至 \(copy.expires.formatted(date: .abbreviated, time: .shortened))")
           .font(.caption).foregroundStyle(copy.valid ? Color.muted : Color.rust)
@@ -204,7 +248,10 @@ private struct DownloadRow: View {
       }
       HStack {
         if playable { NavigationLink("专辑详情", value: ReaderRoute.book(copy.book.id, version: copy.id)) }
-        if reader.online && copy.status != .incomplete {
+        if let slot = downloads.waiting.firstIndex(of: copy.id), slot > 0, downloads.active != copy.id {
+          Button("优先下载") { downloads.prioritize(copy.id) }
+        }
+        if reader.online && copy.status != .incomplete && !active {
           Button("更新许可与同步") { renew() }.disabled(downloads.busy.contains(copy.id) || active)
         }
         Spacer()
@@ -241,6 +288,14 @@ private struct DownloadRow: View {
         try await downloads.renew(copy.id)
         reader.message = "离线许可已更新。"
       } catch { reader.message = ReaderError.message(error) }
+    }
+  }
+}
+
+private extension Array where Element == OfflineBook {
+  var downloadedBytes: Int64 {
+    reduce(0) { sum, copy in
+      sum <= Int64.max - copy.downloaded ? sum + copy.downloaded : Int64.max
     }
   }
 }
