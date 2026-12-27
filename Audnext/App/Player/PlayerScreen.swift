@@ -212,16 +212,19 @@ struct PlayerScreen: View {
     BookArtwork(cover: player.book?.cover, title: current.title, size: 480, radius: 23)
       .frame(width: width, height: width * 1.05)
       .shadow(color: Color.black.opacity(0.16), radius: 22, y: 14)
+      .overlay {
+        if reader.settings.coverGestures, let timeline = player.timeline {
+          CoverGestures {
+            captured = timeline.position(at: player.displayedMs)
+            panel = .bookmarks
+          }.id(current.id)
+        }
+      }
       .overlay(alignment: .bottomTrailing) {
         if player.timeline != nil {
           SymbolButton("字幕跟读", "captions.bubble.fill") { panel = .captions }
             .foregroundStyle(.white).background(.black.opacity(0.48), in: Circle()).padding(9)
         }
-      }
-      .onLongPressGesture {
-        guard let timeline = player.timeline else { return }
-        captured = timeline.position(at: player.displayedMs)
-        panel = .bookmarks
       }
   }
 
@@ -280,9 +283,19 @@ struct PlayerScreen: View {
       }
       HStack(spacing: 0) {
         tool("目录", icon: "list.bullet") { panel = .chapters }.disabled(player.book == nil)
-        tool(player.speed.formatted(.number.precision(.fractionLength(0...2))) + "×", icon: "speedometer") {
+        Button {
           panel = .speed
-        }.accessibilityLabel("倍速").accessibilityValue(player.speed.formatted() + " 倍")
+        } label: {
+          Group {
+            if player.speed == 1 {
+              Image(systemName: "speedometer").font(.system(size: 20, weight: .medium))
+            } else {
+              Text(player.speed.formatted(.number.precision(.fractionLength(0...2))) + "×")
+                .font(.subheadline.weight(.bold).monospacedDigit()).foregroundStyle(Color.forest)
+                .lineLimit(1).minimumScaleFactor(0.7)
+            }
+          }.frame(maxWidth: .infinity, minHeight: 49).contentShape(Rectangle())
+        }.foregroundStyle(Color.ink).accessibilityLabel("倍速").accessibilityValue(player.speed.formatted() + " 倍")
         tool(player.sleep == nil ? "定时" : "计时中", icon: player.sleep == nil ? "moon" : "moon.fill") {
           panel = .sleep
         }
@@ -295,7 +308,9 @@ struct PlayerScreen: View {
         more
       }
       if let timeline = player.timeline {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
+          AudioRouteButton().frame(width: 44, height: 44)
+          Spacer(minLength: 0)
           Button {
             captured = timeline.position(at: player.displayedMs)
             panel = .bookmarks
@@ -305,8 +320,11 @@ struct PlayerScreen: View {
               .padding(.vertical, 9).padding(.horizontal, 16)
               .background(Color.foam, in: Capsule())
           }
+          Spacer(minLength: 0)
           if reader.online && !reader.site.origin.isLocalHTTP && player.hasSequence {
             SymbolButton("分享当前进度", "square.and.arrow.up") { panel = .share }
+          } else {
+            SymbolButton("跳转到指定时间", "clock.arrow.circlepath") { showTimeJump() }
           }
         }
       }

@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 
 struct PlayerBackdrop: View {
@@ -137,7 +138,15 @@ struct PlayerScrubber: View {
           .accessibilityLabel("切换整书与本集时间，全书进度 \(ListeningTime.percent(start+elapsed,of:player.durationMs))")
         }
         Spacer()
-        Text("−" + ListeningTime.clock(total - elapsed))
+        Button {
+          reader.settings.showRemaining.toggle()
+        } label: {
+          let left = reader.settings.showRemaining
+          Text(left ? "−" + ListeningTime.clock(total - elapsed) : ListeningTime.clock(total))
+            .lineLimit(1).minimumScaleFactor(0.76).frame(minHeight: 34)
+        }
+        .accessibilityLabel(reader.settings.showRemaining ? "剩余时间，切换总时长" : "总时长，切换剩余时间")
+        .accessibilityValue(ListeningTime.clock(reader.settings.showRemaining ? total - elapsed : total))
       }
       .font(.caption.weight(.medium).monospacedDigit()).foregroundStyle(Color.muted)
     }
@@ -215,5 +224,93 @@ struct EmptyPlayer: View {
     }
     .padding(.horizontal, 40)
     .frame(maxWidth: 470, maxHeight: .infinity)
+  }
+}
+
+/// Route selection stays in the system UI. Credentials and media URLs
+/// remain exclusively with the local player.
+struct AudioRouteButton: UIViewRepresentable {
+  @Environment(ReaderContext.self) private var reader
+
+  func makeUIView(context: Context) -> AVRoutePickerView {
+    let picker = AVRoutePickerView()
+    picker.prioritizesVideoDevices = false
+    picker.accessibilityLabel = "选择音频输出设备"
+    return picker
+  }
+
+  func updateUIView(_ picker: AVRoutePickerView, context: Context) {
+    picker.tintColor = UIColor(Color.ink)
+    picker.activeTintColor = UIColor(named: reader.settings.blueAccent ? "Ocean" : "Forest")
+  }
+}
+
+struct CoverGestures: View {
+  @Environment(ReaderContext.self) private var reader
+  @Environment(\.readerMotion) private var motion
+  let bookmark: @MainActor () -> Void
+  @State private var feedback: String?
+  @State private var interaction = 0
+
+  var body: some View {
+    let player = reader.player
+    let step = player.seekStep
+    GeometryReader { geometry in
+      Rectangle().fill(.clear)
+        .contentShape(Rectangle())
+        .gesture(
+          SpatialTapGesture(count: 2).onEnded { value in
+            let width = geometry.size.width
+            if value.location.x < width * 0.42 {
+              jump(-step)
+            } else if value.location.x > width * 0.58 {
+              jump(step)
+            } else {
+              player.toggle()
+              show(player.wantsPlayback ? "播放" : "已暂停")
+            }
+          }
+        )
+        .onLongPressGesture(minimumDuration: 0.55, perform: bookmark)
+        .overlay {
+          if let feedback {
+            Text(feedback).foregroundStyle(.white).font(.subheadline.weight(.semibold))
+              .padding(.horizontal, 17).padding(.vertical, 11).background(.black.opacity(0.64), in: Capsule())
+              .transition(.opacity).allowsHitTesting(false)
+          }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("播放封面")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("轻点两下可播放或暂停")
+        .accessibilityAction { player.toggle() }
+        .accessibilityAction(named: "后退 \(step / 1_000) 秒") { jump(-step) }
+        .accessibilityAction(named: "快进 \(step / 1_000) 秒") { jump(step) }
+        .accessibilityAction(named: "添加书签") { bookmark() }
+        .task(id: interaction) {
+          guard feedback != nil else { return }
+          do { try await Task.sleep(for: .milliseconds(720)) } catch { return }
+          withAnimation(motion ? .easeOut(duration: 0.18) : nil) { feedback = nil }
+        }
+    }
+  }
+
+  private func jump(_ step: Int64) {
+    let player = reader.player
+    let previous = player.positionMs
+    let target = min(player.range.upperBound - 1, max(player.range.lowerBound, previous + step))
+    guard (player.range.lowerBound..<player.range.upperBound).contains(target) else { return }
+    if target == previous {
+      show(step < 0 ? "已到开头" : "已到末尾")
+    } else {
+      player.seek(target)
+      let amount = max(1, (abs(target - previous) + 500) / 1_000)
+      show((step < 0 ? "后退 " : "快进 ") + "\(amount) 秒")
+    }
+  }
+
+  private func show(_ text: String) {
+    feedback = text
+    interaction &+= 1
   }
 }

@@ -27,6 +27,7 @@ struct PreferencesScreen: View {
         Toggle("减弱动效", isOn: $settings.reduceMotion)
         Toggle("夜间播放器", isOn: $settings.nightPlayer)
         Toggle("进度条显示整书时间", isOn: $settings.showBookTime)
+        Toggle("显示剩余时间", isOn: $settings.showRemaining)
         Toggle("锁屏隐藏书名与封面", isOn: $settings.privateLockScreen)
           .onChange(of: settings.privateLockScreen) { _, enabled in reader.player.privateLockScreen = enabled }
       }
@@ -65,6 +66,11 @@ struct PreferencesScreen: View {
             .font(.footnote).foregroundStyle(Color.muted)
         }
         Toggle("选集和书单自动连播", isOn: $settings.automaticNext)
+        Toggle("封面手势", isOn: $settings.coverGestures)
+        if settings.coverGestures {
+          Text("双击封面左侧后退，右侧快进，中间播放或暂停。长按添加书签。")
+            .font(.footnote).foregroundStyle(Color.muted)
+        }
         Picker("快进与后退", selection: $settings.step) {
           ForEach([5, 10, 15, 30, 60], id: \.self) { seconds in
             Text("\(seconds) 秒").tag(Int64(seconds * 1000))
