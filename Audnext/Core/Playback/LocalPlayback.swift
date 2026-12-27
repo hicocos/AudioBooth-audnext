@@ -17,7 +17,7 @@ extension ReaderPlayer {
 
   func chooseResume(_ choice: OfflineResumeChoice, useLocal: Bool) {
     guard resumeChoice == choice, let current, current.itemId == choice.item else { return }
-    play(current, then: queue, decision: .init(choice: choice, useLocal: useLocal))
+    play(current, then: queue, precededBy: preceding, decision: .init(choice: choice, useLocal: useLocal))
   }
 
   func openDownloaded(
@@ -58,31 +58,6 @@ extension ReaderPlayer {
       if start != positionMs { positionMs = start; record(.seek) }
     }
     try await loadFile(saved, at: positionMs)
-  }
-
-  /// Keep an already verified local asset open while scrubbing. Each seek
-  /// has a new event identity, so old EOF or seek callbacks cannot advance it.
-  func repositionFile(at target: Int64) -> Bool {
-    guard let offline, let track = slice as? Track, outputId != nil, operation == nil,
-      target >= track.offsetMs, target < track.endMs, let downloads, downloads.allowed,
-      downloads.books[offline.version]?.valid == true
-    else { return false }
-    let id = ReaderID()
-    guard output.seekInFile(to: target - track.offsetMs, id: id) else { return false }
-    outputId = id
-    stallTask?.cancel()
-    recoveryCount = 0
-    state = wantsPlayback ? .buffering : .paused
-    positionMs = target
-    record(.seek)
-    publish()
-    if wantsPlayback {
-      do {
-        try output.play(rate: speed)
-        watchStall()
-      } catch { fail(error) }
-    }
-    return true
   }
 
   func loadFile(_ saved: OfflineStart, at ms: Int64) async throws {

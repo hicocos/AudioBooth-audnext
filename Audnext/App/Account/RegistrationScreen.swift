@@ -61,7 +61,7 @@ struct RegistrationScreen: View {
         Section {
           SecureField(rules.registration == "invite" ? "邀请码" : "邀请码（可选）", text: $form.invite)
           if let bot = rules.telegramBot {
-            SecureField("12 位 Telegram 绑定码", text: $form.telegram)
+            SecureField("12 位 Telegram 绑定码", text: $form.telegram).onChange(of: form.telegram) { problem = nil }
             Text("请私聊 @\(bot) 获取绑定码。").font(.footnote).foregroundStyle(Color.muted).textSelection(.enabled)
           }
         }

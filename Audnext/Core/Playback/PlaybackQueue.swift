@@ -7,8 +7,10 @@ struct SavedPlaybackQueue: Codable, Equatable, Sendable {
   static let file = "listening-queue.json"
   let current: PlayRequest
   let following: [PlayRequest]
+  // Older on-device queues contain only the current and following items.
+  let preceding: [PlayRequest]?
 
-  init(_ current: PlayRequest, following: [PlayRequest], cursor: Position?) {
+  init(_ current: PlayRequest, following: [PlayRequest], cursor: Position?, preceding: [PlayRequest] = []) {
     let point: Position? = cursor.flatMap { position in
       guard let selection = current.selection, selection.version == position.mediaVersionId,
         selection.track.id == position.trackId, position.trackMs >= 0, position.trackMs < selection.track.durationMs
@@ -22,13 +24,23 @@ struct SavedPlaybackQueue: Codable, Equatable, Sendable {
       position: point,
       download: current.download
     )
+    self.preceding = preceding.isEmpty ? nil : preceding
     self.following = following
   }
 }
 
+extension PlayRequest {
+  // Manual selection of an earlier episode should open at its own start,
+  // even if the previous visit began at a restored cursor.
+  var inSequence: PlayRequest {
+    PlayRequest(itemId, title: title, selection: selection, download: download, stream: stream)
+  }
+}
+
 extension ReaderPlayer {
-  func replaceFollowing(_ entries: [PlayRequest], after entry: PlayRequest) {
+  func replaceFollowing(_ entries: [PlayRequest], after entry: PlayRequest, precededBy earlier: [PlayRequest]) {
     var seen: Set<CollectionMember> = [entry.id]
+    let history = earlier.filter { seen.insert($0.id).inserted }
     let replacement = entries.filter { seen.insert($0.id).inserted }
     if entry.selection != nil, queue.first != replacement.first {
       prefetch?.cancel()
@@ -40,7 +52,7 @@ extension ReaderPlayer {
       triedStaging = advancedTarget
     }
     sequenceID = ReaderID()
-    sequenceOffset = 0
+    preceding = history
     queue = replacement
   }
 
@@ -50,6 +62,7 @@ extension ReaderPlayer {
       guard let saved: SavedPlaybackQueue = try files.load(SavedPlaybackQueue.file) else { return }
       var seen: Set<CollectionMember> = [saved.current.id]
       guard !saved.current.itemId.isEmpty,
+        (saved.preceding ?? []).allSatisfy({ !$0.itemId.isEmpty && seen.insert($0.id).inserted }),
         saved.following.allSatisfy({ !$0.itemId.isEmpty && seen.insert($0.id).inserted })
       else { throw ReaderError.storage }
       savedQueue = saved
@@ -59,14 +72,39 @@ extension ReaderPlayer {
   }
 
   func saveQueue() {
-    guard let files = queueFiles, let current else { return }
+    guard queueFiles != nil, let current else { return }
     let point = timeline?.position(at: positionMs) ?? current.position
-    let saved = SavedPlaybackQueue(current, following: queue, cursor: point)
-    guard savedQueue != saved else { return }
+    persist(SavedPlaybackQueue(current, following: queue, cursor: point, preceding: preceding))
+  }
+
+  private func persist(_ saved: SavedPlaybackQueue) {
+    guard let files = queueFiles, savedQueue != saved else { return }
     do {
       try files.save(saved, as: SavedPlaybackQueue.file)
       savedQueue = saved
     } catch { notice = ReaderError.message(error) }
+  }
+
+  func removeDownloadedEntries(_ version: ReaderID) {
+    if let current {
+      if current.download == version { stop(); return }
+      let earlier = preceding.filter { $0.download != version }
+      let following = queue.filter { $0.download != version }
+      guard earlier.count != preceding.count || following.count != queue.count else { return }
+      replaceFollowing(following, after: current, precededBy: earlier)
+      if case .episodes(let count) = sleep { setSleep(chapters: count) }
+      publish()
+    } else if let saved = savedQueue {
+      if saved.current.download == version { forgetQueue(); return }
+      persist(
+        SavedPlaybackQueue(
+          saved.current,
+          following: saved.following.filter { $0.download != version },
+          cursor: saved.current.position,
+          preceding: (saved.preceding ?? []).filter { $0.download != version }
+        )
+      )
+    }
   }
 
   func forgetQueue() {

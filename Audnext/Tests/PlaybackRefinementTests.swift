@@ -357,3 +357,97 @@ import Testing
   #expect(output.mediaMs == 6000)
   await player.shutDown()
 }
+
+@Test @MainActor func retryingFavoriteStatusStillHasATimeLimit() async throws {
+  let edition = Edition()
+  let stub = Stub { request, attempt in
+    if attempt == 1 { return Response(503) }
+    try? await Task.sleep(for: .milliseconds(250))
+    return Response(
+      200,
+      data: Data(
+        """
+        {"media_version_id":"\(edition.version)","track_ids":[]}
+        """.utf8
+      )
+    )
+  }
+  let hearts = try PlaybackFavorites(api: Fixture.client(stub))
+  hearts.wait = .milliseconds(25)
+  var errors = 0
+  hearts.changed = { message in if message != nil { errors += 1 } }
+  hearts.select(item: edition.item, version: edition.version, track: edition.first)
+  let target = try #require(hearts.target)
+  hearts.set(true, for: target)
+  try await eventually { errors == 1 }
+  hearts.set(true, for: target)
+  try await eventually { hearts.requested == nil }
+  #expect(errors == 2 && hearts.active == nil && !hearts.writing)
+  #expect(await stub.all().map(\.httpMethod) == ["GET", "GET"])
+  hearts.reset()
+}
+
+@Test(arguments: ["direct", "remux", "transcode"])
+@MainActor func onlineScrubbingReusesOnlySeekableAuthorizedItems(mode: String) async throws {
+  let edition = Edition()
+  let stub = Stub { request, _ in
+    let path = request.url?.path ?? ""
+    if path.hasSuffix("/\(edition.item)") { return Response(200, data: edition.detail) }
+    if path.hasSuffix("/skip-settings") { return Response(404) }
+    if path.hasSuffix("/sessions") {
+      return Response(201, data: edition.playback(at: 75_000, mode: mode, start: 75_000))
+    }
+    if path.hasSuffix("/playback") {
+      struct Destination: Decodable { let position: Position; let ifTargetId: ReaderID? }
+      let point: Destination = try Wire.decode(from: #require(request.httpBody))
+      #expect(point.ifTargetId == nil)
+      return Response(200, data: edition.playback(at: point.position.bookMs, start: 75_000))
+    }
+    if path.hasSuffix("/close") { return Response(200, data: Data(edition.lease("closed", start: 75_000).utf8)) }
+    if path.hasSuffix("/sync/batches") { return try Edition.receipt(#require(request.httpBody)) }
+    throw ReaderError.invalidResponse
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer { try? FileManager.default.removeItem(at: files.folder) }
+  let output = OutputStub()
+  let player = try ReaderPlayer(
+    api: api,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files),
+    output: output
+  )
+  player.play(PlayRequest(edition.item, title: "海岸"))
+  await player.operation?.value
+  let original = try #require(output.current)
+  let path = "/api/v1/playback/sessions/\(edition.session)/playback"
+  player.seek(85_200)
+  #expect(output.seeks == 1 && output.loads == 1 && output.current != original)
+  #expect(output.mediaMs == (mode == "transcode" ? 15_200 : 25_200))
+  output.event?(original, .ended)
+  #expect(player.positionMs == 85_200 && player.state == .playing)
+  player.pause()
+  player.seek(76_000)
+  #expect(output.seeks == 2 && player.positionMs == 76_000 && player.state == .paused)
+  #expect(await stub.count(path) == 0)
+  player.resume()
+  output.canSeek = false
+  player.seek(82_000)
+  await player.operation?.value
+  #expect(output.loads == 2 && player.positionMs == 82_000 && player.state == .playing)
+  output.canSeek = true
+  player.seek(12_000)
+  await player.operation?.value
+  #expect(output.loads == 3 && output.seeks == 2 && player.track?.id == edition.first)
+  do {
+    let old = try #require(output.current)
+    output.tick(59_000)
+    #expect(output.upcoming != nil)
+    player.seek(10_400)
+    #expect(output.upcoming == nil && output.seeks == 3)
+    output.event?(old, .ended)
+    #expect(player.positionMs == 10_400 && output.advances == 0)
+  }
+  #expect(await stub.count(path) == 2)
+  await player.shutDown()
+}

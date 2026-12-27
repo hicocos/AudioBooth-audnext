@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum ReaderRoute: Hashable {
-  case book(ReaderID)
+  case book(ReaderID, version: ReaderID? = nil)
   case shared(BookLink)
   case catalog(String, CatalogFilter)
   case search
@@ -118,8 +118,11 @@ struct ReaderTabs: View {
       let w = cover.size.width * scale
       let h = cover.size.height * scale
       cover.draw(in: CGRect(x: (29 - w) / 2, y: (29 - h) / 2, width: w, height: h))
-      UIColor.black.withAlphaComponent(0.28).setFill()
-      context.fill(bounds)
+      // UIGraphicsRendererContext.fill uses copy blending. A translucent
+      // overlay should darken the cover without erasing it.
+      context.cgContext.setFillColor(UIColor.black.withAlphaComponent(0.24).cgColor)
+      context.cgContext.setBlendMode(.normal)
+      context.cgContext.fill(bounds)
       let symbol = playing ? "waveform" : "play.fill"
       let config = UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)
       if let icon = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(
@@ -163,7 +166,7 @@ private struct ReaderStack<Content: View>: View {
   @ViewBuilder
   private func destination(_ route: ReaderRoute) -> some View {
     switch route {
-    case .book(let id): BookScreen(id: id)
+    case .book(let id, let version): BookScreen(id: id, version: version)
     case .shared(let link):
       if link.origin == reader.site.origin { BookScreen(id: link.item, shared: link) }
     case .catalog(let title, let filter): CatalogScreen(title: title, initial: filter)

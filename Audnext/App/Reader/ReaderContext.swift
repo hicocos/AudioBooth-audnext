@@ -226,7 +226,7 @@ final class ReaderContext {
     await overview
   }
 
-  func play(_ entry: PlayRequest, then queue: [PlayRequest]? = nil) {
+  func play(_ entry: PlayRequest, then queue: [PlayRequest]? = nil, precededBy earlier: [PlayRequest] = []) {
     guard active else { return }
     guard rules.webPlayback else {
       message = ReaderError.server(403, "APP_PLAYBACK_REQUIRED").errorDescription
@@ -238,7 +238,7 @@ final class ReaderContext {
       player.seek(entry.startsChapter ? player.chapterStart(point.bookMs) : point.bookMs)
       if !player.wantsPlayback { player.resume() }
     } else {
-      player.play(entry, then: queue)
+      player.play(entry, then: queue, precededBy: earlier)
     }
     playSequence += 1
     tab = .player

@@ -95,7 +95,11 @@ struct ListeningJournalScreen: View {
       Spacer(minLength: 0)
       JournalPlayButton(item: entry.item, title: entry.title, point: entry.position)
     }.contextMenu {
-      if reader.online { NavigationLink("专辑详情", value: ReaderRoute.book(entry.item)) }
+      if reader.online
+        || (reader.downloads.allowed && reader.downloads.books[entry.position.mediaVersionId]?.valid == true)
+      {
+        NavigationLink("专辑详情", value: ReaderRoute.book(entry.item, version: entry.position.mediaVersionId))
+      }
     }
   }
 

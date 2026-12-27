@@ -81,3 +81,21 @@ import Testing
   #expect(!status.enabled && status.pendingEmail == nil)
   #expect(throws: ReaderError.self) { try EmailCode.checked("12345") }
 }
+
+@Test func accountCreationRulesDoNotBlockLegacySignIn() throws {
+  let rules: SiteRules = try Wire.decode(
+    from: Data(
+      """
+      {"name":"测试","setup_required":false,"maintenance":false,"web_playback":true,"registration":"open"}
+      """.utf8
+    )
+  )
+  var form = RegistrationForm(username: "用户名sample", password: "sample123", confirmation: "sample123")
+  #expect(throws: ReaderError.explanation("用户名不能包含汉字。")) { try form.request(.join, rules: rules, proof: nil) }
+  form.username = "listener"
+  form.password = "sample密码"
+  form.confirmation = form.password
+  #expect(throws: ReaderError.explanation("密码不能包含汉字。")) { try form.request(.join, rules: rules, proof: nil) }
+  let legacy = try LoginForm(username: "读者", password: form.password, device: nil, code: nil, proof: nil)
+  #expect(legacy.username == "读者" && legacy.password == form.password)
+}

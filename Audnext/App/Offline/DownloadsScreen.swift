@@ -151,8 +151,7 @@ struct DownloadsScreen: View {
     do {
       try await downloads.remove(id)
       guard downloads.books[id] == nil else { return }
-      if reader.player.savedQueue?.current.download == id { reader.player.forgetQueue() }
-      reader.player.queue.removeAll { $0.download == id }
+      reader.player.removeDownloadedEntries(id)
     } catch { problem = ReaderError.message(error) }
   }
 
@@ -204,6 +203,7 @@ private struct DownloadRow: View {
         Text(issue).font(.caption).foregroundStyle(Color.rust)
       }
       HStack {
+        if playable { NavigationLink("专辑详情", value: ReaderRoute.book(copy.book.id, version: copy.id)) }
         if reader.online && copy.status != .incomplete {
           Button("更新许可与同步") { renew() }.disabled(downloads.busy.contains(copy.id) || active)
         }

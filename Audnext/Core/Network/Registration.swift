@@ -56,9 +56,16 @@ struct RegistrationForm: Sendable {
     let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
     if joining {
       guard (6...128).contains(name.unicodeScalars.count), (6...1024).contains(password.unicodeScalars.count),
+        name.rangeOfCharacter(from: .newlines) == nil, password.rangeOfCharacter(from: .newlines) == nil,
         !name.contains("\0"), !password.contains("\0")
       else {
         throw ReaderError.explanation("用户名需为 6 至 128 个字符，密码需为 6 至 1024 个字符。")
+      }
+      if name.range(of: #"\p{Script=Han}"#, options: .regularExpression) != nil {
+        throw ReaderError.explanation("用户名不能包含汉字。")
+      }
+      if password.range(of: #"\p{Script=Han}"#, options: .regularExpression) != nil {
+        throw ReaderError.explanation("密码不能包含汉字。")
       }
       guard password == confirmation else { throw ReaderError.explanation("两次输入的密码不一致。") }
     }

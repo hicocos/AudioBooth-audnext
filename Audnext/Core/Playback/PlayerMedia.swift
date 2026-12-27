@@ -59,6 +59,47 @@ extension ReaderPlayer {
     scheduleAuthorization(permission, id: id)
   }
 
+  /// A seek within an already authorized item needs neither a new target
+  /// nor a new asset. AVFoundation must also confirm a seekable range for
+  /// remote audio. Keep the same expiry and replace the event identity.
+  func repositionCurrent(at target: Int64) -> Bool {
+    guard let slice, outputId != nil, operation == nil, !advancedTarget,
+      target >= slice.originMs, target < slice.endMs
+    else { return false }
+    if let offline {
+      guard slice is Track, let downloads, downloads.allowed, downloads.books[offline.version]?.valid == true
+      else { return false }
+    } else {
+      guard networkAvailable, let lease = activeLease, lease.activeUntil.timeIntervalSinceNow > 10,
+        let playback, playback.session.matches(lease), let access, access.local?.valid != false,
+        access.expiresAt.timeIntervalSinceNow > 30, let resource = slice as? MediaSlice,
+        resource.version == lease.mediaVersionId
+      else { return false }
+    }
+    prefetch?.cancel()
+    prefetch = nil
+    staged = nil
+    triedStaging = false
+    output.discardUpcoming()
+    let id = ReaderID()
+    guard output.seekInItem(to: target - slice.originMs, id: id) else { return false }
+    outputId = id
+    stallTask?.cancel()
+    if let access { scheduleAuthorization(access, id: id) }
+    recoveryCount = 0
+    state = wantsPlayback ? .buffering : .paused
+    positionMs = target
+    record(.seek)
+    publish()
+    if wantsPlayback {
+      do {
+        try output.play(rate: speed)
+        watchStall()
+      } catch { fail(error) }
+    }
+    return true
+  }
+
   private func scheduleAuthorization(_ permission: MediaAccess, id: ReaderID) {
     authorizationTimer?.cancel()
     let remaining = permission.expiresAt.timeIntervalSinceNow
@@ -150,7 +191,7 @@ extension ReaderPlayer {
       playEventNeeded = true
       replace { player in try await player.select(at: target) }
     } else {
-      play(entry, then: queue)
+      play(entry, then: queue, precededBy: preceding)
     }
   }
 
@@ -242,7 +283,7 @@ extension ReaderPlayer {
     let start = min(skip?.start(in: timeline, at: ms) ?? ms, range.upperBound)
     guard start < range.upperBound else { advanceQueue(); return }
     if start == positionMs, advanceIfStaged(at: start) { return }
-    if start != positionMs, repositionFile(at: start) { return }
+    if start != positionMs, repositionCurrent(at: start) { return }
     let targetMayHaveChanged = advancedTarget
     clearOutput()
     if positionMs != start {

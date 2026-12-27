@@ -122,13 +122,15 @@ struct PlayerScrubber: View {
         .disabled(total <= 0)
         .accessibilityLabel("当前时间 \(ListeningTime.clock(elapsed))，跳转到指定时间")
         Spacer()
-        if player.current?.selection == nil {
+        if player.current?.selection != nil && player.hasSequence {
+          Text("选集 \(player.sequenceOffset + 1) / \(player.sequenceOffset + 1 + player.queue.count)")
+            .lineLimit(1).minimumScaleFactor(0.75)
+        } else if player.current?.selection == nil {
           Button {
             reader.settings.showBookTime.toggle()
           } label: {
             HStack(spacing: 5) {
-              Text(reader.settings.showBookTime ? "整书" : "本集")
-              Text(ListeningTime.percent(start + elapsed, of: player.durationMs))
+              Text("全书 " + ListeningTime.percent(start + elapsed, of: player.durationMs))
               Image(systemName: "arrow.left.arrow.right").font(.caption2)
             }.frame(minHeight: 34)
           }
@@ -185,7 +187,7 @@ struct EmptyPlayer: View {
           }
         }
         Button {
-          reader.play(saved.current, then: saved.following)
+          reader.play(saved.current, then: saved.following, precededBy: saved.preceding ?? [])
         } label: {
           Label("继续收听", systemImage: "play.fill")
         }

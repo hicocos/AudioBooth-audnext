@@ -128,7 +128,11 @@ func creationTimeoutUsesSameKeyAndBody(retryRateLimited: Bool) async throws {
     if path == "/api/v1/items/\(edition.item)" { return Response(200, data: edition.detail) }
     if path.hasSuffix("/skip-settings") { return Response(404) }
     if path.hasSuffix("/sessions") { return Response(201, data: edition.playback()) }
-    if path.hasSuffix("/playback") { return Response(200, data: edition.playback(at: 65_200)) }
+    if path.hasSuffix("/playback") {
+      struct Target: Decodable { let position: Position }
+      let request: Target = try Wire.decode(from: #require(request.httpBody))
+      return Response(200, data: edition.playback(at: request.position.bookMs))
+    }
     if path.hasSuffix("/close") { return Response(200, data: Data(edition.lease("closed").utf8)) }
     if path.hasSuffix("/sync/batches") { return try Edition.receipt(#require(request.httpBody)) }
     throw ReaderError.invalidResponse
@@ -172,6 +176,18 @@ func creationTimeoutUsesSameKeyAndBody(retryRateLimited: Bool) async throws {
   #expect(!restored.hasSession)
   #expect(restored.savedQueue?.current.position == timeline.position(at: 65_200))
   #expect(restored.savedQueue?.following == [last])
+  #expect(restored.savedQueue?.preceding == [entries[0]])
+  audio.control?(.previous)
+  await player.operation?.value
+  #expect(player.current?.id == entries[0].id && player.positionMs == 0 && !player.wantsPlayback)
+  #expect(player.preceding.isEmpty && player.queue == [entries[1], last])
+  #expect(audio.info?.queueIndex == 0 && audio.info?.queueCount == 3)
+  player.selectEntry(entries[1].id, startPlayback: true)
+  await player.operation?.value
+  #expect(player.state == .playing && player.positionMs == 60_000)
+  #expect(player.preceding == [entries[0]] && player.queue == [last])
+  #expect(audio.info?.queueIndex == 1 && audio.info?.queueCount == 3)
+  audio.tick(5_200)
   let oldSequence = audio.info?.sequenceID
   player.play(entries[1], then: [])
   #expect(player.queue.isEmpty && player.savedQueue?.following.isEmpty == true)
@@ -244,4 +260,40 @@ func creationTimeoutUsesSameKeyAndBody(retryRateLimited: Bool) async throws {
   for wrong in ["-1", "90", ":12", "1:60", "0.0001", "9223372036854775807:59", "100:50:32"] {
     #expect(ListeningTime.destination(wrong, within: range) == nil)
   }
+}
+
+@Test @MainActor func removingDownloadUpdatesColdAndActivePlaybackLists() throws {
+  let api = try Fixture.client(Stub { _, _ in Response(404) })
+  let files = try deviceFiles(api)
+  defer { try? FileManager.default.removeItem(at: files.folder) }
+  let player = try ReaderPlayer(
+    api: api,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files),
+    output: OutputStub()
+  )
+  let edition = Edition()
+  let layout: Timeline = try Wire.decode(from: Data(edition.layout.utf8))
+  let entries = layout.tracks.map {
+    PlayRequest(
+      edition.item,
+      title: "海岸",
+      selection: TrackSelection(version: edition.version, track: $0),
+      download: edition.version
+    )
+  }
+  let current = PlayRequest(ReaderID(), title: "晚风")
+  let tail = PlayRequest(ReaderID(), title: "回声")
+  let saved = SavedPlaybackQueue(current, following: [entries[1], tail], cursor: nil, preceding: [entries[0]])
+  try files.save(saved, as: SavedPlaybackQueue.file)
+  player.restoreQueue(from: files)
+  #expect(player.savedQueue == saved)
+  player.removeDownloadedEntries(edition.version)
+  let updated: SavedPlaybackQueue = try #require(try files.load(SavedPlaybackQueue.file))
+  #expect(updated.current == current && updated.preceding == nil && updated.following == [tail])
+  player.current = current
+  player.preceding = [entries[0]]
+  player.queue = [entries[1], tail]
+  player.removeDownloadedEntries(edition.version)
+  #expect(player.preceding.isEmpty && player.queue == [tail] && player.savedQueue == updated)
 }

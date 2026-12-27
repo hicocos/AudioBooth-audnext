@@ -100,8 +100,8 @@ struct PlayerScreen: View {
 
   private var topBar: some View {
     HStack {
-      if reader.online, let item = player.book?.id {
-        NavigationLink(value: ReaderRoute.book(item)) {
+      if let item = player.book?.id, reader.online || player.offline != nil {
+        NavigationLink(value: ReaderRoute.book(item, version: player.offline?.version)) {
           Image(systemName: "book.closed").font(.title3).frame(width: 44, height: 44)
         }.accessibilityLabel("专辑详情")
       } else {
@@ -116,8 +116,8 @@ struct PlayerScreen: View {
       }
       .font(.subheadline.weight(.semibold)).foregroundStyle(Color.muted)
       Spacer()
-      if !player.queue.isEmpty {
-        SymbolButton("接下来播放", "list.number") { panel = .queue }
+      if player.hasSequence {
+        SymbolButton("当前连播", "list.number") { panel = .queue }
       } else if reader.online && !reader.site.origin.isLocalHTTP && player.book != nil {
         SymbolButton("分享当前进度", "square.and.arrow.up") { panel = .share }
       } else {
@@ -212,8 +212,8 @@ struct PlayerScreen: View {
         VStack(alignment: .leading, spacing: 6) {
           Text(player.chapter?.title ?? current.title).font(.title2.bold()).foregroundStyle(Color.ink)
             .lineLimit(2).minimumScaleFactor(0.81)
-          if let book = player.book, reader.online {
-            NavigationLink(value: ReaderRoute.book(book.id)) {
+          if let book = player.book, reader.online || player.offline != nil {
+            NavigationLink(value: ReaderRoute.book(book.id, version: player.offline?.version)) {
               HStack(spacing: 5) {
                 Text(book.title).lineLimit(1)
                 Image(systemName: "chevron.right").font(.caption2.weight(.medium))
@@ -272,7 +272,7 @@ struct PlayerScreen: View {
               .padding(.vertical, 9).padding(.horizontal, 16)
               .background(Color.foam, in: Capsule())
           }
-          if reader.online && !reader.site.origin.isLocalHTTP && !player.queue.isEmpty {
+          if reader.online && !reader.site.origin.isLocalHTTP && player.hasSequence {
             SymbolButton("分享当前进度", "square.and.arrow.up") { panel = .share }
           }
         }

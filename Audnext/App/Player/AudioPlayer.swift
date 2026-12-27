@@ -100,10 +100,16 @@ final class AudioPlayer: AudioOutput {
     player.insert(item, after: nil)
   }
 
-  func seekInFile(to ms: Int64, id: ReaderID) -> Bool {
-    guard localFile, let item = player.currentItem, item.status == .readyToPlay,
+  func seekInItem(to ms: Int64, id: ReaderID) -> Bool {
+    guard let item = player.currentItem, item.status == .readyToPlay, ms >= 0,
       currentId != nil, upcoming == nil
     else { return false }
+    if !localFile {
+      let destination = CMTime(value: ms, timescale: 1_000)
+      guard item.seekableTimeRanges.contains(where: { $0.timeRangeValue.containsTime(destination) }) else {
+        return false
+      }
+    }
     currentId = nil
     effects?.reset()
     pause()

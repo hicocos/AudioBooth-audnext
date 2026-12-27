@@ -168,13 +168,9 @@ private struct FeaturedRecommendation: View {
       BookArtwork(cover: book.cover, title: book.title, size: 360, radius: 16)
         .frame(width: 125, height: 158).shadow(color: .black.opacity(0.16), radius: 9, y: 6)
       VStack(alignment: .leading, spacing: 10) {
-        if offline {
-          Text(book.title).font(.title3.bold()).lineLimit(3)
-        } else {
-          NavigationLink(value: ReaderRoute.book(book.id)) {
-            Text(book.title).font(.title3.bold()).lineLimit(3).multilineTextAlignment(.leading)
-          }.foregroundStyle(Color.ink)
-        }
+        NavigationLink(value: ReaderRoute.book(book.id, version: book.mediaVersionId)) {
+          Text(book.title).font(.title3.bold()).lineLimit(3).multilineTextAlignment(.leading)
+        }.foregroundStyle(Color.ink)
         Text(book.author).font(.subheadline).foregroundStyle(Color.muted).lineLimit(2)
         if book.durationMs != nil, book.author != ListeningTime.duration(book.durationMs) {
           Text(ListeningTime.duration(book.durationMs)).font(.caption).foregroundStyle(Color.muted)

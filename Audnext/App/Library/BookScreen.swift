@@ -3,11 +3,13 @@ import SwiftUI
 struct BookScreen: View {
   let id: ReaderID
   let shared: BookLink?
+  let version: ReaderID?
   @State private var ignoredPosition = false
 
-  init(id: ReaderID, shared: BookLink? = nil, initialTab: AlbumTab = .chapters) {
+  init(id: ReaderID, shared: BookLink? = nil, version: ReaderID? = nil, initialTab: AlbumTab = .chapters) {
     self.id = id
     self.shared = shared
+    self.version = version
     _tab = State(initialValue: initialTab)
   }
 
@@ -16,7 +18,17 @@ struct BookScreen: View {
   @State private var revision = 0
   @State private var introduction: String?
   @State private var requestID = ReaderID()
-  @State private var detail: BookDetail?
+  @State private var onlineBook: BookDetail?
+  private var localCopy: OfflineBook? {
+    guard !reader.online else { return nil }
+    return reader.downloads.localMatch(PlayRequest(id, title: "", download: version ?? onlineBook?.mediaVersionId))
+  }
+  private var detail: BookDetail? { reader.online ? onlineBook : localCopy?.book }
+  private struct LoadKey: Hashable {
+    let id: ReaderID
+    let online: Bool
+    let local: ReaderID?
+  }
   @State private var progress: ReadingProgress?
   @State private var completion: Completion?
   @State private var problem: String?
@@ -40,7 +52,11 @@ struct BookScreen: View {
                 sharedMoment(shared, book: book)
               }
               controls(book)
-              BookDownload(book: book)
+              if reader.online {
+                BookDownload(book: book)
+              } else {
+                Label("离线收听 · 本机副本", systemImage: "iphone").font(.subheadline).foregroundStyle(Color.muted)
+              }
               if let introduction {
                 BookIntroduction(text: introduction, space: id) {
                   proxy.scrollTo(AlbumAnchor.introduction, anchor: .top)
@@ -67,7 +83,7 @@ struct BookScreen: View {
       )
     }
     .readerPage("专辑详情")
-    .task(id: id) { await load() }
+    .task(id: LoadKey(id: id, online: reader.online, local: localCopy?.id)) { await load() }
     .refreshable {
       await load(); revision += 1
     }
@@ -82,12 +98,17 @@ struct BookScreen: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
           Menu {
-            if !reader.site.origin.isLocalHTTP { Button("分享书籍", systemImage: "square.and.arrow.up") { sheet = .share } }
-            Button("收听记录", systemImage: "clock.arrow.circlepath") { sheet = .history }
-            Button("加入书单", systemImage: "text.badge.plus") { sheet = .list }
-            if book.timeline != nil, reader.rules.collectionTracks == true || (book.canPlay && reader.rules.webPlayback)
-            {
-              Button("批量选集", systemImage: "checklist") { sheet = .tracks }
+            if reader.online {
+              if !reader.site.origin.isLocalHTTP {
+                Button("分享书籍", systemImage: "square.and.arrow.up") { sheet = .share }
+              }
+              Button("收听记录", systemImage: "clock.arrow.circlepath") { sheet = .history }
+              Button("加入书单", systemImage: "text.badge.plus") { sheet = .list }
+              if book.timeline != nil,
+                reader.rules.collectionTracks == true || (book.canPlay && reader.rules.webPlayback)
+              {
+                Button("批量选集", systemImage: "checklist") { sheet = .tracks }
+              }
             }
             if book.canPlay && reader.rules.webPlayback {
               Button("跳过片头片尾", systemImage: "forward.end") { sheet = .skip }
@@ -95,7 +116,7 @@ struct BookScreen: View {
             if reader.online {
               Button("书目反馈", systemImage: "text.bubble") { sheet = .feedback }
             }
-            if let completion {
+            if reader.online, let completion {
               Button(
                 completion.completed ? "取消听完标记" : "标记为听完",
                 systemImage: completion.completed ? "arrow.uturn.backward" : "checkmark.circle"
@@ -116,9 +137,9 @@ struct BookScreen: View {
         case .share: ShareBookSheet(book: book, at: currentMs)
         case .feedback: FeedbackComposer(topic: FeedbackTopic(book))
         case .chapters: ChapterSheet(book: book, position: currentMs)
-        case .bookmarks: BookmarkSheet(book: book)
+        case .bookmarks: BookmarkSheet(book: book, albumPosition: currentMs)
         case .history: ListeningHistorySheet(book: book)
-        case .skip: SkipEditor(item: id)
+        case .skip: SkipEditor(item: id, downloaded: localCopy?.skip)
         case .list: AddToCollection(members: [CollectionMember(id)])
         case .tracks:
           if let timeline = book.timeline { TrackPicker(book: book, timeline: timeline) }
@@ -132,7 +153,7 @@ struct BookScreen: View {
       if let point = link.point(in: book.timeline) {
         Button {
           ignoredPosition = true
-          reader.play(PlayRequest(id, title: book.title, position: point))
+          reader.play(PlayRequest(id, title: book.title, position: point, download: localCopy?.id))
         } label: {
           Label("从分享位置 \(ListeningTime.clock(point.bookMs)) 收听", systemImage: "play.circle")
         }
@@ -151,6 +172,11 @@ struct BookScreen: View {
     if reader.player.book?.id == id, reader.player.timeline?.mediaVersionId == detail?.mediaVersionId {
       return reader.player.positionMs
     }
+    if let copy = localCopy, let saved = reader.downloads.positions[copy.id],
+      copy.manifest.timeline.contains(saved.position)
+    {
+      return saved.position.bookMs
+    }
     if let position = progress?.position, detail?.timeline?.contains(position) == true { return position.bookMs }
     return 0
   }
@@ -163,28 +189,30 @@ struct BookScreen: View {
     VStack(spacing: 12) {
       HStack(spacing: 12) {
         Button {
-          reader.play(PlayRequest(id, title: book.title))
+          reader.play(PlayRequest(id, title: book.title, download: localCopy?.id))
         } label: {
           Label(resume ? "继续收听" : "开始收听", systemImage: "play.fill")
         }
         .buttonStyle(PrimaryButtonStyle()).disabled(!canPlay)
-        Button {
-          Task {
-            do { try await reader.library.setFavorite(!favorite, item: id) } catch {
-              reader.message = ReaderError.message(error)
+        if reader.online {
+          Button {
+            Task {
+              do { try await reader.library.setFavorite(!favorite, item: id) } catch {
+                reader.message = ReaderError.message(error)
+              }
             }
+          } label: {
+            VStack(spacing: 2) {
+              Image(systemName: favorite ? "books.vertical.fill" : "books.vertical")
+              Text(favorite ? "已收藏" : "收藏").font(.caption2)
+            }
+            .foregroundStyle(Color.forest)
+            .frame(width: 68, height: 52)
+            .background(Color.foam, in: RoundedRectangle(cornerRadius: 17))
           }
-        } label: {
-          VStack(spacing: 2) {
-            Image(systemName: favorite ? "books.vertical.fill" : "books.vertical")
-            Text(favorite ? "已收藏" : "收藏").font(.caption2)
-          }
-          .foregroundStyle(Color.forest)
-          .frame(width: 68, height: 52)
-          .background(Color.foam, in: RoundedRectangle(cornerRadius: 17))
+          .disabled(reader.library.changing.contains(CollectionMember(id)))
+          .accessibilityLabel(favorite ? "取消整书收藏" : "收藏整本书")
         }
-        .disabled(reader.library.changing.contains(CollectionMember(id)))
-        .accessibilityLabel(favorite ? "取消整书收藏" : "收藏整本书")
       }
       if !canPlay {
         StatusLine(book.availability == "processing" ? "音频处理中，请稍后再试。" : "当前站点或账号未开放这本书的播放权限。")
@@ -202,6 +230,17 @@ struct BookScreen: View {
   private func load() async {
     let token = ReaderID()
     requestID = token
+    if !reader.online {
+      guard let copy = localCopy else {
+        problem = "找不到许可有效的本机副本。请联网后重试。"
+        introduction = nil
+        return
+      }
+      introduction = BookDetail.cleanIntroduction(copy.book.description)
+      problem = nil
+      return
+    }
+    let before = reader.library.changes
     do {
       async let head = reader.api.book(id)
       async let position = try? reader.api.progress(id)
@@ -210,15 +249,24 @@ struct BookScreen: View {
       try Task.checkCancellation()
       guard requestID == token else { return }
       introduction = BookDetail.cleanIntroduction(value.description)
-      detail = value
+      onlineBook = value
       reader.downloads.observePermissions(value)
-      reader.library.refreshFavorite(value)
+      if before == reader.library.changes { reader.library.refreshFavorite(value) }
       let metadata = await (position, status)
       guard requestID == token, !Task.isCancelled else { return }
       progress = metadata.0
       if !changing { completion = metadata.1 }
       problem = nil
-    } catch { if !Task.isCancelled, requestID == token { problem = ReaderError.message(error) } }
+    } catch {
+      guard !Task.isCancelled, requestID == token else { return }
+      if (error as? ReaderError)?.removesPreview == true {
+        onlineBook = nil
+        introduction = nil
+        progress = nil
+        completion = nil
+      }
+      problem = ReaderError.message(error)
+    }
   }
 
   private func toggle(_ current: Completion) async {
@@ -271,7 +319,9 @@ private struct BookHeader: View {
     if let first = names.first {
       let label = Text(kind.label + "  " + names.map(\.name).joined(separator: "、"))
         .font(.subheadline).multilineTextAlignment(.leading)
-      if names.count == 1 {
+      if !reader.online {
+        label.foregroundStyle(Color.muted).lineLimit(2)
+      } else if names.count == 1 {
         NavigationLink(value: route(first, kind: kind)) { label }
       } else {
         Menu {

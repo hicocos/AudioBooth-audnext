@@ -143,7 +143,7 @@ struct SignInScreen: View {
         .font(.subheadline).foregroundStyle(Color.muted)
     }
     input("站点地址", icon: "globe") {
-      TextField("https://books.example.org", text: $address)
+      TextField("站点地址", text: $address, prompt: Text(verbatim: "https://books.example.org"))
         .keyboardType(.URL).textContentType(.URL)
         .focused($focused, equals: .site).submitLabel(.go)
         .onSubmit { Task { await connect() } }

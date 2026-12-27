@@ -140,39 +140,28 @@ struct PlaybackQueueSheet: View {
   var body: some View {
     let player = reader.player
     NavigationStack {
-      List {
-        if let current = player.current {
-          Section("当前") {
-            Label(current.selection?.track.title ?? current.title, systemImage: "waveform")
-              .font(.headline).foregroundStyle(Color.forest)
-          }
-        }
-        Section {
-          if player.queue.isEmpty {
-            Text("当前连播已到最后一项。").foregroundStyle(Color.muted)
-          }
-          ForEach(player.queue) { entry in
-            Button {
-              guard let index = player.queue.firstIndex(where: { $0.id == entry.id }) else { return }
-              dismiss()
-              let following = Array(player.queue.dropFirst(index + 1))
-              reader.play(entry, then: following)
-            } label: {
-              HStack {
-                VStack(alignment: .leading, spacing: 5) {
-                  Text(entry.selection?.track.title ?? entry.title).foregroundStyle(Color.ink)
-                  if entry.selection != nil { Text(entry.title).font(.caption).foregroundStyle(Color.muted) }
-                }
-                Spacer()
-                Image(systemName: "play.circle")
-              }
+      ScrollViewReader { proxy in
+        List {
+          if !player.preceding.isEmpty {
+            Section("之前 · \(player.preceding.count) 项") {
+              ForEach(player.preceding) { entry in row(entry) }
             }
           }
-        } header: {
-          HStack {
-            Text("接下来 · \(player.queue.count) 项")
-            Spacer()
+          if let current = player.current {
+            Section("当前 · \(player.sequenceOffset + 1) / \(player.sequenceOffset + 1 + player.queue.count)") {
+              Label(current.selection?.track.title ?? current.title, systemImage: "waveform")
+                .font(.headline).foregroundStyle(Color.forest).id(current.id)
+            }
           }
+          Section("接下来 · \(player.queue.count) 项") {
+            if player.queue.isEmpty {
+              Text("当前连播已到最后一项。").foregroundStyle(Color.muted)
+            }
+            ForEach(player.queue) { entry in row(entry) }
+          }
+        }
+        .task {
+          if !player.preceding.isEmpty, let current = player.current { proxy.scrollTo(current.id, anchor: .center) }
         }
       }
       .navigationTitle("当前连播")
@@ -182,6 +171,23 @@ struct PlaybackQueueSheet: View {
       }
     }
     .presentationDetents([.medium, .large])
+  }
+
+  private func row(_ entry: PlayRequest) -> some View {
+    Button {
+      guard reader.active && reader.rules.webPlayback else { return }
+      dismiss()
+      reader.player.selectEntry(entry.id, startPlayback: true)
+    } label: {
+      HStack {
+        VStack(alignment: .leading, spacing: 5) {
+          Text(entry.selection?.track.title ?? entry.title).foregroundStyle(Color.ink)
+          if entry.selection != nil { Text(entry.title).font(.caption).foregroundStyle(Color.muted) }
+        }
+        Spacer()
+        Image(systemName: "play.circle")
+      }
+    }
   }
 }
 

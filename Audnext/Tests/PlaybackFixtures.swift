@@ -116,11 +116,12 @@ final class OutputStub: AudioOutput {
   var advances = 0
   var loads = 0
   var seeks = 0
+  var canSeek = true
   var bufferedThrough: Int64 = 0
   func fullyBuffered(through endMs: Int64) -> Bool { bufferedThrough >= endMs }
 
-  func seekInFile(to ms: Int64, id: ReaderID) -> Bool {
-    guard current != nil else { return false }
+  func seekInItem(to ms: Int64, id: ReaderID) -> Bool {
+    guard current != nil, canSeek else { return false }
     seeks += 1
     current = id
     mediaMs = ms

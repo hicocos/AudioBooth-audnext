@@ -9,7 +9,9 @@ final class ReaderPlayer {
   let hearts: PlaybackFavorites
   var supportsFavorites = false { didSet { if oldValue != supportsFavorites { publish() } } }
   var sequenceID = ReaderID()
-  var sequenceOffset = 0
+  var preceding: [PlayRequest] = []
+  var sequenceOffset: Int { preceding.count }
+  var hasSequence: Bool { !preceding.isEmpty || !queue.isEmpty }
   var journal: ListeningJournal?
   let output: any AudioOutput
   let downloads: Downloads?
@@ -108,7 +110,9 @@ final class ReaderPlayer {
 
   var canNext: Bool { nextPosition != nil || !queue.isEmpty }
   var nextPosition: Int64? {
-    guard let next = timeline?.next(after: positionMs), next < range.upperBound else { return nil }
+    guard current?.selection == nil, let next = timeline?.next(after: positionMs), next < range.upperBound else {
+      return nil
+    }
     return next
   }
 
@@ -171,6 +175,7 @@ final class ReaderPlayer {
   func play(
     _ entry: PlayRequest,
     then following: [PlayRequest]? = nil,
+    precededBy earlier: [PlayRequest] = [],
     decision: OfflineResumeChoice.Decision? = nil
   ) {
     // Reopening the current book can resume its list. Choosing a new list
@@ -181,7 +186,7 @@ final class ReaderPlayer {
     let keepList = sameEntry && entry.selection == nil && following == nil
     if sameEntry, entry.position == nil, hasSession, book != nil {
       if !keepList {
-        replaceFollowing(following ?? [], after: entry)
+        replaceFollowing(following ?? [], after: entry, precededBy: earlier)
         if case .episodes(let count) = sleep { setSleep(chapters: count) }
         publish()
       }
@@ -201,7 +206,7 @@ final class ReaderPlayer {
     state = .loading
     wantsPlayback = true
     notice = nil
-    if !keepList { replaceFollowing(following ?? [], after: entry) }
+    if !keepList { replaceFollowing(following ?? [], after: entry, precededBy: earlier) }
     recoveryCount = 0
     stableAfter = nil
     reopenedLease = false
@@ -346,6 +351,7 @@ final class ReaderPlayer {
     book = nil
     timeline = nil
     positionMs = 0
+    preceding = []
     queue = []
     forgetQueue()
     state = .idle
@@ -367,7 +373,7 @@ final class ReaderPlayer {
     if let failure = error as? ReaderError, current?.selection != nil, activeLease == nil, offline == nil,
       wantsPlayback, !queue.isEmpty, failure.invalidatesEntry
     {
-      advanceQueue()
+      advanceQueue(skippingInvalid: true)
       notice = "音频已失效，已跳到下一项。"
       return
     }
@@ -379,7 +385,7 @@ final class ReaderPlayer {
       // Seal and close that branch before opening exactly one replacement.
       settle()
       let point = timeline.position(at: min(positionMs, range.upperBound - 1))
-      play(current.resuming(point), then: queue)
+      play(current.resuming(point), then: queue, precededBy: preceding)
       reopenedLease = true
       stableAfter = point.bookMs + 5000
       notice = "原播放会话已结束，正在从断点恢复。"
@@ -435,13 +441,14 @@ final class ReaderPlayer {
     }
     guard hasSession || opening else {
       if let pausedSeek {
-        play(current.resuming(pausedSeek), then: queue)
+        play(current.resuming(pausedSeek), then: queue, precededBy: preceding)
       } else if timeline != nil, positionMs >= range.upperBound, !queue.isEmpty {
+        wantsPlayback = true
         advanceQueue()
       } else if current.selection != nil, let timeline, positionMs < range.upperBound {
-        play(current.resuming(timeline.position(at: positionMs)), then: queue)
+        play(current.resuming(timeline.position(at: positionMs)), then: queue, precededBy: preceding)
       } else if case .failed = state, let timeline, positionMs < range.upperBound {
-        play(current.resuming(timeline.position(at: positionMs)), then: queue)
+        play(current.resuming(timeline.position(at: positionMs)), then: queue, precededBy: preceding)
       } else {
         play(
           PlayRequest(
@@ -451,7 +458,8 @@ final class ReaderPlayer {
             download: current.download,
             stream: current.stream
           ),
-          then: queue
+          then: queue,
+          precededBy: preceding
         )
       }
       return
@@ -510,7 +518,6 @@ final class ReaderPlayer {
     let point = timeline.position(at: min(range.upperBound - 1, max(range.lowerBound, positionMs)))
     let playing = wantsPlayback
     let previousPlan = sleep
-    let offset = sequenceOffset
     func updated(_ entry: PlayRequest) -> PlayRequest {
       if let stream { return entry.streaming(stream) }
       return entry.onDevice(version)
@@ -521,8 +528,12 @@ final class ReaderPlayer {
       guard continuation[i].itemId == current.itemId && continuation[i].selection?.version == version else { break }
       continuation[i] = updated(continuation[i])
     }
-    play(target, then: continuation)
-    sequenceOffset = offset
+    var previous = preceding
+    for i in previous.indices.reversed() {
+      guard previous[i].itemId == current.itemId && previous[i].selection?.version == version else { break }
+      previous[i] = updated(previous[i])
+    }
+    play(target, then: continuation, precededBy: previous)
     if let previousPlan { sleep = previousPlan }
     if !playing { pause() }
   }
@@ -599,7 +610,11 @@ final class ReaderPlayer {
 
   func previous() {
     guard let timeline else { return }
-    seek(chapterStart(max(range.lowerBound, timeline.previous(before: positionMs))))
+    if current?.selection != nil {
+      if let entry = preceding.last { selectEntry(entry.id) } else { seek(chapterStart(range.lowerBound)) }
+    } else {
+      seek(chapterStart(timeline.previous(before: positionMs)))
+    }
   }
 
   func next() {
@@ -609,8 +624,10 @@ final class ReaderPlayer {
 
   /// Adjacent selections of one edition share the same validated timeline,
   /// slot and sync sequence. A different edition always opens a new session.
-  var nextEpisode: Track? {
-    guard let current, current.selection != nil, let next = queue.first,
+  var nextEpisode: Track? { queue.first.flatMap(compatibleEpisode) }
+
+  private func compatibleEpisode(_ next: PlayRequest) -> Track? {
+    guard let current, current.selection != nil,
       current.itemId == next.itemId, next.position == nil, let selection = next.selection,
       next.download == nil || next.download == current.download, let timeline,
       hasSession, !opening
@@ -618,21 +635,35 @@ final class ReaderPlayer {
     return try? selection.checked(in: timeline)
   }
 
-  func advanceQueue() {
-    guard let next = queue.first else { stop(); return }
-    guard let episode = nextEpisode, let timeline else {
+  func advanceQueue(skippingInvalid: Bool = false) {
+    guard let current, let next = queue.first else { stop(); return }
+    var earlier = preceding
+    if !skippingInvalid { earlier.append(current.inSequence) }
+    move(to: next, earlier: earlier, following: Array(queue.dropFirst()))
+  }
+
+  func selectEntry(_ id: CollectionMember, startPlayback: Bool = false) {
+    guard let current, current.id != id else { return }
+    let all = preceding + [current.inSequence] + queue
+    guard let index = all.firstIndex(where: { $0.id == id }) else { return }
+    move(to: all[index], earlier: Array(all.prefix(index)), following: Array(all.dropFirst(index + 1)))
+    if startPlayback && !wantsPlayback { resume() }
+  }
+
+  private func move(to next: PlayRequest, earlier: [PlayRequest], following: [PlayRequest]) {
+    let playing = wantsPlayback
+    guard let episode = compatibleEpisode(next), let timeline else {
       let plan = sleep
-      let completed = sequenceOffset + 1
-      play(next, then: Array(queue.dropFirst()))
-      sequenceOffset = completed
+      play(next, then: following, precededBy: earlier)
       if case .episodes = plan, next.selection != nil { sleep = plan }
+      if !playing { pause() }
       return
     }
     settle()
     if case .chapter = sleep { cancelSleep() }
-    sequenceOffset += 1
+    preceding = earlier
     current = offline.map { next.onDevice($0.version) } ?? next
-    queue.removeFirst()
+    queue = following
     forcedTrack = nil
     recoveryCount = 0
     if positionMs == episode.offsetMs {
@@ -647,20 +678,21 @@ final class ReaderPlayer {
     guard let timeline, let current else { return }
     resumeAtChapter = false
     let target = max(range.lowerBound, min(ms, range.upperBound - 1))
+    if case .chapter(let end) = sleep, target >= end { cancelSleep() }
     guard hasSession else {
       if !wantsPlayback && !opening && state == .paused {
         positionMs = target
         pausedSeek = timeline.position(at: target)
         saveQueue()
       } else {
-        play(current.resuming(timeline.position(at: target)), then: queue)
+        play(current.resuming(timeline.position(at: target)), then: queue, precededBy: preceding)
       }
       return
     }
     settle()
     opening = false
     waitingForConnection = false
-    if repositionFile(at: target) { return }
+    if repositionCurrent(at: target) { return }
     clearOutput()
     state = .loading
     positionMs = target

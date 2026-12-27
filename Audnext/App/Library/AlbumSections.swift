@@ -1,7 +1,7 @@
 import SwiftUI
 
-enum AlbumAnchor: Hashable {
-  case top, introduction, sections
+enum AlbumAnchor: Hashable, Sendable {
+  case top, introduction, sections, pane
 }
 
 enum AlbumTab: String, CaseIterable {
@@ -124,14 +124,13 @@ private struct AlbumPane<Content: View>: View {
   let revealOverview: () -> Void
   @ViewBuilder let content: (ScrollViewProxy) -> Content
   @State private var pulling = false
-  @Namespace private var space
 
   var body: some View {
     ScrollViewReader { inner in
       ScrollView {
         VStack(spacing: 0) {
           Color.clear.frame(height: 0).onGeometryChange(for: Bool.self) {
-            $0.frame(in: .named(space)).minY > 36
+            $0.frame(in: .named(AlbumAnchor.pane)).minY > 36
           } action: {
             pulling = $0
           }
@@ -139,7 +138,7 @@ private struct AlbumPane<Content: View>: View {
         }
         .padding(.horizontal, 18).padding(.bottom, 24)
       }
-      .coordinateSpace(name: space)
+      .coordinateSpace(name: AlbumAnchor.pane)
       .scrollDisabled(!docked)
       .simultaneousGesture(
         DragGesture(minimumDistance: 24).onEnded { drag in

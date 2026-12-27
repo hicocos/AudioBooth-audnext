@@ -66,6 +66,7 @@ final class PlaybackFavorites {
         guard let self, !Task.isCancelled, target == address else { return }
         loading = nil
         timeout?.cancel()
+        timeout = nil
         if requested != nil {
           requested = nil
           changed?(ReaderError.message(error))

@@ -144,7 +144,7 @@ struct CollectionScreen: View {
 
   private func row(_ item: CollectionEntry) -> some View {
     HStack {
-      NavigationLink(value: offline ? nil : ReaderRoute.book(item.itemId)) {
+      NavigationLink(value: ReaderRoute.book(item.itemId, version: item.mediaVersionId)) {
         HStack(spacing: 12) {
           BookArtwork(cover: item.preview?.cover, title: item.title, radius: 8).frame(width: 47, height: 55)
           VStack(alignment: .leading, spacing: 5) {

@@ -4,6 +4,7 @@ struct SkipEditor: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.dismiss) private var dismiss
   let item: ReaderID
+  var downloaded: SkipSettings?
   @State private var original: SkipSettings?
   @State private var intro = 0
   @State private var outro = 0
@@ -56,7 +57,7 @@ struct SkipEditor: View {
   }
 
   private func load() async {
-    let fallback = reader.player.book?.id == item ? reader.player.skip : nil
+    let fallback = reader.player.book?.id == item ? reader.player.skip ?? downloaded : downloaded
     let current = await reader.skips.read(item, online: reader.online, fallback: fallback)
     original = current
     intro = current.introSeconds
