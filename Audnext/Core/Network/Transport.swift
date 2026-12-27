@@ -135,21 +135,8 @@ protocol Transport: Sendable {
   func send(_ request: URLRequest) async throws -> Response
 }
 
-/// Never forward a manually attached cookie or login body to a redirect.
-private final class DenyRedirects: NSObject, URLSessionTaskDelegate {
-  func urlSession(
-    _ session: URLSession,
-    task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse,
-    newRequest request: URLRequest,
-    completionHandler: @escaping @Sendable (URLRequest?) -> Void
-  ) {
-    completionHandler(nil)
-  }
-}
-
 final class SiteTransport: Transport {
-  private let secureSession: URLSession
+  private let secureSession: SiteSession
   private let origin: Origin?
   private let approval: LocalApproval?
 
@@ -159,7 +146,7 @@ final class SiteTransport: Transport {
     secureSession = Self.makeSession(localOnly: false)
   }
 
-  static func makeSession(localOnly: Bool) -> URLSession {
+  static func makeSession(localOnly: Bool) -> SiteSession {
     let config = URLSessionConfiguration.ephemeral
     if localOnly {
       config.allowsCellularAccess = false
@@ -171,36 +158,10 @@ final class SiteTransport: Transport {
     config.urlCredentialStorage = nil
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
     config.timeoutIntervalForResource = 45
-    return URLSession(configuration: config, delegate: DenyRedirects(), delegateQueue: nil)
+    return SiteSession(configuration: config)
   }
 
   deinit { secureSession.invalidateAndCancel() }
-
-  private func records(_ request: URLRequest, session: URLSession) async throws -> (Data, URLResponse) {
-    // Keep the personal archive out of the download cache and bound even
-    // an uncompressed, chunked response with no declared length.
-    #if canImport(Darwin)
-    let (stream, response) = try await session.bytes(for: request)
-    guard response.expectedContentLength <= RecordVolume.maximum else {
-      stream.task.cancel()
-      throw ReaderError.invalidResponse
-    }
-    var data = Data()
-    if response.expectedContentLength > 0 { data.reserveCapacity(Int(response.expectedContentLength)) }
-    for try await byte in stream {
-      guard data.count < RecordVolume.maximum else {
-        stream.task.cancel()
-        throw ReaderError.invalidResponse
-      }
-      data.append(byte)
-    }
-    return (data, response)
-    #else
-    let result = try await session.data(for: request)
-    guard result.0.count <= RecordVolume.maximum else { throw ReaderError.invalidResponse }
-    return result
-    #endif
-  }
 
   func send(_ request: URLRequest) async throws -> Response {
     guard let url = request.url, origin?.owns(url) != false else { throw ReaderError.invalidSite }
@@ -214,22 +175,10 @@ final class SiteTransport: Transport {
       local = approved
     }
     let session = local?.session ?? secureSession
-    let (data, result): (Data, URLResponse)
+    let (data, http): (Data, HTTPURLResponse)
     do {
-      if request.httpMethod == "GET", url.path.hasPrefix("/api/v1/me/export/") {
-        (data, result) = try await records(request, session: session)
-      } else if request.value(forHTTPHeaderField: "Range") != nil {
-        // A stale If-Range can return the entire album. Spool to a system
-        // temporary file and check its actual size before reading any bytes.
-        let (file, response) = try await session.download(for: request)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let length = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
-        guard length <= ByteRange.maximum else { throw ReaderError.mediaChanged }
-        result = response
-        data = try Data(contentsOf: file)
-      } else {
-        (data, result) = try await session.data(for: request)
-      }
+      (data, http) = try await session.receive(request)
+      try Task.checkCancellation()
     } catch let failure as URLError
       where [
         .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
@@ -246,9 +195,6 @@ final class SiteTransport: Transport {
       throw ReaderError.network
     }
     guard local?.valid != false else { throw ReaderError.localPaused }
-    guard let http = result as? HTTPURLResponse, http.url == request.url, data.count <= 32 * 1024 * 1024 else {
-      throw ReaderError.invalidResponse
-    }
     return Response(
       http.statusCode,
       data: data,

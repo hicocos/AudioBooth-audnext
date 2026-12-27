@@ -76,7 +76,7 @@ extension Origin {
 /// a different network. There is no persisted Wi-Fi identity or implicit grant.
 final class LocalConnection: @unchecked Sendable {
   let origin: Origin
-  let session: URLSession
+  let session: SiteSession
   private let lock = NSLock()
   private var active = true
   var valid: Bool { lock.withLock { active } }
