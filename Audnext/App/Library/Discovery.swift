@@ -4,44 +4,64 @@ struct SearchScreen: View {
   @Environment(ReaderContext.self) private var reader
   @State private var text = ""
   @State private var query = ""
-  @State private var kind: EntityKind?
+  @State private var scope: Scope = .books
   @State private var filter = CatalogFilter()
+  @State private var searching = false
+
+  private enum Scope: String, CaseIterable {
+    case books = "书目"
+    case authors = "作者"
+    case narrators = "演播者"
+    case local = "本机"
+  }
+
+  private var library: ReaderID? { reader.online ? reader.library.selectedLibrary : nil }
+  private var localAvailable: Bool {
+    reader.downloads.allowed
+      && reader.downloads.books.values.contains { $0.valid && (library == nil || $0.book.libraryId == library) }
+  }
 
   var body: some View {
+    let local = localAvailable
     VStack(spacing: 10) {
-      Picker("搜索范围", selection: $kind) {
-        Text("书目").tag(EntityKind?.none)
-        ForEach([EntityKind.authors, .narrators], id: \.self) { item in Text(item.label).tag(Optional(item)) }
+      if reader.online {
+        Picker("搜索范围", selection: $scope) {
+          ForEach(Scope.allCases.filter { $0 != .local || local }, id: \.self) { item in
+            Text(item.rawValue).tag(item)
+          }
+        }.pickerStyle(.segmented).padding(.horizontal, 20)
+      } else {
+        Label("当前离线 · 仅查找许可有效的本机书目", systemImage: "wifi.slash")
+          .font(.footnote).foregroundStyle(Color.muted).padding(.horizontal, 18)
       }
-      .pickerStyle(.segmented).padding(.horizontal, 20)
+      if searching && text.isEmpty && reader.settings.rememberSearches {
+        recent
+      }
       if let link = BookLink(query) {
-        if link.origin == reader.site.origin {
-          NavigationLink(value: ReaderRoute.shared(link)) {
-            HStack {
-              Label("打开分享的书籍", systemImage: "book")
-              Spacer()
-              if let ms = link.atMs { Text(ListeningTime.clock(ms)).font(.caption.monospacedDigit()) }
-              Image(systemName: "chevron.right")
-            }
-            .readerCard()
-          }.padding(20)
-        } else {
-          StatusLine("这本书来自 \(link.origin.value)，请先在对应的站点登录。").padding(20)
-        }
+        shared(link)
       } else if query.contains("://") {
         StatusLine("无法识别这个链接。请粘贴完整的 Audnext 书籍分享链接。").padding(20)
-      } else if let kind {
-        EntityResults(kind: kind, library: reader.library.selectedLibrary, query: query)
+      } else if !reader.online || scope == .local {
+        LocalBookResults(library: library, query: query)
+      } else if scope == .authors || scope == .narrators {
+        EntityResults(kind: scope == .authors ? .authors : .narrators, library: library, query: query)
       } else {
         CatalogResults(filter: $filter, rememberSort: true)
       }
     }
     .frame(maxHeight: .infinity, alignment: .top)
     .readerPage("找书")
-    .toolbar { ToolbarItem(placement: .topBarTrailing) { LibraryPicker() } }
-    .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索书名、作者或演播者")
+    .toolbar { if reader.online { ToolbarItem(placement: .topBarTrailing) { LibraryPicker() } } }
+    .searchable(
+      text: $text,
+      isPresented: $searching,
+      placement: .navigationBarDrawer(displayMode: .always),
+      prompt: "搜索书名、作者或演播者"
+    )
     .autocorrectionDisabled()
-    .onChange(of: reader.library.selectedLibrary, initial: true) { _, library in filter.library = library }
+    .onSubmit(of: .search) { commit(text) }
+    .onChange(of: library, initial: true) { _, library in filter.library = library }
+    .onChange(of: local) { _, value in if !value && scope == .local { scope = .books } }
     .onChange(of: reader.rules.recentItemSort, initial: true) {
       if query.isEmpty {
         filter.sort = browseSort
@@ -50,18 +70,111 @@ struct SearchScreen: View {
       }
     }
     .task(id: text) {
-      let newText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !newText.isEmpty {
-        do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+      let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard query != term else { return }
+      if !term.isEmpty {
+        do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
       }
-      guard !Task.isCancelled, query != newText else { return }
-      if newText.isEmpty { filter.sort = browseSort } else if query.isEmpty { filter.sort = .relevance }
-      query = newText
-      filter.text = query.contains("://") ? "" : query
+      guard !Task.isCancelled else { return }
+      apply(term)
     }
   }
+
+  @ViewBuilder private var recent: some View {
+    let history = reader.settings.recentSearches(in: library)
+    if !history.isEmpty {
+      VStack(spacing: 0) {
+        HStack {
+          Text("最近搜索").font(.subheadline.bold()).foregroundStyle(Color.ink)
+          Spacer()
+          Button("清空") { reader.settings.removeSearch(in: library) }
+            .font(.subheadline).frame(minHeight: 40)
+        }
+        ScrollView(.horizontal) {
+          HStack(spacing: 8) {
+            ForEach(history, id: \.self) { word in
+              Button(word) { commit(word) }
+                .lineLimit(1).font(.subheadline.weight(.medium)).padding(.horizontal, 15)
+                .frame(minHeight: 40).background(Color.foam, in: Capsule())
+                .contextMenu {
+                  Button("删除记录", systemImage: "trash", role: .destructive) {
+                    reader.settings.removeSearch(word, in: library)
+                  }
+                }
+            }
+          }
+        }.scrollIndicators(.hidden)
+      }.padding(.horizontal, 20)
+    }
+  }
+
+  @ViewBuilder private func shared(_ link: BookLink) -> some View {
+    if link.origin == reader.site.origin {
+      NavigationLink(value: ReaderRoute.shared(link)) {
+        HStack {
+          Label("打开分享的书籍", systemImage: "book")
+          Spacer()
+          if let ms = link.atMs { Text(ListeningTime.clock(ms)).font(.caption.monospacedDigit()) }
+          Image(systemName: "chevron.right")
+        }.readerCard()
+      }.padding(20)
+    } else {
+      StatusLine("这本书来自 \(link.origin.value)，请先在对应的站点登录。").padding(20)
+    }
+  }
+
+  private func commit(_ value: String) {
+    let term = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    text = term
+    apply(term)
+    reader.settings.remember(LibrarySearch(term, in: library))
+  }
+
+  private func apply(_ term: String) {
+    if term.isEmpty { filter.sort = browseSort } else if query.isEmpty { filter.sort = .relevance }
+    query = term
+    filter.text = term.contains("://") ? "" : term
+  }
+
   private var browseSort: CatalogFilter.Sort {
     reader.rules.recentItemSort == true ? reader.settings.browseSort : .title
+  }
+}
+
+private struct LocalBookResults: View {
+  @Environment(ReaderContext.self) private var reader
+  let library: ReaderID?
+  let query: String
+
+  var body: some View {
+    let manager = reader.downloads
+    let matches = manager.localBooks(matching: query, library: library)
+    ScrollView {
+      LazyVStack(spacing: 6) {
+        if matches.isEmpty {
+          ContentUnavailableView(
+            "没有匹配的本机书目",
+            systemImage: "arrow.down.circle",
+            description: Text("仅显示已下载且许可有效的专辑。")
+          )
+          NavigationLink("管理下载", value: ReaderRoute.downloads).buttonStyle(.bordered)
+        }
+        ForEach(matches) { copy in
+          let book = copy.book
+          BookRow(
+            item: book.id,
+            title: book.title,
+            subtitle: [book.author, book.narrator].filter { !$0.isEmpty }.joined(separator: " · "),
+            cover: book.cover,
+            time: manager.positions[copy.id]?.position.bookMs,
+            duration: book.durationMs,
+            playable: reader.rules.webPlayback,
+            version: copy.id,
+            search: LibrarySearch(query, in: library)
+          )
+        }
+      }.padding(.horizontal, 18).padding(.bottom, 20)
+    }.scrollDismissesKeyboard(.interactively)
   }
 }
 
@@ -103,7 +216,7 @@ private struct EntityResults: View {
           entity: entity.id,
           kind: kind
         )
-        NavigationLink(value: ReaderRoute.catalog(entity.name, filter)) {
+        NavigationLink(value: ReaderRoute.catalog(entity.name, filter, search: LibrarySearch(query, in: library))) {
           HStack(spacing: 14) {
             Text(String(entity.name.prefix(1))).font(.headline).foregroundStyle(Color.forest)
               .frame(width: 47, height: 47)

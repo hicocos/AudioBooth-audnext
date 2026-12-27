@@ -733,3 +733,15 @@ extension Downloads {
     )
   }
 }
+
+extension Downloads {
+  func localBooks(matching query: String, library: ReaderID?) -> [OfflineBook] {
+    guard allowed else { return [] }
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    return ordered.filter { copy in
+      guard copy.valid, library == nil || copy.book.libraryId == library else { return false }
+      let book = copy.book
+      return term.isEmpty || [book.title, book.author, book.narrator].contains { $0.localizedStandardContains(term) }
+    }
+  }
+}

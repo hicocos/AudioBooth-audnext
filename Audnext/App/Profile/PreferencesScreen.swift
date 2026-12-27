@@ -115,6 +115,11 @@ struct PreferencesScreen: View {
         Text("仅在前台显示字幕并播放时保持亮屏，暂停或离开字幕页会恢复系统设置。")
       }
       Section {
+        Toggle("记住最近搜索", isOn: $settings.rememberSearches)
+      } footer: {
+        Text("在此设备上按账号、书库分别保存最近 12 条搜索。关闭后移除此账号的搜索记录。")
+      }
+      Section {
         Button("清除本机字幕副本", role: .destructive) { clearingCaptions = true }
         Button("清除封面和首页缓存") {
           Task {

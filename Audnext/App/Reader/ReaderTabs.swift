@@ -1,9 +1,9 @@
 import SwiftUI
 
 enum ReaderRoute: Hashable {
-  case book(ReaderID, version: ReaderID? = nil)
+  case book(ReaderID, version: ReaderID? = nil, search: LibrarySearch? = nil)
   case shared(BookLink)
-  case catalog(String, CatalogFilter)
+  case catalog(String, CatalogFilter, search: LibrarySearch? = nil)
   case search
   case continuing
   case albumFavorites(ReaderID, String)
@@ -165,10 +165,12 @@ private struct ReaderStack<Content: View>: View {
   @ViewBuilder
   private func destination(_ route: ReaderRoute) -> some View {
     switch route {
-    case .book(let id, let version): BookScreen(id: id, version: version)
+    case .book(let id, let version, let search):
+      BookScreen(id: id, version: version).onAppear { reader.settings.remember(search) }
     case .shared(let link):
       if link.origin == reader.site.origin { BookScreen(id: link.item, shared: link) }
-    case .catalog(let title, let filter): CatalogScreen(title: title, initial: filter)
+    case .catalog(let title, let filter, let search):
+      CatalogScreen(title: title, initial: filter).onAppear { reader.settings.remember(search) }
     case .search: SearchScreen()
     case .continuing: ContinuingScreen()
     case .lists: CollectionsList().readerPage("书单")

@@ -43,6 +43,14 @@ final class ReaderSettings {
   var captionSize: Int { didSet { store.set(captionSize, forKey: key + "captionSize") } }
   var dailyGoalMinutes: Int { didSet { store.set(dailyGoalMinutes, forKey: key + "dailyGoalMinutes") } }
 
+  private var searches: [String: [String]] { didSet { store.set(searches, forKey: key + "searches") } }
+  var rememberSearches: Bool {
+    didSet {
+      store.set(rememberSearches, forKey: key + "rememberSearches")
+      if !rememberSearches { searches = [:] }
+    }
+  }
+
   var shortcuts: [String] { didSet { store.set(shortcuts, forKey: key + "shortcuts") } }
   var library: ReaderID? { didSet { store.set(library?.description, forKey: key + "library") } }
   var browseSort: CatalogFilter.Sort { didSet { store.set(browseSort.rawValue, forKey: key + "browseSort") } }
@@ -86,6 +94,8 @@ final class ReaderSettings {
     captionSize = Self.captionSizes.contains(size) ? size : 19
     dailyGoalMinutes = Self.goals.contains(goal) ? goal : 0
     captionVersions = store.stringArray(forKey: key + "captionVersions") ?? []
+    rememberSearches = store.object(forKey: key + "rememberSearches") as? Bool ?? true
+    searches = store.dictionary(forKey: key + "searches") as? [String: [String]] ?? [:]
     shortcuts = store.stringArray(forKey: key + "shortcuts") ?? ["favorites", "lists", "marks", "history"]
     library = store.string(forKey: key + "library").flatMap(ReaderID.init)
     browseSort =
@@ -110,5 +120,41 @@ final class ReaderSettings {
     showBookTime = store.bool(forKey: key + "whole")
     privateLockScreen = store.bool(forKey: key + "privateLockScreen")
     theme = store.string(forKey: key + "theme") ?? "system"
+  }
+}
+
+struct LibrarySearch: Hashable, Sendable {
+  let library: ReaderID?
+  let text: String
+
+  init?(_ term: String, in library: ReaderID?) {
+    let value = term.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard (1...128).contains(value.count), !value.contains("://"), !value.contains("/app/"),
+      !value.lowercased().hasPrefix("www."),
+      !value.contains(where: { $0.isNewline || $0.isASCII && $0.asciiValue == 0 })
+    else { return nil }
+    self.library = library
+    text = value
+  }
+}
+
+extension ReaderSettings {
+  func recentSearches(in library: ReaderID?) -> [String] {
+    searches[library?.description ?? "*"] ?? []
+  }
+
+  func remember(_ search: LibrarySearch?) {
+    guard let search, rememberSearches else { return }
+    let key = search.library?.description ?? "*"
+    let remaining = recentSearches(in: search.library).filter {
+      $0.localizedCaseInsensitiveCompare(search.text) != .orderedSame
+    }
+    let updated = [search.text] + remaining.prefix(11)
+    if searches[key] != updated { searches[key] = updated }
+  }
+
+  func removeSearch(_ term: String? = nil, in library: ReaderID?) {
+    let key = library?.description ?? "*"
+    if let term { searches[key]?.removeAll { $0 == term } } else { searches[key] = nil }
   }
 }

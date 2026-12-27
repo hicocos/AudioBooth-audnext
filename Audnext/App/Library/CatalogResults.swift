@@ -12,7 +12,11 @@ struct CatalogResults: View {
     VStack(spacing: 2) {
       controls
       CatalogViewport(store: store, query: filter, empty: "没有符合条件的书", load: load) {
-        BookResults(books: store.items, grid: !reader.settings.showList)
+        BookResults(
+          books: store.items,
+          grid: !reader.settings.showList,
+          search: rememberSort ? LibrarySearch(filter.text, in: filter.library) : nil
+        )
         if reader.rules.bookRequests == true, reader.online, !filter.text.isEmpty,
           store.loaded, store.problem == nil, store.items.isEmpty
         {
@@ -197,6 +201,7 @@ struct BookResults: View {
   @Environment(\.dynamicTypeSize) private var type
   let books: [BookSummary]
   let grid: Bool
+  var search: LibrarySearch?
 
   var body: some View {
     if grid {
@@ -206,7 +211,7 @@ struct BookResults: View {
         spacing: 20
       ) {
         ForEach(books) { book in
-          BookTile(book: book)
+          BookTile(book: book, search: search)
             .frame(maxHeight: .infinity, alignment: .top)
         }
       }
@@ -220,7 +225,8 @@ struct BookResults: View {
           cover: book.cover,
           time: book.card?.progressMs,
           duration: book.durationMs,
-          playable: playable
+          playable: playable,
+          search: search
         )
         .contextMenu { BookActions(book: book) }
       }

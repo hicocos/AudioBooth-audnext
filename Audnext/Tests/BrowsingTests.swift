@@ -335,3 +335,30 @@ private func samples(_ count: Int) -> [BookSummary] {
   #expect(ListeningPeriod(amounts: amounts, minutes: 0, ending: now).targetDays == 0)
   #expect(ListeningJournal.sum(.max - 1, 10) == Int64.max)
 }
+
+@Test @MainActor func confirmedSearchesAreScopedAndExcludeLinks() throws {
+  let suite = ReaderID().description
+  let storage = try #require(UserDefaults(suiteName: suite))
+  defer { storage.removePersistentDomain(forName: suite) }
+  let settings = ReaderSettings(scope: "profile", store: storage)
+  let library = ReaderID()
+  for i in 1...20 { settings.remember(LibrarySearch("词条 \(i)", in: library)) }
+  let saved = settings.recentSearches(in: library)
+  #expect(saved.count == 12 && saved.first == "词条 20" && saved.last == "词条 9")
+  for text in [
+    "https://reader.example.org/app/item?q=test", "www.example.org", "  ", "多\n行", String(repeating: "词", count: 129),
+  ] {
+    #expect(LibrarySearch(text, in: nil) == nil)
+  }
+  settings.remember(LibrarySearch("  Story  ", in: nil))
+  settings.remember(LibrarySearch("story", in: nil))
+  let reopened = ReaderSettings(scope: "profile", store: storage)
+  #expect(reopened.recentSearches(in: nil) == ["story"])
+  #expect(ReaderSettings(scope: "second", store: storage).recentSearches(in: library).isEmpty)
+  reopened.removeSearch("词条 20", in: library)
+  #expect(reopened.recentSearches(in: library).first == "词条 19")
+  reopened.rememberSearches = false
+  reopened.remember(LibrarySearch("关闭后", in: nil))
+  let cold = ReaderSettings(scope: "profile", store: storage)
+  #expect(cold.recentSearches(in: library).isEmpty && cold.recentSearches(in: nil).isEmpty)
+}

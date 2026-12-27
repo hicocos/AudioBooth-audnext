@@ -34,6 +34,7 @@ struct DiscoverScreen: View {
             LibraryPicker(); SearchLink()
           } else {
             NavigationLink("本机下载", value: ReaderRoute.downloads)
+            SearchLink()
           }
         }
         if let problem { StatusLine(problem) { Task { await load(refresh: true) } } }

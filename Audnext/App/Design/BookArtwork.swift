@@ -77,9 +77,10 @@ struct BookArtwork: View {
 
 struct BookTile: View {
   let book: BookSummary
+  var search: LibrarySearch?
 
   var body: some View {
-    NavigationLink(value: ReaderRoute.book(book.id)) {
+    NavigationLink(value: ReaderRoute.book(book.id, search: search)) {
       VStack(alignment: .leading, spacing: 8) {
         BookArtwork(cover: book.cover, title: book.title, size: 360)
           .aspectRatio(0.82, contentMode: .fit)
@@ -134,10 +135,12 @@ struct BookRow: View {
   var time: Int64?
   var duration: Int64?
   var playable = false
+  var version: ReaderID?
+  var search: LibrarySearch?
 
   var body: some View {
     HStack(spacing: 10) {
-      NavigationLink(value: ReaderRoute.book(item)) {
+      NavigationLink(value: ReaderRoute.book(item, version: version, search: search)) {
         HStack(spacing: 14) {
           BookArtwork(cover: cover, title: title, radius: 10).frame(width: 61, height: 72)
           VStack(alignment: .leading, spacing: 6) {
@@ -158,8 +161,11 @@ struct BookRow: View {
         .multilineTextAlignment(.leading).contentShape(Rectangle())
       }.buttonStyle(.plain)
       if playable {
-        SymbolButton("播放 \(title)", "play.fill") { reader.play(PlayRequest(item, title: title)) }
-          .background(Color.foam, in: Circle())
+        SymbolButton("播放 \(title)", "play.fill") {
+          reader.settings.remember(search)
+          reader.play(PlayRequest(item, title: title, download: version))
+        }
+        .background(Color.foam, in: Circle())
       }
     }
     .padding(.vertical, 8)
