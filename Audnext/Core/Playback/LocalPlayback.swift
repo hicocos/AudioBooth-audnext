@@ -71,7 +71,7 @@ extension ReaderPlayer {
     positionMs = ms
     state = wantsPlayback ? .buffering : .paused
     try output.load(.file(url), at: ms - track.offsetMs, id: id)
-    updateLoopBoundary()
+    updatePlaybackBoundary()
     if wantsPlayback {
       try output.play(rate: speed)
       watchStall()

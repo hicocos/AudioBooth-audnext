@@ -58,17 +58,19 @@ extension ReaderPlayer {
     if !wantsPlayback { resume() }
   }
 
-  // Apply an exact AVPlayerItem end only on passes that need rewinding.
-  // The final pass naturally continues beyond B without reloading the item.
-  var loopBoundary: Int64? {
-    guard let loop, loop.repeats, let slice, loop.end > slice.originMs,
-      loop.end < slice.endMs, loop.end <= range.upperBound
-    else { return nil }
-    return loop.end
+  // End a chapter timer at the media clock, even in the middle of a long
+  // file while the main thread is busy. Also bound legacy HLS windows that
+  // can extend beyond a single selected track.
+  var playbackBoundary: Int64? {
+    guard let slice else { return nil }
+    var end = range.upperBound
+    if let loop, loop.repeats { end = min(end, loop.end) }
+    if case .chapter(let stop) = sleep { end = min(end, stop) }
+    return end > slice.originMs && end < slice.endMs ? end : nil
   }
 
-  func updateLoopBoundary() {
+  func updatePlaybackBoundary() {
     guard let slice, outputId != nil else { return }
-    output.limitPlayback(to: loopBoundary.map { $0 - slice.originMs })
+    output.limitPlayback(to: playbackBoundary.map { $0 - slice.originMs })
   }
 }

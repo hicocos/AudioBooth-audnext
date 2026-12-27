@@ -35,8 +35,8 @@ final class ReaderPlayer {
   private(set) var sessionPreference: PlaybackPreference = .automatic
   var skipStore: SkipStore?
   var skip: SkipSettings?
-  var sleep: SleepPlan?
-  var loop: ListeningLoop? { didSet { if oldValue != loop { updateLoopBoundary() } } }
+  var sleep: SleepPlan? { didSet { if oldValue != sleep { updatePlaybackBoundary() } } }
+  var loop: ListeningLoop? { didSet { if oldValue != loop { updatePlaybackBoundary() } } }
   var finishChapter = false
   var resumeAtChapter = false
   var wantsPlayback = false
@@ -119,7 +119,7 @@ final class ReaderPlayer {
 
   var canNext: Bool { nextPosition != nil || !queue.isEmpty }
   var nextPosition: Int64? {
-    guard current?.selection == nil, let next = timeline?.next(after: positionMs), next < range.upperBound else {
+    guard current?.selection == nil, let next = timeline?.next(after: displayedMs), next < range.upperBound else {
       return nil
     }
     return next
@@ -149,7 +149,9 @@ final class ReaderPlayer {
       publish()
       notice = "系统音频已重置，点播放可从原位置继续。"
     case .interrupt:
-      let active = wantsPlayback
+      // iOS may report the same interruption more than once. An explicit
+      // pause or disconnect still clears this flag, including while paused.
+      let active = wantsPlayback || interruptionResume
       pause()
       interruptionResume = active
     case .interruptionEnded(let shouldResume):
@@ -353,6 +355,10 @@ final class ReaderPlayer {
   }
 
   func stop() {
+    endPlayback(keepList: false)
+  }
+
+  private func endPlayback(keepList: Bool) {
     let old = retire()
     cancelSleep()
     wantsPlayback = false
@@ -366,7 +372,7 @@ final class ReaderPlayer {
     positionMs = 0
     preceding = []
     queue = []
-    forgetQueue()
+    if !keepList { forgetQueue() }
     state = .idle
     output.stop()
     replace(releasing: old) { _ in }
@@ -374,7 +380,9 @@ final class ReaderPlayer {
 
   func shutDown() async {
     let branch = syncLease?.branchId
-    stop()
+    // Closing a reader (including switching accounts) must not remove
+    // this device's saved selection. An explicit stop still clears it.
+    endPlayback(keepList: true)
     await operation?.value
     if let branch { await progress.flush(branch) }
     progress.cancel()
@@ -398,7 +406,9 @@ final class ReaderPlayer {
       // Seal and close that branch before opening exactly one replacement.
       settle()
       let point = timeline.position(at: min(positionMs, range.upperBound - 1))
+      let plan = sleep
       play(current.resuming(point), then: queue, precededBy: preceding)
+      sleep = plan
       reopenedLease = true
       stableAfter = point.bookMs + 5000
       notice = "原播放会话已结束，正在从断点恢复。"
@@ -435,11 +445,15 @@ final class ReaderPlayer {
     releaseTimer?.cancel()
     releaseTimer = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(120)) } catch { return }
-      guard let self, !wantsPlayback, activeLease != nil else { return }
-      let old = retire()
-      output.stop()
-      replace(releasing: old) { _ in }
+      self?.releasePausedSession()
     }
+  }
+
+  func releasePausedSession() {
+    guard !wantsPlayback, activeLease != nil else { return }
+    let old = retire()
+    output.stop()
+    replace(releasing: old) { _ in }
   }
 
   func resume() {
@@ -453,6 +467,11 @@ final class ReaderPlayer {
       return
     }
     guard hasSession || opening else {
+      let plan = sleep
+      let item = current.id
+      defer {
+        if self.current?.id == item, let plan { sleep = plan }
+      }
       if let pausedSeek {
         play(current.resuming(pausedSeek), then: queue, precededBy: preceding)
       } else if timeline != nil, positionMs >= range.upperBound, !queue.isEmpty {
@@ -628,7 +647,7 @@ final class ReaderPlayer {
     if current?.selection != nil {
       if let entry = preceding.last { selectEntry(entry.id) } else { seek(chapterStart(range.lowerBound)) }
     } else {
-      seek(chapterStart(timeline.previous(before: positionMs)))
+      seek(chapterStart(timeline.previous(before: displayedMs)))
     }
   }
 
@@ -676,6 +695,7 @@ final class ReaderPlayer {
       return
     }
     settle()
+    resumeAtChapter = false
     if case .chapter = sleep { cancelSleep() }
     preceding = earlier
     current = offline.map { next.onDevice($0.version) } ?? next
@@ -711,7 +731,7 @@ final class ReaderPlayer {
     waitingForConnection = false
     if repositionCurrent(at: target) { return }
     clearOutput()
-    state = .loading
+    state = wantsPlayback ? .loading : .paused
     positionMs = target
     recoveryCount = 0
     record(.seek)

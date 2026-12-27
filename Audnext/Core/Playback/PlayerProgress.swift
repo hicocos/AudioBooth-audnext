@@ -70,7 +70,7 @@ extension ReaderPlayer {
   func record(_ action: PlaybackAction, at ms: Int64? = nil, listenedMs: Int64? = nil) {
     guard let timeline, let book else { return }
     hasRecorded = true
-    if current?.selection != nil || action == .play { saveQueue() }
+    if current?.selection != nil || action == .play || resumeAtChapter { saveQueue() }
     let position = timeline.position(at: ms ?? positionMs)
     journal?.record(action, book: book, point: position, heard: listenedMs)
     var queued = false

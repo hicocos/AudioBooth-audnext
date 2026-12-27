@@ -51,7 +51,7 @@ extension ReaderPlayer {
     positionMs = ms
     state = wantsPlayback ? .buffering : .paused
     try output.load(.stream(permission), at: resource.assetTime(ms), id: id)
-    updateLoopBoundary()
+    updatePlaybackBoundary()
     if wantsPlayback {
       try output.play(rate: speed)
       watchStall()
@@ -90,7 +90,7 @@ extension ReaderPlayer {
     recoveryCount = 0
     state = wantsPlayback ? .buffering : .paused
     positionMs = target
-    updateLoopBoundary()
+    updatePlaybackBoundary()
     record(.seek)
     publish()
     if wantsPlayback {
@@ -243,7 +243,7 @@ extension ReaderPlayer {
 
   func finishSlice() {
     guard let slice, wantsPlayback else { return }
-    let end = min(loopBoundary ?? slice.endMs, range.upperBound)
+    let end = min(playbackBoundary ?? slice.endMs, range.upperBound)
     if positionMs + 2000 < end {
       // EOF while a manifest is still being produced or the network drops
       // cannot imply that the reader heard the missing tail.
@@ -427,7 +427,7 @@ extension ReaderPlayer {
     outputId = staged.id
     access = staged.access
     slice = staged.slice
-    updateLoopBoundary()
+    updatePlaybackBoundary()
     playback = staged.playback
     mode = staged.playback?.mode
     if timeline?.track(at: ms).id != forcedTrack { forcedTrack = nil }

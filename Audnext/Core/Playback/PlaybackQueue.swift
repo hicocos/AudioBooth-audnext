@@ -73,7 +73,7 @@ extension ReaderPlayer {
 
   func saveQueue() {
     guard queueFiles != nil, let current else { return }
-    if resumeAtChapter, current.selection != nil, timeline != nil, positionMs >= range.upperBound,
+    if resumeAtChapter, timeline != nil, positionMs >= range.upperBound,
       let next = queue.first
     {
       // Reopening the app should continue at the next selected episode.

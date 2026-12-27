@@ -197,6 +197,7 @@ func creationTimeoutUsesSameKeyAndBody(retryRateLimited: Bool) async throws {
   #expect(audio.info?.queueIndex == 0 && audio.info?.queueCount == 1)
   #expect(audio.info?.sequenceID != oldSequence && player.positionMs == 65_200)
   #expect(await stub.count("/api/v1/playback/sessions") == 1)
+  player.stop()
   await player.shutDown()
   #expect(try files.names(ending: SavedPlaybackQueue.file).isEmpty)
 }

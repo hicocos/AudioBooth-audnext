@@ -35,13 +35,13 @@ struct PlayerTransport: View {
         .disabled(player.timeline == nil)
       Spacer(minLength: 0)
       Button {
-        if busy { player.stop() } else { player.toggle() }
+        player.toggle()
       } label: {
         ZStack {
           Circle().fill(Color.forest)
           if busy {
             ProgressView().tint(Color.onForest).controlSize(.large)
-            Image(systemName: "stop.fill").font(.caption2).foregroundStyle(Color.onForest)
+            Image(systemName: "pause.fill").font(.caption2).foregroundStyle(Color.onForest)
           } else {
             Image(systemName: player.wantsPlayback ? "pause.fill" : "play.fill")
               .font(.system(size: compact ? 25 : 30, weight: .bold))
@@ -51,7 +51,7 @@ struct PlayerTransport: View {
         }
         .frame(width: compact ? 60 : 76, height: compact ? 60 : 76)
       }
-      .accessibilityLabel(busy ? "取消播放" : player.wantsPlayback ? "暂停" : "播放")
+      .accessibilityLabel(player.wantsPlayback ? "暂停" : "播放")
       Spacer(minLength: 0)
       transport("前进 \(seconds) 秒", "goforward.\(seconds)") { player.seek(player.positionMs + jump) }
         .disabled(player.timeline == nil)
