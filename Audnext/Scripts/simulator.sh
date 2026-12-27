@@ -14,36 +14,38 @@ case "$sim_arch" in
 esac
 xcrun simctl list devices available -j > "$work/devices.json"
 xcrun simctl list runtimes
-device="$(python3 - "$work/devices.json" <<'PY'
+# Keep the here-document out of command substitution. macOS ships Bash
+# 3.2, which can parse quotes in the embedded Python as shell syntax.
+python3 - "$work" "$(xcrun --sdk iphonesimulator --show-sdk-version)" <<'PY'
+from pathlib import Path
 import json,sys
-devices = json.load(open(sys.argv[1]))["devices"]
-phones = [d for name,group in devices.items() if ".iOS-" in name for d in group if d["name"].startswith("iPhone") and d["isAvailable"]]
+root = Path(sys.argv[1])
+sdk = ".iOS-" + sys.argv[2].replace(".", "-")
+devices = json.loads((root / "devices.json").read_text())["devices"]
+phones = [(runtime,d) for runtime,group in devices.items() if ".iOS-" in runtime
+          for d in group if d["name"].startswith("iPhone") and d["isAvailable"]]
+if not phones:
+    raise SystemExit("iOS simulator runtime unavailable")
 for name in ("iPhone 17", "iPhone 16", "iPhone 16 Pro", "iPhone 15"):
-    preferred = [p for p in phones if p["name"] == name]
+    preferred = [v for v in phones if v[1]["name"] == name]
     if preferred:
         phones = preferred
         break
-if not phones: raise SystemExit("iOS simulator runtime unavailable")
-# Prefer the runtime matching this Xcode's SDK when multiple are installed.
-preferred = [p for runtime, group in devices.items() if runtime.endswith(".iOS-26-2") for p in phones if p in group]
-chosen = (preferred or phones)[-1]
-runtime = next(key for key, group in devices.items() if chosen in group)
-print("Primary runtime", runtime, chosen["name"], file=sys.stderr)
-print(chosen["udid"])
-PY
-)"
-small="$(python3 - "$work/devices.json" <<'PY'
-import json,sys
-devices = json.load(open(sys.argv[1]))["devices"]
+runtime,primary = ([v for v in phones if v[0].endswith(sdk)] or phones)[-1]
+print("Primary runtime",runtime,primary["name"])
+(root / "primary").write_text(primary["udid"])
 choices = [(runtime,d["udid"]) for runtime,group in devices.items() if ".iOS-" in runtime for d in group
-           if d["name"].startswith("iPhone SE") and d["isAvailable"] and d["state"] == "Shutdown"]
+           if d["name"].startswith("iPhone SE") and d["isAvailable"] and d["state"] == "Shutdown"
+           and d["udid"] != primary["udid"]]
+small = ""
 if choices:
     older = [v for v in choices if ".iOS-18-" in v[0] or ".iOS-17-" in v[0]]
-    version,udid = sorted(older or choices)[-1]
-    print("Small screen runtime",version,file=sys.stderr)
-    print(udid)
+    version,small = sorted(older or choices)[-1]
+    print("Small screen runtime",version)
+(root / "small").write_text(small)
 PY
-)"
+device="$(cat "$work/primary")"
+small="$(cat "$work/small")"
 booted=false
 smallBooted=false
 if xcrun simctl boot "$device"; then booted=true; fi
