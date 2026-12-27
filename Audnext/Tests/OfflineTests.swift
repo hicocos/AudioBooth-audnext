@@ -410,6 +410,62 @@ private func authorizedBook(_ edition: Edition) throws -> OfflineBook {
   #expect(meter.bytesPerSecond == nil)
 }
 
+@Test @MainActor func transferPublishesProgressSeparatelyAndSavesThePauseCheckpoint() async throws {
+  let example = try authorizedBook(Edition())
+  let release = AsyncStream<Void>.makeStream()
+  defer { release.continuation.finish() }
+  let stub = Stub { request, count in
+    let path = request.url?.path ?? ""
+    if request.httpMethod == "DELETE" { return Response(204) }
+    if path.hasSuffix("/download") { return Response(200, data: try Wire.encode(example.manifest)) }
+    if path.hasSuffix("/\(example.book.id)") { return Response(200, data: try Wire.encode(example.book)) }
+    let index = try #require(example.manifest.files.firstIndex { $0.url == path })
+    if index == 1 && count == 2 { for await _ in release.stream { break } }
+    let file = example.manifest.files[index]
+    return Response(206, data: Data([UInt8(index + 1)]), etag: file.etag, contentRange: "bytes 0-0/1")
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  var copy = example
+  copy.status = .incomplete
+  copy.downloaded = 0
+  try files.save(copy, as: copy.file)
+  func open() throws -> Downloads {
+    try Downloads(
+      api: api,
+      files: files,
+      sessions: PlaybackSessions(api: api, files: files),
+      progress: ProgressQueue(api: api, files: files)
+    )
+  }
+  let manager = try open()
+  // The app was stopped between the first file rename and the checkpoint.
+  try await manager.audio.transfer(example.manifest, api: api) { _ in }
+  let second = try await manager.audio.verifiedURL(example.manifest.files[1], version: copy.id)
+  try FileManager.default.removeItem(at: second)
+  manager.resume(copy.id)
+  for _ in 0..<400 {
+    if await stub.count(example.manifest.files[1].url) == 2 { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(manager.active == copy.id && manager.displayedBytes(copy) == 1)
+  #expect(manager.books[copy.id]?.downloaded == 0)
+  let other = try authorizedBook(Edition())
+  #expect(manager.displayedBytes(other) == other.total)
+  manager.pause(copy.id)
+  release.continuation.yield()
+  await manager.shutdown()
+  #expect(manager.active == nil && manager.transferBytes == nil)
+  let restarted = try open()
+  restarted.connectivity(false, permitsDownloads: true)
+  let checkpoint = try #require(restarted.books[copy.id])
+  #expect(checkpoint.status == .incomplete && checkpoint.downloaded == 1 && restarted.waiting.isEmpty)
+  #expect(restarted.displayedBytes(checkpoint) == 1)
+}
+
 @Test @MainActor func queueOrderAndUserPausesSurviveAccountSwitch() async throws {
   let stub = Stub { _, _ in throw ReaderError.network }
   let api = try Fixture.client(stub)

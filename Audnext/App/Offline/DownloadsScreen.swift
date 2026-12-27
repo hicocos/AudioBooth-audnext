@@ -97,7 +97,7 @@ struct DownloadsScreen: View {
           }
         } header: {
           HStack {
-            Text("\(books.count) 本 · " + bytes(books.downloadedBytes))
+            DownloadTotal(books, active: downloads.active)
             Spacer()
             Menu {
               sorting
@@ -175,6 +175,24 @@ struct DownloadsScreen: View {
 
 }
 
+private struct DownloadTotal: View {
+  @Environment(ReaderContext.self) private var reader
+  private let count: Int
+  private let stored: Int64
+  private let current: OfflineBook?
+
+  init(_ books: [OfflineBook], active: ReaderID?) {
+    count = books.count
+    current = books.first { $0.id == active }
+    stored = books.lazy.filter { $0.id != active }.downloadedBytes
+  }
+
+  var body: some View {
+    let live = current.map { reader.downloads.displayedBytes($0) } ?? 0
+    Text("\(count) 本 · " + bytes(stored + min(Int64.max - stored, live)))
+  }
+}
+
 private struct DownloadRow: View {
   @Environment(ReaderContext.self) private var reader
   let copy: OfflineBook
@@ -185,13 +203,14 @@ private struct DownloadRow: View {
   private var playable: Bool { copy.valid && downloads.allowed }
 
   var body: some View {
+    let downloaded = downloads.displayedBytes(copy)
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 12) {
         BookArtwork(cover: copy.book.cover, title: copy.book.title, size: 240, radius: 10).frame(width: 60, height: 73)
         VStack(alignment: .leading, spacing: 6) {
           Text(copy.book.title).font(.headline).foregroundStyle(Color.ink).lineLimit(2)
           Text(downloads.state(copy)).font(.caption.bold()).foregroundStyle(playable ? Color.forest : Color.muted)
-          Text("\(bytes(copy.downloaded)) / \(bytes(copy.total))").font(.caption.monospacedDigit()).foregroundStyle(
+          Text("\(bytes(downloaded)) / \(bytes(copy.total))").font(.caption.monospacedDigit()).foregroundStyle(
             Color.muted
           )
         }
@@ -199,19 +218,19 @@ private struct DownloadRow: View {
         action
       }
       if !playable || active {
-        ProgressView(value: copy.fraction)
+        ProgressView(value: ListeningTime.fraction(downloaded, of: copy.total))
         HStack {
           if let slot = downloads.waiting.firstIndex(of: copy.id), downloads.active != copy.id {
             Text("等待队列 · 第 \(slot + 1) 位")
           } else if downloads.active == copy.id, let speed = downloads.bytesPerSecond, speed > 0 {
             Text(bytes(speed) + "/秒")
-            if copy.total > copy.downloaded {
-              let remaining = min(604_800, (copy.total - copy.downloaded) / speed)
+            if copy.total > downloaded {
+              let remaining = min(604_800, (copy.total - downloaded) / speed)
               if remaining > 0 && remaining < 604_800 { Text("约剩 " + ListeningTime.duration(remaining * 1000)) }
             }
           }
           Spacer()
-          Text(ListeningTime.percent(copy.downloaded, of: copy.total))
+          Text(ListeningTime.percent(downloaded, of: copy.total))
         }
         .font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
       }

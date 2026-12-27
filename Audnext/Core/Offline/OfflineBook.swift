@@ -24,7 +24,6 @@ struct OfflineBook: Identifiable, Codable, Sendable {
     status == .ready && downloaded == total && total > 0 && book.permissions.download && book.canPlay
       && expires > Date() && checkedAt.timeIntervalSinceNow < 300
   }
-  var fraction: Double { ListeningTime.fraction(downloaded, of: total) }
 
   func needsCheck(now: Date = Date()) -> Bool {
     status == .ready && (!valid || expires.timeIntervalSince(now) <= 3 * 86_400)

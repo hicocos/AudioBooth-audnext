@@ -15,6 +15,7 @@ final class Downloads {
   private(set) var positions: [ReaderID: LocalResume] = [:]
   private(set) var active: ReaderID?
   private(set) var transferTrack: Int?
+  private(set) var transferBytes: Int64?
   private(set) var bytesPerSecond: Int64?
   @ObservationIgnored private var meter = TransferMeter()
   private(set) var waiting: [ReaderID] = []
@@ -73,6 +74,14 @@ final class Downloads {
   }
 
   var ordered: [OfflineBook] { ordered(by: .recent) }
+
+  /// Only the active row and total observe live byte counts. Publishing an
+  /// entire inventory mutation twice a second would also invalidate search,
+  /// sorting, the shelf and every visible download permission indicator.
+  func displayedBytes(_ copy: OfflineBook) -> Int64 {
+    guard active == copy.id, let transferBytes else { return copy.downloaded }
+    return min(copy.total, max(0, transferBytes))
+  }
 
   func ordered(by sort: DownloadSort) -> [OfflineBook] {
     let order = Dictionary(waiting.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
@@ -182,6 +191,7 @@ final class Downloads {
       await transfer(version)
       active = nil
       transferTrack = nil
+      transferBytes = nil
       bytesPerSecond = nil
       worker = nil
       if books[version]?.status == .ready { waiting.removeAll { $0 == version } }
@@ -300,14 +310,16 @@ final class Downloads {
           guard let self, active == version, meter.sample(received) else { return }
           transferTrack = received.track
           bytesPerSecond = meter.bytesPerSecond
-          books[version]?.downloaded = received.bytes
+          transferBytes = received.bytes
         }
       } catch {
         if let sample = meter.last { books[version]?.downloaded = sample.bytes }
+        transferBytes = nil
         try? await releasePrevious()
         throw error
       }
       books[version]?.downloaded = copy.total
+      transferBytes = nil
       bytesPerSecond = nil
       try? await releasePrevious()
       try Task.checkCancellation()
