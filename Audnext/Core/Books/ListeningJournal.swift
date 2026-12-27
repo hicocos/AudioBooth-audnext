@@ -186,3 +186,28 @@ private struct JournalSnapshot: Sendable {
     } catch { damaged = true }
   }
 }
+
+/// Keep summaries and calendar intensity on the same 30 calendar days.
+/// Audio position and wall time spent listening are deliberately separate.
+struct ListeningPeriod: Sendable {
+  let dates: [Date]
+  let values: [Int64]
+  let goal: Int64
+  var today: Int64 { values.last ?? 0 }
+  var total: Int64 { values.reduce(0, ListeningJournal.sum) }
+  var maximum: Int64 { max(1, values.max() ?? 0) }
+  var activeDays: Int { values.filter { $0 > 0 }.count }
+  var targetDays: Int { goal > 0 ? values.filter { $0 >= goal }.count : 0 }
+
+  init(amounts: [String: Int64], minutes: Int, ending date: Date = Date()) {
+    let calendar = Calendar(identifier: .gregorian)
+    let end = calendar.startOfDay(for: date)
+    dates = (-29...0).compactMap { calendar.date(byAdding: .day, value: $0, to: end) }
+    values = dates.map { max(0, amounts[ListeningJournal.key($0), default: 0]) }
+    goal = Int64(max(0, min(minutes, 1_440))) * 60_000
+  }
+}
+
+extension Array where Element == DayReading {
+  var listenedMs: Int64 { reduce(0) { ListeningJournal.sum($0, $1.heard) } }
+}

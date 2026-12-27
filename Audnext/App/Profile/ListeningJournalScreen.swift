@@ -8,9 +8,10 @@ struct ListeningJournalScreen: View {
   @State private var samples: [String: Int64] = [:]
   @State private var problem: String?
   @State private var loading = false
+  @State private var request = ReaderID()
 
   private var amounts: [String: Int64] {
-    synced ? samples : reader.journal.days.mapValues { $0.reduce(Int64(0)) { $0 + $1.heard } }
+    synced ? samples : reader.journal.days.mapValues(\.listenedMs)
   }
 
   private var matches: [String: [DayReading]] {
@@ -43,6 +44,9 @@ struct ListeningJournalScreen: View {
     .searchable(text: $query, prompt: "搜索本机书名或章节")
     .task { await reader.journal.prepare() }
     .task(id: synced) { if synced { await load() } }
+    .refreshable {
+      if synced { await load() } else { reader.player.checkpoint() }
+    }
   }
 
   private var calendarSection: some View {
@@ -57,11 +61,12 @@ struct ListeningJournalScreen: View {
           }.pickerStyle(.segmented).frame(maxWidth: 180)
         }
         if synced, let problem {
-          StatusLine(problem) { Task { await load() } }
-        } else if synced && loading {
-          ProgressView().frame(maxWidth: .infinity, minHeight: 160)
-        } else {
+          StatusLine(samples.isEmpty ? problem : "更新失败，暂时显示上次读取的足迹。") { Task { await load() } }
+        }
+        if !synced || !samples.isEmpty {
           FootprintCalendar(amounts: amounts, selected: $selected)
+        } else if loading {
+          ProgressView().frame(maxWidth: .infinity, minHeight: 160)
         }
         Text(synced ? "已同步时长包含其他设备。下方仅列出本机收听的书籍。" : "按本机实际收听时间统计。拖动进度和快进不计入时长。")
           .font(.caption).foregroundStyle(Color.muted)
@@ -107,15 +112,20 @@ struct ListeningJournalScreen: View {
   }
 
   private func load() async {
-    guard !loading else { return }
+    let token = ReaderID()
+    request = token
     problem = nil
     loading = true
-    defer { loading = false }
+    defer { if token == request { loading = false } }
     do {
       let result = try await reader.api.listening(days: 30)
-      guard !Task.isCancelled else { return }
+      guard token == request && !Task.isCancelled else { return }
       samples = try result.byDate()
-    } catch { if !Task.isCancelled { problem = ReaderError.message(error) } }
+    } catch {
+      guard token == request && !Task.isCancelled else { return }
+      if (error as? ReaderError)?.removesPreview == true { samples = [:] }
+      problem = ReaderError.message(error)
+    }
   }
 }
 
@@ -140,31 +150,52 @@ private struct JournalRemoveButton: View {
 private struct FootprintCalendar: View {
   let amounts: [String: Int64]
   @Binding var selected: String?
-  private var dates: [Date] {
-    let calendar = Calendar(identifier: .gregorian)
-    let day = calendar.startOfDay(for: Date())
-    return (-29...0).compactMap { calendar.date(byAdding: .day, value: $0, to: day) }
-  }
+  @Environment(\.dynamicTypeSize) private var type
+  @Environment(ReaderContext.self) private var reader
 
   var body: some View {
-    let dates = dates
+    @Bindable var settings = reader.settings
+    let goal = settings.dailyGoalMinutes
+    let period = ListeningPeriod(amounts: amounts, minutes: goal)
+    let dates = period.dates
     let calendar = Calendar(identifier: .gregorian)
     let leading = (calendar.component(.weekday, from: dates.first ?? Date()) + 5) % 7
-    let total = dates.reduce(Int64(0)) { $0 + amounts[ListeningJournal.key($1), default: 0] }
-    let maximum = max(1, amounts.values.max() ?? 0)
+    let maximum = period.maximum
     VStack(alignment: .leading, spacing: 12) {
-      Text("\(selected ?? "累计") · \(ListeningTime.clock(selected.map { amounts[$0, default: 0] } ?? total))")
+      HStack(spacing: 14) {
+        GoalRing(heard: period.today, minutes: goal)
+        VStack(alignment: .leading, spacing: 5) {
+          Text("今天 " + ListeningTime.clock(period.today)).font(.headline.monospacedDigit())
+          if goal > 0 {
+            Text(goalHint(heard: period.today, minutes: goal)).font(.caption).foregroundStyle(Color.muted)
+          }
+          Picker("每日目标", selection: $settings.dailyGoalMinutes) {
+            ForEach(ReaderSettings.goals, id: \.self) { value in
+              Text(value == 0 ? "设置每日目标" : "每日 \(value) 分钟").tag(value)
+            }
+          }.pickerStyle(.menu).labelsHidden().accessibilityLabel("每日收听目标")
+        }
+        Spacer(minLength: 0)
+      }.padding(.horizontal, 4)
+      Divider()
+      Text("\(selected ?? "累计") · " + ListeningTime.clock(selected.map { amounts[$0, default: 0] } ?? period.total))
         .font(.title3.bold().monospacedDigit()).foregroundStyle(Color.forest)
+      Text(
+        "收听 \(period.activeDays) 天" + (goal > 0 ? " · 达标 \(period.targetDays) 天" : "")
+          + " · 日均 " + ListeningTime.clock(period.total / 30)
+      )
+      .font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
       LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 6) {
         ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) {
           Text($0).font(.caption).foregroundStyle(Color.muted)
         }
-        ForEach(0..<leading, id: \.self) { _ in Color.clear.frame(height: 30) }
+        ForEach(0..<leading, id: \.self) { _ in Color.clear.frame(height: type.isAccessibilitySize ? 44 : 32) }
         ForEach(dates, id: \.self) { date in
           let key = ListeningJournal.key(date)
           let day = calendar.component(.day, from: date)
           let ms = amounts[key, default: 0]
           let intensity = ListeningTime.fraction(ms, of: maximum)
+          let reached = goal > 0 && ms >= period.goal
           Button {
             selected = selected == key ? nil : key
           } label: {
@@ -178,7 +209,12 @@ private struct FootprintCalendar: View {
                 in: RoundedRectangle(cornerRadius: 8)
               )
           }.buttonStyle(.plain)
-            .accessibilityLabel(key).accessibilityValue(ListeningTime.clock(ms))
+            .overlay(alignment: .topTrailing) {
+              if reached {
+                Circle().fill(Color.rust).frame(width: 6, height: 6).padding(2).accessibilityHidden(true)
+              }
+            }
+            .accessibilityLabel(key).accessibilityValue(ListeningTime.clock(ms) + (reached ? "，目标已达成" : ""))
             .accessibilityAddTraits(selected == key ? .isSelected : [])
         }
       }
@@ -204,5 +240,52 @@ struct JournalPlayButton: View {
     }
     .buttonStyle(.borderless)
     .disabled(!reader.rules.webPlayback || (!reader.online && !available))
+  }
+}
+
+struct DailyListeningCard: View {
+  @Environment(ReaderContext.self) private var reader
+
+  var body: some View {
+    TimelineView(.everyMinute) { moment in
+      let key = ListeningJournal.key(moment.date)
+      let amount = reader.journal.days[key]?.listenedMs ?? 0
+      let goal = reader.settings.dailyGoalMinutes
+      NavigationLink(value: ReaderRoute.localHistory) {
+        HStack(spacing: 12) {
+          GoalRing(heard: amount, minutes: goal)
+          VStack(alignment: .leading, spacing: 5) {
+            Text("今日收听 · 本机").font(.caption.weight(.medium)).foregroundStyle(Color.muted)
+            Text(ListeningTime.clock(amount)).font(.title3.bold().monospacedDigit()).foregroundStyle(Color.ink)
+            Text(goalHint(heard: amount, minutes: goal)).font(.caption).foregroundStyle(Color.muted)
+          }
+          Spacer(minLength: 2)
+          Image(systemName: "chevron.right").font(.caption.weight(.medium)).foregroundStyle(Color.muted)
+        }.multilineTextAlignment(.leading).contentShape(Rectangle()).readerCard(inset: 16)
+      }.buttonStyle(.plain).task(id: key) { reader.journal.loadToday(moment.date) }
+    }
+  }
+}
+
+private func goalHint(heard: Int64, minutes: Int) -> String {
+  guard minutes > 0 else { return "查看足迹与每日目标" }
+  let remaining = Int64(minutes) * 60_000 - heard
+  if remaining <= 0 { return "已完成今天的 \(minutes) 分钟目标" }
+  return "距 \(minutes) 分钟目标还差 " + ListeningTime.clock(remaining)
+}
+
+private struct GoalRing: View {
+  let heard: Int64
+  let minutes: Int
+  var body: some View {
+    let fraction = ListeningTime.fraction(heard, of: Int64(minutes) * 60_000)
+    ZStack {
+      Circle().stroke(Color.foam, lineWidth: 5)
+      Circle().trim(from: 0, to: fraction)
+        .stroke(Color.forest, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+        .rotationEffect(.degrees(-90))
+      Image(systemName: fraction == 1 ? "checkmark" : "headphones").font(.title3.weight(.semibold))
+        .foregroundStyle(Color.forest)
+    }.frame(width: 47, height: 47).accessibilityHidden(true)
   }
 }

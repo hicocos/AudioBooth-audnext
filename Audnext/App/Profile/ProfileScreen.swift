@@ -17,6 +17,7 @@ struct ProfileScreen: View {
           }.accessibilityLabel("播放与外观设置")
         }
         profile
+        DailyListeningCard()
         VStack(spacing: 0) {
           row("本机下载", icon: "arrow.down.circle", route: .downloads, value: "\(reader.downloads.books.count) 本")
           Divider()

@@ -320,3 +320,18 @@ private func samples(_ count: Int) -> [BookSummary] {
   #expect(matches.tracks.map(\.ordinal) == [2, 3, 4])
   #expect(matches.ids == Set([tracks[1].id, tracks[3].id]))
 }
+
+@Test func dailyGoalsOnlyCountTheCurrentWindow() throws {
+  let calendar = Calendar(identifier: .gregorian)
+  let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 1, day: 3, hour: 13)))
+  let amounts: [String: Int64] = [
+    "2025-12-04": 45_000_000, "2025-12-05": 900_000, "2025-12-31": 120_000,
+    "2026-01-01": -1, "2026-01-02": 1_234_000, "2026-01-03": 600_000, "2026-01-04": 40_000_000,
+  ]
+  let active = ListeningPeriod(amounts: amounts, minutes: 15, ending: now)
+  #expect(active.dates.count == 30 && active.today == 600_000)
+  #expect(active.activeDays == 4 && active.targetDays == 2)
+  #expect(active.maximum == 1_234_000 && active.total == 2_854_000)
+  #expect(ListeningPeriod(amounts: amounts, minutes: 0, ending: now).targetDays == 0)
+  #expect(ListeningJournal.sum(.max - 1, 10) == Int64.max)
+}
