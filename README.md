@@ -1,4 +1,4 @@
-# Audnext for iPhone
+# Audnext
 
 面向 iOS 17 及以上系统的原生有声书客户端。使用 Audnext 站点账号登录，在 iPhone、网页、Android 和桌面端之间接着听。
 

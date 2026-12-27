@@ -27,11 +27,13 @@ actor AudioFiles {
   }
 
   private func length(_ url: URL) throws -> Int64 {
-    let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-    guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize else {
-      throw ReaderError.storage
-    }
-    return Int64(size)
+    // Darwin URLs can cache the pre-write fileSize. A transfer and its
+    // verification reuse this path, so read attributes afresh on each check.
+    let attributes = try manager.attributesOfItem(atPath: url.path)
+    guard attributes[.type] as? FileAttributeType == .typeRegular,
+      let size = attributes[.size] as? NSNumber, size.int64Value >= 0
+    else { throw ReaderError.storage }
+    return size.int64Value
   }
 
   private func verify(_ url: URL, entry: DownloadFile) throws -> Bool {

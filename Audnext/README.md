@@ -1,4 +1,4 @@
-# Audnext for iPhone
+# Audnext
 
 原生 SwiftUI 客户端，目标为 iOS 17 及以上。主工程使用 Swift 6。双击源码根目录里的 **Audnext.xcworkspace**，选择 **Audnext** 方案。iPhone 目标只依赖 Apple 系统框架。
 
