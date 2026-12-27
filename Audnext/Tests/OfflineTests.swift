@@ -452,7 +452,19 @@ func authorizedBook(_ edition: Edition) throws -> OfflineBook {
     try await Task.sleep(for: .milliseconds(5))
   }
   #expect(manager.active == copy.id && manager.displayedBytes(copy) == 1)
-  #expect(manager.books[copy.id]?.downloaded == 0)
+  let live = try #require(manager.books[copy.id])
+  #expect(live.downloaded == 1 && live.valid && live.selection?.ready == [1])
+  let persisted: OfflineBook? = try files.load(copy.file)
+  #expect(persisted?.downloaded == 0 && persisted?.selection == nil)
+  let cursor = try Data(contentsOf: files.folder.appendingPathComponent(live.checkpointFile))
+  #expect(cursor.count < 256)
+  let cold = try open()
+  let available = try #require(cold.books[copy.id])
+  #expect(available.valid && available.selection?.ready == [1] && available.downloaded == 1)
+  _ = try await cold.file(copy.id, track: copy.manifest.timeline.tracks[0])
+  await #expect(throws: ReaderError.missingTrack) {
+    try await cold.file(copy.id, track: copy.manifest.timeline.tracks[1])
+  }
   let other = try authorizedBook(Edition())
   #expect(manager.displayedBytes(other) == other.total)
   manager.pause(copy.id)
@@ -464,6 +476,8 @@ func authorizedBook(_ edition: Edition) throws -> OfflineBook {
   let checkpoint = try #require(restarted.books[copy.id])
   #expect(checkpoint.status == .incomplete && checkpoint.downloaded == 1 && restarted.waiting.isEmpty)
   #expect(restarted.displayedBytes(checkpoint) == 1)
+  #expect(checkpoint.transferId == nil && checkpoint.valid)
+  #expect(!FileManager.default.fileExists(atPath: files.folder.appendingPathComponent(live.checkpointFile).path))
 }
 
 @Test @MainActor func queueOrderAndUserPausesSurviveAccountSwitch() async throws {

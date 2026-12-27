@@ -14,6 +14,7 @@ struct OfflineBook: Identifiable, Codable, Sendable {
   var skip: SkipSettings?
   var addedAt: Date?
   var selection: DownloadSelection?
+  var transferId: ReaderID?
   var added: Date { addedAt ?? checkedAt }
   var id: ReaderID { manifest.mediaVersionId }
   var file: String { id.description + Self.suffix }

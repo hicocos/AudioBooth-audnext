@@ -169,6 +169,7 @@ actor AudioFiles {
     let networkBytes: Int64
     let track: Int
     var verified = false
+    var replacing = false
   }
 
   func transfer(
@@ -197,6 +198,10 @@ actor AudioFiles {
       let destination = try url(entry, version: version)
       let partial = try url(entry, version: version, partial: true)
       if try !verify(destination, entry: entry) {
+        if selection?.ready.contains(index + 1) == true {
+          await report(Sample(bytes: completed, networkBytes: 0, track: index + 1, replacing: true))
+          try Task.checkCancellation()
+        }
         if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
         try await download(
           entry,

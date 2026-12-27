@@ -64,6 +64,7 @@ extension ReaderPlayer {
       let list = try live.selectedQueue(entry.resuming(saved.position), local: nil)
       current = list.current
       replaceFollowing(list.following, after: list.current, precededBy: list.preceding ?? [])
+      growingSelection = sequenceID
     } else {
       current = entry.onDevice(version)
     }
@@ -81,6 +82,36 @@ extension ReaderPlayer {
       if start != positionMs { positionMs = start; record(.seek) }
     }
     try await loadFile(saved, at: positionMs)
+  }
+
+  /// A direct "play downloaded" can begin while the batch is still
+  /// running. Fill a gap before the next item, an empty tail or the final
+  /// batch, without rebuilding a thousand-item list on every promotion.
+  /// Explicit queues and user edits always own their ordering.
+  func refreshDownloadedQueue(_ version: ReaderID, added: Int? = nil) {
+    guard growingSelection == sequenceID, let current, current.download == version,
+      offline?.version == version, let track = current.selection?.track, let downloads,
+      downloads.allowed, let copy = downloads.books[version], copy.valid, copy.includes(track),
+      let plan = copy.selection
+    else { return }
+    if let added, let next = queue.first?.selection?.track,
+      added <= track.ordinal || added >= next.ordinal, plan.ready.count < plan.requested.count
+    {
+      return
+    }
+    let following = plan.ready.lazy.filter { $0 > track.ordinal }.sorted().map { ordinal in
+      let source = copy.manifest.timeline.tracks[ordinal - 1]
+      return PlayRequest(
+        current.itemId,
+        title: current.title,
+        selection: TrackSelection(version: version, track: source),
+        download: version
+      )
+    }
+    guard following != queue else { return }
+    replaceFollowing(following, after: current, precededBy: preceding)
+    growingSelection = sequenceID
+    publish()
   }
 
   func loadFile(_ saved: OfflineStart, at ms: Int64) async throws {

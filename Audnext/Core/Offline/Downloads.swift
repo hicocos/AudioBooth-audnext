@@ -6,6 +6,7 @@ import Observation
 @MainActor @Observable
 final class Downloads {
   var journal: ListeningJournal?
+  @ObservationIgnored var promoted: (@MainActor (ReaderID, Int) -> Void)?
   let api: ReaderAPI
   let files: DeviceFiles
   let audio: AudioFiles
@@ -19,7 +20,6 @@ final class Downloads {
   private(set) var transferBytes: Int64?
   private(set) var bytesPerSecond: Int64?
   @ObservationIgnored private var meter = TransferMeter()
-  @ObservationIgnored private var verified = Set<Int>()
   private(set) var waiting: [ReaderID] = [] { didSet { orderCache.removeAll() } }
   private(set) var problems: [ReaderID: String] = [:]
   private(set) var busy: Set<ReaderID> = []
@@ -316,9 +316,37 @@ final class Downloads {
     try files.remove(saved.resumeFile)
     try files.remove(saved.coverFile)
     try files.remove(saved.marksFile)
+    try? files.remove(saved.checkpointFile)
     books[version] = nil
     positions[version] = nil
     problems[version] = nil
+  }
+
+  private func trackChanged(_ sample: AudioFiles.Sample, in original: OfflineBook) {
+    guard let transfer = original.transferId, var live = books[original.id], live.transferId == transfer,
+      live.status == .incomplete
+    else { return }
+    let wasReady = original.selection?.ready.contains(sample.track) == true
+    do {
+      if sample.replacing, wasReady {
+        // A previously completed file no longer verified. Do not expose it
+        // as playable while it is being replaced or after cancellation.
+        live.selection?.ready.remove(sample.track)
+        live.downloaded = max(0, live.downloaded - live.manifest.files[sample.track - 1].lengthBytes)
+        books[live.id] = live
+        try store(live)
+      } else if sample.verified, live.selection?.ready.contains(sample.track) != true {
+        try live.promote(sample.track, bytes: sample.bytes)
+        books[live.id] = live
+        promoted?(live.id, sample.track)
+        if wasReady {
+          try store(live)
+        } else {
+          let marker = DownloadCheckpoint(transfer: transfer, through: sample.track, bytes: sample.bytes)
+          try files.save(marker, as: live.checkpointFile)
+        }
+      }
+    } catch { damaged = true }
   }
 
   private func transfer(_ version: ReaderID) async {
@@ -332,18 +360,16 @@ final class Downloads {
         }
         return
       }
-      let copy = try await authorizedCopy(version)
+      let copy = try await authorizedCopy(version, beginningTransfer: true)
       // The server reserves download capacity on the first media request.
       // Save the version before it can grant a range, including after a crash.
       try files.save(version, as: releaseFile)
       meter = TransferMeter()
-      verified = []
-      defer { verified.removeAll() }
       do {
         try await audio.transfer(copy.manifest, api: api, wifiOnly: wifiOnly, selection: copy.selection) {
           [weak self] received in
           guard let self, active == version else { return }
-          if received.verified, copy.selection != nil { verified.insert(received.track) }
+          if received.verified || received.replacing { trackChanged(received, in: copy) }
           guard meter.sample(received) else { return }
           transferTrack = received.track
           bytesPerSecond = meter.bytesPerSecond
@@ -354,9 +380,7 @@ final class Downloads {
         // playable. A .part file never becomes an eligible track.
         if var saved = books[version], saved.status == .incomplete || saved.status == .damaged {
           if let selection = saved.selection {
-            let ready = selection.ready.union(verified)
-            if let minimum = try? DownloadSelection.size(ready, in: saved.manifest) {
-              saved.selection?.ready = ready
+            if let minimum = try? DownloadSelection.size(selection.ready, in: saved.manifest) {
               saved.downloaded = max(minimum, meter.last?.bytes ?? saved.downloaded)
             }
           } else if let sample = meter.last {
@@ -376,11 +400,18 @@ final class Downloads {
       guard var ready = books[version], ready.status == .incomplete || ready.status == .damaged else { return }
       ready.finishTransfer()
       try store(ready)
+      try? files.remove(ready.checkpointFile)
       await cacheCompanions(ready)
       try Task.checkCancellation()
       try await prepareSync(version)
     } catch {
-      if let copy = books[version] { try? store(copy) }
+      if var copy = books[version] {
+        copy.transferId = nil
+        do {
+          try store(copy)
+          try? files.remove(copy.checkpointFile)
+        } catch { damaged = true }
+      }
       if !Task.isCancelled {
         flag(error, version: version)
         if books[version]?.status == .ready {
@@ -505,7 +536,7 @@ final class Downloads {
   /// Only a network outage may fall back to an existing, unexpired grant.
   /// A denial or edition change must survive a subsequent offline launch.
   @discardableResult
-  private func authorizedCopy(_ version: ReaderID) async throws -> OfflineBook {
+  private func authorizedCopy(_ version: ReaderID, beginningTransfer: Bool = false) async throws -> OfflineBook {
     guard let original = books[version] else { throw ReaderError.unavailable }
     let token = invalidations[version]
     do {
@@ -520,6 +551,9 @@ final class Downloads {
       copy.manifest = grant
       copy.addedAt = copy.added
       copy.checkedAt = Date()
+      if beginningTransfer {
+        copy.transferId = copy.status == .incomplete && copy.manifest.files.count > 1 ? ReaderID() : nil
+      }
       if copy.status == .revoked || copy.status == .changed {
         let complete = copy.selection.map { $0.ready == $0.requested } ?? true
         copy.status = complete && copy.downloaded == copy.targetBytes ? .ready : .incomplete
@@ -920,8 +954,13 @@ struct DownloadInventory: Sendable {
     do { playback = .success(try SavedPlaybackQueue.read(from: files)) } catch { playback = .failure(.storage) }
     for name in try files.names(ending: OfflineBook.suffix) {
       do {
-        guard let saved: OfflineBook = try files.load(name), saved.file == name else { throw ReaderError.storage }
+        guard var saved: OfflineBook = try files.load(name), saved.file == name else { throw ReaderError.storage }
         try saved.validate(device: identity.deviceId)
+        if saved.transferId != nil && saved.status == .incomplete {
+          do {
+            if let cursor: DownloadCheckpoint = try files.load(saved.checkpointFile) { try saved.restore(cursor) }
+          } catch { damaged = true }
+        }
         books[saved.id] = saved
         if let point: LocalResume = try files.load(saved.resumeFile), saved.manifest.timeline.contains(point.position) {
           positions[saved.id] = point

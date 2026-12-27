@@ -460,3 +460,108 @@ import Testing
   copy.status = .revoked
   #expect(LocalListOrder(list).licensed([copy]) == nil)
 }
+
+@Test(arguments: ["continuous", "explicit", "edited"])
+@MainActor func playCompletedFilesWhileTheRemainingDownloadIsInFlight(mode: String) async throws {
+  let edition = Edition()
+  let copy = try authorizedBook(edition)
+  let gate = AsyncStream<Void>.makeStream()
+  defer { gate.continuation.finish() }
+  let stub = Stub { request, _ in
+    let path = request.url?.path ?? ""
+    if request.httpMethod == "DELETE" { return Response(204) }
+    if path.hasSuffix("/download") { return Response(200, data: try Wire.encode(copy.manifest)) }
+    if path.hasSuffix("/\(edition.item)") { return Response(200, data: try Wire.encode(copy.book)) }
+    if path.hasSuffix("/progress") {
+      return Response(200, data: try Wire.encode(ReadingProgress(itemId: edition.item, revision: 0, position: nil)))
+    }
+    if path.hasSuffix("/sessions") { return Response(201, data: edition.playback()) }
+    if path.hasSuffix("/close") { return Response(200, data: Data(edition.lease("closed").utf8)) }
+    if path.hasSuffix("/sync/batches") { return try Edition.receipt(#require(request.httpBody)) }
+    guard let index = copy.manifest.files.firstIndex(where: { $0.url == path }) else { return Response(404) }
+    if index == 1 { for await _ in gate.stream { break } }
+    return Response(
+      206,
+      data: Data([UInt8(index + 1)]),
+      etag: copy.manifest.files[index].etag,
+      contentRange: "bytes 0-0/1"
+    )
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  let downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+  let output = OutputStub()
+  let player = ReaderPlayer(api: api, sessions: sessions, progress: progress, output: output, downloads: downloads)
+  player.restoreQueue(from: files)
+  try await downloads.enqueue(copy.book)
+  for _ in 0..<500 {
+    if await stub.count(copy.manifest.files[1].url) == 1 { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  let live = try #require(downloads.books[copy.id])
+  try #require(live.valid && live.selection?.ready == [1])
+  #expect(downloads.active == copy.id)
+  let entry = PlayRequest(copy.book.id, title: copy.book.title, download: copy.id)
+  let alternative = PlayRequest(ReaderID(), title: "不同的专辑")
+  if mode == "explicit" {
+    let track = try #require(try downloads.queueEntries(for: entry).first)
+    player.play(track, then: [])
+  } else {
+    player.play(entry)
+  }
+  await player.operation?.value
+  #expect(player.current?.selection?.track.ordinal == 1 && player.state == .playing && player.queue.isEmpty)
+  output.tick(12_345)
+  if mode == "edited" {
+    let anchor = try #require(player.queueAnchor)
+    #expect(try player.enqueue([alternative], placement: .end, at: anchor) == 1)
+  }
+  gate.continuation.finish()
+  for _ in 0..<500 {
+    if downloads.active == nil { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(downloads.books[copy.id]?.status == .ready && downloads.books[copy.id]?.selection == nil)
+  #expect(player.current?.selection?.track.ordinal == 1 && player.positionMs == 12_345 && output.loads == 1)
+  if mode == "continuous" {
+    #expect(player.queue.first?.selection?.track.id == edition.second)
+    player.next()
+    await player.operation?.value
+    #expect(player.state == .playing && player.current?.selection?.track.id == edition.second)
+  } else if mode == "edited" {
+    #expect(player.queue == [alternative])
+  } else {
+    #expect(player.queue.isEmpty)
+  }
+  await player.shutDown()
+  await downloads.shutdown()
+}
+
+@Test func transferMarkersCannotPromoteUnrequestedStaleOrUnverifiedFiles() throws {
+  var copy = try authorizedBook(Edition())
+  copy.status = .incomplete
+  copy.downloaded = 0
+  let token = ReaderID()
+  copy.transferId = token
+  try copy.restore(DownloadCheckpoint(transfer: ReaderID(), through: 2, bytes: 2))
+  #expect(copy.selection == nil && !copy.valid)
+  #expect(throws: ReaderError.invalidResponse) {
+    try copy.restore(DownloadCheckpoint(transfer: token, through: 2, bytes: 1))
+  }
+  #expect(copy.selection == nil && !copy.valid)
+  copy.selection = try DownloadSelection([2], manifest: copy.manifest)
+  #expect(throws: ReaderError.invalidResponse) {
+    try copy.restore(DownloadCheckpoint(transfer: token, through: 1, bytes: 1))
+  }
+  try copy.restore(DownloadCheckpoint(transfer: token, through: 2, bytes: 1))
+  #expect(copy.valid && copy.selection?.ready == [2])
+  try copy.choose(nil)
+  #expect(copy.transferId == nil && copy.selection?.requested == [1, 2])
+  try copy.restore(DownloadCheckpoint(transfer: token, through: 2, bytes: 2))
+  #expect(copy.selection?.ready == [2])
+}

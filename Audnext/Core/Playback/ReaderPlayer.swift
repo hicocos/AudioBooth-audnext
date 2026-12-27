@@ -41,6 +41,7 @@ final class ReaderPlayer {
   }
   var savedQueue: SavedPlaybackQueue?
   @ObservationIgnored var queueFiles: DeviceFiles?
+  @ObservationIgnored var growingSelection: ReaderID?
   var state: PlayerState = .idle {
     didSet { if state != .playing && oldValue == .playing { updateClock(force: true) } }
   }
@@ -132,6 +133,9 @@ final class ReaderPlayer {
     self.hearts = PlaybackFavorites(api: api)
     self.output = output
     self.downloads = downloads
+    downloads?.promoted = { [weak self] version, ordinal in
+      self?.refreshDownloadedQueue(version, added: ordinal)
+    }
     hearts.changed = { [weak self] message in
       if let message { self?.notice = message }
       self?.publish()
@@ -804,6 +808,7 @@ final class ReaderPlayer {
     preceding = earlier
     current = offline.map { next.onDevice($0.version) } ?? next
     queue = following
+    if queue.isEmpty, let version = offline?.version { refreshDownloadedQueue(version) }
     forcedTrack = nil
     recoveryCount = 0
     if positionMs == episode.offsetMs {

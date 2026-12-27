@@ -76,11 +76,13 @@ extension OfflineBook {
     let merged = (selection?.requested ?? []).union(chosen)
     if merged.count == tracks.count && selection == nil { return }
     guard merged != selection?.requested else { return }
+    transferId = nil
     selection = try DownloadSelection(merged, ready: selection?.ready ?? [], manifest: manifest)
     status = .incomplete
   }
 
   mutating func finishTransfer() {
+    transferId = nil
     downloaded = targetBytes
     if let parts = selection {
       if parts.requested.count == manifest.files.count {
@@ -179,5 +181,46 @@ extension Downloads {
     guard request.selection == nil, request.position == nil else { throw ReaderError.missingTrack }
     let list = try copy.selectedQueue(request, local: nil)
     return [list.current.inSequence] + list.following
+  }
+}
+
+/// A small crash-recovery marker is enough because each transfer rechecks
+/// old completed tracks first and then promotes missing ordinals in order.
+/// Never reuse a marker after a new selection or a fresh registration.
+struct DownloadCheckpoint: Codable, Sendable {
+  let transfer: ReaderID
+  let through: Int
+  let bytes: Int64
+}
+
+extension OfflineBook {
+  var checkpointFile: String { id.description + ".download-cursor.json" }
+
+  mutating func promote(_ ordinal: Int, bytes: Int64) throws {
+    guard status == .incomplete, ordinal >= 1, ordinal <= manifest.files.count,
+      bytes >= 0, bytes <= targetBytes
+    else { throw ReaderError.invalidResponse }
+    if selection == nil {
+      selection = try DownloadSelection(Set(1...manifest.files.count), manifest: manifest)
+    }
+    guard selection?.requested.contains(ordinal) == true else { throw ReaderError.invalidResponse }
+    selection?.ready.insert(ordinal)
+    downloaded = max(downloaded, bytes)
+  }
+
+  mutating func restore(_ checkpoint: DownloadCheckpoint) throws {
+    guard status == .incomplete, let transferId, !transferId.isEmpty, checkpoint.transfer == transferId else { return }
+    var restored = self
+    try restored.promote(checkpoint.through, bytes: checkpoint.bytes)
+    guard var parts = restored.selection else { throw ReaderError.invalidResponse }
+    parts.ready.formUnion(parts.requested.filter { $0 <= checkpoint.through })
+    guard try DownloadSelection.size(parts.ready, in: manifest) == checkpoint.bytes else {
+      // A more recent full inventory write can already contain the next
+      // track. A stale cursor must never erase that newer confirmation.
+      if parts.ready == selection?.ready { return }
+      throw ReaderError.invalidResponse
+    }
+    restored.selection = parts
+    self = restored
   }
 }
