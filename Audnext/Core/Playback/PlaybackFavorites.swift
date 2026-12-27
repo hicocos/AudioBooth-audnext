@@ -24,6 +24,10 @@ final class PlaybackFavorites {
   @ObservationIgnored var changed: (@MainActor (String?) -> Void)?
   @ObservationIgnored var saved: (@MainActor () -> Void)?
   @ObservationIgnored var wait: Duration = .seconds(5)
+  @ObservationIgnored private var deadline: ContinuousClock.Instant?
+  @ObservationIgnored var sleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void = { limit in
+    try await Task.sleep(until: limit, clock: .continuous)
+  }
 
   init(api: ReaderAPI) { self.api = api }
 
@@ -42,6 +46,7 @@ final class PlaybackFavorites {
     timeout?.cancel()
     loading = nil
     timeout = nil
+    deadline = nil
     writer = nil
     if !keepSnapshot { snapshot = nil }
     active = nil
@@ -56,6 +61,12 @@ final class PlaybackFavorites {
       do {
         let state = try await api.favoriteTracks(item: address.item)
         guard let self, !Task.isCancelled, target == address else { return }
+        // After suspension the response may reach the main actor before a
+        // timer whose deadline already passed. Do not replay an old tap.
+        if let deadline, deadline <= .now {
+          expire(address)
+          return
+        }
         guard state.mediaVersionId == address.version else { throw ReaderError.mediaChanged }
         snapshot = Set(state.trackIds)
         active = snapshot?.contains(address.track)
@@ -67,12 +78,24 @@ final class PlaybackFavorites {
         loading = nil
         timeout?.cancel()
         timeout = nil
+        deadline = nil
         if requested != nil {
           requested = nil
           changed?(ReaderError.message(error))
         }
       }
     }
+  }
+
+  private func expire(_ address: FavoriteTarget) {
+    guard target == address, active == nil, requested != nil else { return }
+    requested = nil
+    deadline = nil
+    timeout?.cancel()
+    timeout = nil
+    loading?.cancel()
+    loading = nil
+    changed?("还未取得收藏状态，请稍后重试。")
   }
 
   func set(_ favorite: Bool, for address: FavoriteTarget) {
@@ -82,14 +105,12 @@ final class PlaybackFavorites {
     if active == nil {
       fetch(address)
       guard timeout == nil else { return }
-      timeout = Task { [weak self, wait] in
-        do { try await Task.sleep(for: wait) } catch { return }
-        guard let self, target == address, active == nil, requested != nil else { return }
-        requested = nil
-        timeout = nil
-        loading?.cancel()
-        loading = nil
-        changed?("还未取得收藏状态，请稍后重试。")
+      let limit = ContinuousClock.now.advanced(by: wait)
+      deadline = limit
+      timeout = Task { [weak self, sleepUntil] in
+        do { try await sleepUntil(limit) } catch { return }
+        guard let self, !Task.isCancelled, deadline == limit else { return }
+        expire(address)
       }
     } else {
       apply(address)
@@ -100,6 +121,7 @@ final class PlaybackFavorites {
     guard !writing, address == target, let desired = requested, let previous = active else { return }
     timeout?.cancel()
     timeout = nil
+    deadline = nil
     requested = nil
     guard desired != previous else { return }
     active = desired

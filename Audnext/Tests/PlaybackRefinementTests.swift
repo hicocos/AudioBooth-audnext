@@ -360,9 +360,14 @@ import Testing
 
 @Test @MainActor func retryingFavoriteStatusStillHasATimeLimit() async throws {
   let edition = Edition()
+  let expiry = AsyncStream<Void>.makeStream()
+  let suspended = AsyncStream<Void>.makeStream()
   let stub = Stub { request, attempt in
     if attempt == 1 { return Response(503) }
-    try? await Task.sleep(for: .milliseconds(250))
+    // Only the second GET starts the controlled timeout. The first
+    // failure must not accidentally be the timeout under scheduler load.
+    expiry.continuation.yield()
+    for await _ in suspended.stream { break }
     return Response(
       200,
       data: Data(
@@ -373,17 +378,49 @@ import Testing
     )
   }
   let hearts = try PlaybackFavorites(api: Fixture.client(stub))
-  hearts.wait = .milliseconds(25)
-  var errors = 0
-  hearts.changed = { message in if message != nil { errors += 1 } }
+  var errors: [String] = []
+  hearts.changed = { message in if let message { errors.append(message) } }
   hearts.select(item: edition.item, version: edition.version, track: edition.first)
   let target = try #require(hearts.target)
   hearts.set(true, for: target)
-  try await eventually { errors == 1 }
+  try await eventually { errors.count == 1 }
+  hearts.sleepUntil = { _ in
+    for await _ in expiry.stream { return }
+    throw CancellationError()
+  }
   hearts.set(true, for: target)
   try await eventually { hearts.requested == nil }
-  #expect(errors == 2 && hearts.active == nil && !hearts.writing)
-  #expect(await stub.all().map(\.httpMethod) == ["GET", "GET"])
+  #expect(errors.count == 2 && hearts.active == nil && !hearts.writing)
+  #expect(errors.last == "还未取得收藏状态，请稍后重试。")
+  let requests = await stub.all().map(\.httpMethod)
+  #expect(requests == ["GET", "GET"])
+  hearts.reset()
+}
+
+@Test @MainActor func delayedTimerCannotApplyAnExpiredFavoriteTap() async throws {
+  let edition = Edition()
+  let blocked = AsyncStream<Void>.makeStream()
+  let stub = Stub { _, _ in
+    Response(
+      200,
+      data: Data(
+        """
+        {"media_version_id":"\(edition.version)","track_ids":[]}
+        """.utf8
+      )
+    )
+  }
+  let hearts = try PlaybackFavorites(api: Fixture.client(stub))
+  hearts.wait = .zero
+  hearts.sleepUntil = { _ in for await _ in blocked.stream { break } }
+  var expired = false
+  hearts.changed = { if $0 != nil { expired = true } }
+  hearts.select(item: edition.item, version: edition.version, track: edition.first)
+  hearts.set(true, for: try #require(hearts.target))
+  try await eventually { expired }
+  #expect(hearts.requested == nil && !hearts.writing)
+  let requests = await stub.all().map(\.httpMethod)
+  #expect(requests == ["GET"])
   hearts.reset()
 }
 
