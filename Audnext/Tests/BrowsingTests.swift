@@ -126,7 +126,7 @@ private func samples(_ count: Int) -> [BookSummary] {
   #expect(await reopened.preview(nil) == nil)
 }
 
-@Test @MainActor func clockAndIndexedBookmarksSurviveReopen() throws {
+@Test @MainActor func clockAndIndexedBookmarksSurviveReopen() async throws {
   let files = try deviceFiles(Fixture.client(Stub { _, _ in throw ReaderError.network }))
   defer { try? FileManager.default.removeItem(at: files.folder) }
   let edition = Edition()
@@ -149,8 +149,7 @@ private func samples(_ count: Int) -> [BookSummary] {
   )
   journal.index([mark], item: book.id, title: book.title, timeline: layout, complete: true)
   let restored = ListeningJournal(files: files)
-  restored.prepare()
-  restored.prepareNotes()
+  await restored.prepare()
   #expect(restored.days[key]?.first?.heard == 1000 && restored.days[key]?.first?.position == point)
   #expect(restored.notes[book.id]?.first?.mark.note == "想重听")
   #expect(restored.notes[book.id]?.first?.chapter == "下集")

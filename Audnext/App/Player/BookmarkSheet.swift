@@ -145,7 +145,7 @@ struct BookmarkSheet: View {
 
   private func load(_ more: Bool) async {
     guard reader.online else {
-      reader.journal.prepareNotes()
+      reader.journal.loadNotes(for: book.id)
       let cached =
         reader.journal.notes[book.id]?.map(\.mark) ?? book.mediaVersionId.map(reader.downloads.storedBookmarks) ?? []
       await store.load(reset: true) { _ in Page(items: cached, nextCursor: nil) }

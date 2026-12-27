@@ -27,6 +27,8 @@ final class ListeningJournal {
   private(set) var problem: String?
   private var loaded = false
   private var loadedNotes = false
+  private var removedDays = Set<String>()
+  private var loading: Task<JournalSnapshot, Never>?
 
   init(files: DeviceFiles) { self.files = files }
 
@@ -40,15 +42,26 @@ final class ListeningJournal {
     return (try? files.load(key + ".journal.json")) ?? []
   }
 
-  func prepare() {
+  /// Read and decode historical files away from the audio/UI thread.
+  /// Concurrent requests share the snapshot. In-memory writes and deletions
+  /// made while it was loading always take precedence over the snapshot.
+  func prepare() async {
     guard !loaded else { return }
+    let work = loading ?? Task.detached(priority: .utility) { [files] in JournalSnapshot(files: files) }
+    loading = work
+    let value = await work.value
+    guard !loaded else { return }
+    loading = nil
     loaded = true
-    do {
-      for name in try files.names(ending: ".journal.json") {
-        let key = String(name.dropLast(".journal.json".count))
-        if days[key] == nil { days[key] = entries(key) }
-      }
-    } catch { problem = ReaderError.message(error) }
+    loadedNotes = true
+    days.merge(value.days.filter { !removedDays.contains($0.key) }) { live, _ in live }
+    notes.merge(value.notes) { live, _ in live }
+    if value.damaged { problem = "部分本机记录无法读取，其他记录仍可查看。" }
+  }
+
+  func loadToday(_ date: Date = Date()) {
+    let key = Self.key(date)
+    if days[key] == nil && !removedDays.contains(key) { days[key] = entries(key) }
   }
 
   /// Only finalized listening intervals contribute time. A seek can update
@@ -65,11 +78,12 @@ final class ListeningJournal {
       guard value > 0 else { return }
       entry = DayReading(item: book.id, title: book.title, cover: book.cover, position: point, heard: 0, date: now)
     }
-    entry.heard += value
+    entry.heard = Self.sum(entry.heard, value)
     entry.position = point
     entry.chapter = book.timeline?.chapter(at: point.bookMs)?.title
     entry.date = now
     rows.insert(entry, at: 0)
+    removedDays.remove(key)
     days[key] = rows
     do { try files.save(rows, as: key + ".journal.json") } catch { problem = ReaderError.message(error) }
   }
@@ -80,21 +94,22 @@ final class ListeningJournal {
     }
     try files.remove(day + ".journal.json")
     days[day] = nil
+    removedDays.insert(day)
   }
 
-  func prepareNotes() {
-    guard !loadedNotes else { return }
-    loadedNotes = true
-    do {
-      for file in try files.names(ending: ".note-index.json") {
-        guard let id = ReaderID(String(file.dropLast(".note-index.json".count))), notes[id] == nil else { continue }
-        do {
-          let entries: [IndexedNote] = try files.load(file) ?? []
-          guard entries.allSatisfy({ $0.mark.itemId == id }) else { throw ReaderError.storage }
-          notes[id] = entries
-        } catch { problem = ReaderError.message(error) }
-      }
-    } catch { problem = ReaderError.message(error) }
+  nonisolated static func sum(_ original: Int64, _ added: Int64) -> Int64 {
+    let current = max(0, original)
+    return current + min(max(0, added), Int64.max - current)
+  }
+
+  func loadNotes(for item: ReaderID) {
+    guard notes[item] == nil, !loadedNotes else { return }
+    let filename = item.description + ".note-index.json"
+    if let entries: [IndexedNote] = try? files.load(filename),
+      entries.allSatisfy({ $0.mark.itemId == item })
+    {
+      notes[item] = entries
+    }
   }
 
   func index(
@@ -131,12 +146,43 @@ final class ListeningJournal {
   }
 
   func removeMark(_ mark: Bookmark) {
-    prepareNotes()
+    loadNotes(for: mark.itemId)
     guard var list = notes[mark.itemId] else { return }
     list.removeAll { $0.id == mark.id }
     notes[mark.itemId] = list
     do { try files.save(list, as: mark.itemId.description + ".note-index.json") } catch {
       problem = ReaderError.message(error)
     }
+  }
+}
+
+private struct JournalSnapshot: Sendable {
+  var days: [String: [DayReading]] = [:]
+  var notes: [ReaderID: [IndexedNote]] = [:]
+  var damaged = false
+
+  init(files: DeviceFiles) {
+    do {
+      for file in try files.names(ending: ".journal.json") {
+        let key = String(file.dropLast(".journal.json".count))
+        guard key.count == 10, let rows: [DayReading] = try? files.load(file),
+          Set(rows.map(\.id)).count == rows.count, rows.allSatisfy({ $0.heard >= 0 })
+        else {
+          damaged = true
+          continue
+        }
+        days[key] = rows
+      }
+      for file in try files.names(ending: ".note-index.json") {
+        guard let id = ReaderID(String(file.dropLast(".note-index.json".count))),
+          let rows: [IndexedNote] = try? files.load(file),
+          Set(rows.map(\.id)).count == rows.count, rows.allSatisfy({ $0.mark.itemId == id })
+        else {
+          damaged = true
+          continue
+        }
+        notes[id] = rows
+      }
+    } catch { damaged = true }
   }
 }

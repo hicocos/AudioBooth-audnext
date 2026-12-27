@@ -115,7 +115,8 @@ struct BookmarkIndexScreen: View {
     }
     .sheet(item: $detail) { book in BookmarkSheet(book: book) }
     .task {
-      reader.journal.prepareNotes()
+      await reader.journal.prepare()
+      guard !Task.isCancelled else { return }
       for copy in reader.downloads.books.values where copy.valid && reader.journal.notes[copy.book.id] == nil {
         let marks = reader.downloads.storedBookmarks(copy.id)
         if !marks.isEmpty {

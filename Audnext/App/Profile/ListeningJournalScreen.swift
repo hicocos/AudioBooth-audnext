@@ -41,7 +41,7 @@ struct ListeningJournalScreen: View {
     .scrollContentBackground(.hidden)
     .readerPage("收听足迹")
     .searchable(text: $query, prompt: "搜索本机书名或章节")
-    .onAppear { reader.journal.prepare() }
+    .task { await reader.journal.prepare() }
     .task(id: synced) { if synced { await load() } }
   }
 
