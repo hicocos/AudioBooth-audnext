@@ -469,7 +469,7 @@ private func fiveFileDownload() throws -> OfflineBook {
   #expect(LocalListOrder(list).licensed([copy]) == nil)
 }
 
-@Test(arguments: ["continuous", "explicit", "edited"])
+@Test(arguments: ["continuous", "explicit", "edited", "restored"])
 @MainActor func playCompletedFilesWhileTheRemainingDownloadIsInFlight(mode: String) async throws {
   let edition = Edition()
   let copy = try authorizedBook(edition)
@@ -524,20 +524,69 @@ private func fiveFileDownload() throws -> OfflineBook {
   }
   await player.operation?.value
   #expect(player.current?.selection?.track.ordinal == 1 && player.state == .playing && player.queue.isEmpty)
-  output.tick(12_345)
+  output.tick(7_111)
+  player.userSeek(12_345)
+  let back = try #require(player.returnPoint)
   if mode == "edited" {
     let anchor = try #require(player.queueAnchor)
     #expect(try player.enqueue([alternative], placement: .end, at: anchor) == 1)
   }
+  let automatic = mode == "continuous" || mode == "restored"
+  let saved = try #require(try SavedPlaybackQueue.read(from: files))
+  #expect(saved.growingDownload == (automatic ? copy.id : nil))
+  #expect(saved.current.position?.bookMs == 12_345)
+  if mode == "restored" { await player.shutDown() }
   gate.continuation.finish()
   for _ in 0..<500 {
     if downloads.active == nil { break }
     try await Task.sleep(for: .milliseconds(5))
   }
   #expect(downloads.books[copy.id]?.status == .ready && downloads.books[copy.id]?.selection == nil)
+  if mode == "restored" {
+    let inventory = try DownloadInventory(files: files, identity: api.identity)
+    let restored = try #require(try inventory.playback.get())
+    #expect(restored.following.isEmpty && restored.growingDownload == copy.id)
+    let nextProgress = try ProgressQueue(api: api, files: files)
+    let fresh = try Downloads(api: api, files: files, sessions: sessions, progress: nextProgress, inventory: inventory)
+    fresh.connectivity(false, permitsDownloads: true)
+    nextProgress.connected = false
+    await api.setConnectivity(false)
+    let other = ReaderPlayer(
+      api: api,
+      sessions: sessions,
+      progress: nextProgress,
+      output: OutputStub(),
+      downloads: fresh
+    )
+    other.networkAvailable = false
+    other.restoreQueue(from: files, inventory: inventory)
+    other.play(
+      restored.current,
+      then: restored.following,
+      precededBy: restored.preceding ?? [],
+      continuingDownload: restored.growingDownload
+    )
+    await other.operation?.value
+    #expect(other.current?.selection?.track.ordinal == 1 && other.positionMs == 12_345)
+    #expect(other.queue.first?.selection?.track.id == edition.second)
+    #expect(other.state == .playing && other.savedQueue?.growingDownload == copy.id)
+    await other.shutDown()
+    await fresh.shutdown()
+    await downloads.shutdown()
+    return
+  }
   #expect(player.current?.selection?.track.ordinal == 1 && player.positionMs == 12_345 && output.loads == 1)
   if mode == "continuous" {
     #expect(player.queue.first?.selection?.track.id == edition.second)
+    player.setSleep(chapters: 2)
+    let timer = player.sleep
+    player.play(entry)
+    await player.operation?.value
+    #expect(player.positionMs == 12_345 && output.loads == 1 && player.sleep == timer)
+    let updated = try #require(player.returnPoint)
+    #expect(updated.point.bookMs == 7_111 && updated.expires == back.expires)
+    player.undoSeek(updated)
+    #expect(player.positionMs == 7_111)
     player.next()
     await player.operation?.value
     #expect(player.state == .playing && player.current?.selection?.track.id == edition.second)

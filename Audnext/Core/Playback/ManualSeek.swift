@@ -52,6 +52,11 @@ extension ReaderPlayer {
     guard scope == seekScope else { return }
     clearReturnPoint()
     guard abs(target - origin.bookMs) >= 1_000 else { return }
+    rememberReturn(origin, at: now)
+  }
+
+  func rememberReturn(_ origin: Position, at now: ContinuousClock.Instant) {
+    guard let scope = seekScope else { return }
     let back = SeekReturn(scope: scope, point: origin, changed: now)
     returnPoint = back
     returnTimeout = Task { [weak self] in

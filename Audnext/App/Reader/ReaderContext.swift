@@ -308,7 +308,12 @@ final class ReaderContext {
     await overview
   }
 
-  func play(_ entry: PlayRequest, then queue: [PlayRequest]? = nil, precededBy earlier: [PlayRequest] = []) {
+  func play(
+    _ entry: PlayRequest,
+    then queue: [PlayRequest]? = nil,
+    precededBy earlier: [PlayRequest] = [],
+    continuingDownload: ReaderID? = nil
+  ) {
     guard active else { return }
     guard rules.webPlayback else {
       message = ReaderError.server(403, "APP_PLAYBACK_REQUIRED").errorDescription
@@ -321,7 +326,7 @@ final class ReaderContext {
       return
     }
     if queue != nil || !player.jumpWithinCurrent(entry) {
-      player.play(entry, then: queue, precededBy: earlier)
+      player.play(entry, then: queue, precededBy: earlier, continuingDownload: continuingDownload)
     }
     playSequence += 1
     tab = .player
@@ -339,7 +344,7 @@ final class ReaderContext {
       // for automatically switching an already playing stream.
       entry = entry.onDevice(copy.id)
     }
-    play(entry, then: list.following, precededBy: list.preceding ?? [])
+    play(entry, then: list.following, precededBy: list.preceding ?? [], continuingDownload: list.growingDownload)
   }
 
   func addQuickBookmark() {

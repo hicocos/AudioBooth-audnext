@@ -63,8 +63,7 @@ extension ReaderPlayer {
     if expand, let live = downloads.books[version], live.selection != nil {
       let list = try live.selectedQueue(entry.resuming(saved.position), local: nil)
       current = list.current
-      replaceFollowing(list.following, after: list.current, precededBy: list.preceding ?? [])
-      growingSelection = sequenceID
+      replaceFollowing(list.following, after: list.current, precededBy: list.preceding ?? [], growing: true)
     } else {
       current = entry.onDevice(version)
     }
@@ -75,6 +74,9 @@ extension ReaderPlayer {
     watchCompletion(entry.itemId, cached: copy.completionRevision)
     skip = skipStore?.local(entry.itemId, fallback: saved.skip) ?? saved.skip
     positionMs = saved.position.bookMs
+    if !expand, growingSelection == sequenceID {
+      refreshDownloadedQueue(version)
+    }
     if saved.sync == nil { notice = "离线同步尚未就绪，本次仅保存本机位置。" }
     playEventNeeded = true
     if entry.startsChapter && decision == nil {
@@ -91,16 +93,16 @@ extension ReaderPlayer {
   func refreshDownloadedQueue(_ version: ReaderID, added: Int? = nil) {
     guard growingSelection == sequenceID, let current, current.download == version,
       offline?.version == version, let track = current.selection?.track, let downloads,
-      downloads.allowed, let copy = downloads.books[version], copy.valid, copy.includes(track),
-      let plan = copy.selection
+      downloads.allowed, let copy = downloads.books[version], copy.valid, copy.includes(track)
     else { return }
-    if let added, let next = queue.first?.selection?.track,
+    if let added, let plan = copy.selection, let next = queue.first?.selection?.track,
       added <= track.ordinal || added >= next.ordinal, plan.ready.count < plan.requested.count
     {
       return
     }
-    let following = plan.ready.lazy.filter { $0 > track.ordinal }.sorted().map { ordinal in
-      let source = copy.manifest.timeline.tracks[ordinal - 1]
+    let tracks = copy.manifest.timeline.tracks
+    let following = tracks.dropFirst(track.ordinal).compactMap { source -> PlayRequest? in
+      if let plan = copy.selection, !plan.ready.contains(source.ordinal) { return nil }
       return PlayRequest(
         current.itemId,
         title: current.title,
@@ -109,8 +111,12 @@ extension ReaderPlayer {
       )
     }
     guard following != queue else { return }
-    replaceFollowing(following, after: current, precededBy: preceding)
-    growingSelection = sequenceID
+    let previous = returnPoint
+    replaceFollowing(following, after: current, precededBy: preceding, growing: true)
+    if let previous, previous.expires > .now {
+      // A newly verified file only affects the tail, not the active seek.
+      rememberReturn(previous.point, at: previous.changed)
+    }
     publish()
   }
 

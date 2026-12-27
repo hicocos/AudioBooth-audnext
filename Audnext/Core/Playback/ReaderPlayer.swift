@@ -264,7 +264,8 @@ final class ReaderPlayer {
     _ entry: PlayRequest,
     then following: [PlayRequest]? = nil,
     precededBy earlier: [PlayRequest] = [],
-    decision: OfflineResumeChoice.Decision? = nil
+    decision: OfflineResumeChoice.Decision? = nil,
+    continuingDownload: ReaderID? = nil
   ) {
     // Resolve the implicit cursor only after checking the site's progress.
     // A direct tap on the same local selection must not reload a stale
@@ -272,7 +273,7 @@ final class ReaderPlayer {
     let expand = entry.selection == nil && entry.download != nil && (following == nil || decision != nil)
     if expand, entry.position == nil, let version = entry.download, current?.download == version,
       current?.itemId == entry.itemId, current?.selection != nil, offline?.version == version,
-      downloads?.books[version]?.selection != nil
+      downloads?.books[version]?.selection != nil || growingSelection == sequenceID
     {
       resume()
       return
@@ -310,7 +311,12 @@ final class ReaderPlayer {
     state = .loading
     wantsPlayback = true
     notice = nil
-    if !keepList { replaceFollowing(following ?? [], after: entry, precededBy: earlier) }
+    if !keepList {
+      let growing =
+        continuingDownload != nil && continuingDownload == entry.download
+        && continuingDownload == entry.selection?.version
+      replaceFollowing(following ?? [], after: entry, precededBy: earlier, growing: growing)
+    }
     recoveryCount = 0
     stableAfter = nil
     reopenedLease = false

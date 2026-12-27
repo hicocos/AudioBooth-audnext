@@ -9,6 +9,9 @@ struct SavedPlaybackQueue: Codable, Equatable, Sendable {
   let following: [PlayRequest]
   // Older on-device queues contain only the current and following items.
   let preceding: [PlayRequest]?
+  // Only an unedited "play downloaded" list may pick up audio that
+  // finishes while this reader is away. Legacy snapshots remain fixed.
+  fileprivate(set) var growingDownload: ReaderID?
   fileprivate var snapshotId: ReaderID?
   fileprivate var count: Int { (preceding?.count ?? 0) + 1 + following.count }
 
@@ -52,7 +55,7 @@ struct SavedPlaybackQueue: Codable, Equatable, Sendable {
   /// Load the immutable sequence and its small cursor in the background
   /// alongside the download inventory, before installing the reader.
   static func read(from files: DeviceFiles) throws -> Self? {
-    guard let saved: Self = try files.load(file) else { return nil }
+    guard var saved: Self = try files.load(file) else { return nil }
     var seen = Set<CollectionMember>()
     func accepted(_ item: PlayRequest) -> Bool {
       guard !item.itemId.isEmpty, seen.insert(item.id).inserted else { return false }
@@ -68,6 +71,16 @@ struct SavedPlaybackQueue: Codable, Equatable, Sendable {
     guard accepted(saved.current), (saved.preceding ?? []).allSatisfy(accepted),
       saved.following.allSatisfy(accepted)
     else { throw ReaderError.storage }
+    if let version = saved.growingDownload {
+      func matchesVersion(_ entry: PlayRequest) -> Bool {
+        entry.download == version && entry.selection?.version == version && entry.itemId == saved.current.itemId
+      }
+      if !matchesVersion(saved.current) || !(saved.preceding ?? []).allSatisfy(matchesVersion)
+        || !saved.following.allSatisfy(matchesVersion)
+      {
+        saved.growingDownload = nil
+      }
+    }
     if saved.snapshotId != nil, let cursor: Cursor = try? files.load(Cursor.file) {
       return saved.applying(cursor)
     }
@@ -98,6 +111,7 @@ struct SavedPlaybackQueue: Codable, Equatable, Sendable {
       preceding: Array(entries.prefix(cursor.index))
     )
     restored.snapshotId = snapshotId
+    restored.growingDownload = growingDownload
     return restored
   }
 }
@@ -236,7 +250,12 @@ extension ReaderPlayer {
     if count > limit { sleep = .episodes(limit) }
   }
 
-  func replaceFollowing(_ entries: [PlayRequest], after entry: PlayRequest, precededBy earlier: [PlayRequest]) {
+  func replaceFollowing(
+    _ entries: [PlayRequest],
+    after entry: PlayRequest,
+    precededBy earlier: [PlayRequest],
+    growing: Bool = false
+  ) {
     var seen: Set<CollectionMember> = [entry.id]
     let history = earlier.filter { seen.insert($0.id).inserted }
     let replacement = entries.filter { seen.insert($0.id).inserted }
@@ -250,6 +269,7 @@ extension ReaderPlayer {
       triedStaging = advancedTarget
     }
     sequenceID = ReaderID()
+    growingSelection = growing ? sequenceID : nil
     preceding = history
     queue = replacement
   }
@@ -295,6 +315,9 @@ extension ReaderPlayer {
   private func persist(_ saved: SavedPlaybackQueue) {
     guard let files = queueFiles else { return }
     var updated = saved
+    if growingSelection == sequenceID, saved.current.selection != nil {
+      updated.growingDownload = saved.current.download
+    }
     do {
       if let previous = savedQueue, previous.snapshotId == sequenceID, previous.count == saved.count {
         let index = saved.preceding?.count ?? 0
@@ -303,7 +326,7 @@ extension ReaderPlayer {
         try files.save(cursor, as: SavedPlaybackQueue.Cursor.file)
         updated.snapshotId = sequenceID
       } else {
-        guard savedQueue != saved else { return }
+        guard savedQueue != updated else { return }
         if saved.count >= 64 { updated.snapshotId = sequenceID }
         try files.save(updated, as: SavedPlaybackQueue.file)
         try? files.remove(SavedPlaybackQueue.Cursor.file)
