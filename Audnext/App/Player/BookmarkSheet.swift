@@ -153,8 +153,9 @@ struct BookmarkSheet: View {
       return
     }
     reader.bookmarks.retry()
-    await store.load(more: more) { cursor in try await reader.api.bookmarks(for: book.id, cursor: cursor) }
-    if let version = book.mediaVersionId, store.problem == nil && store.loaded {
+    let updated = await store.load(more: more) { cursor in try await reader.api.bookmarks(for: book.id, cursor: cursor)
+    }
+    if updated, reader.active, reader.online, let version = book.mediaVersionId {
       reader.journal.index(
         store.items,
         item: book.id,

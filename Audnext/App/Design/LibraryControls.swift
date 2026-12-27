@@ -70,8 +70,8 @@ struct PageFooter<Item: Decodable & Identifiable & Sendable>: View {
     if store.loading {
       ProgressView().padding(24).frame(maxWidth: .infinity)
     } else if let text = store.problem {
-      StatusLine(text) { Task { await load(!store.items.isEmpty && store.nextCursor != nil) } }
-    } else if store.loaded && store.items.isEmpty {
+      StatusLine(text) { Task { await load(store.retryMore) } }
+    } else if store.loaded && store.items.isEmpty && store.nextCursor == nil {
       ContentUnavailableView(empty, systemImage: "books.vertical")
         .foregroundStyle(Color.muted).padding(.vertical, 30)
     } else if store.nextCursor != nil {

@@ -473,3 +473,77 @@ private func samples(_ count: Int) -> [BookSummary] {
   #expect(period.longestStreak == 3 && period.targetDays == 3 && period.mostListenedDay == "2026-03-11")
   #expect(ListeningPeriod(amounts: [:], minutes: 1, ending: date, zone: zone).mostListenedDay == nil)
 }
+
+@Test @MainActor func overlappingOrFilteredPagesDoNotTruncateAnOfflineIndex() async {
+  let items = samples(4)
+  let store = PageStore<BookSummary>()
+  let first = await store.load { _ in Page(items: [items[0], items[0]], nextCursor: "two") }
+  var fetched: [String?] = []
+  let loaded = await store.load(more: true) { cursor in
+    fetched.append(cursor)
+    switch cursor {
+    case "two": return Page(items: [items[0]], nextCursor: "three")
+    case "three": return Page(items: [], nextCursor: "four")
+    default: return Page(items: [items[0], items[1], items[1]], nextCursor: "five")
+    }
+  }
+  #expect(first && loaded && fetched == ["two", "three", "four"])
+  #expect(store.items.map(\.id) == [items[0].id, items[1].id] && store.nextCursor == "five")
+  let loop = await store.load(more: true) { _ in Page(items: [items[2]], nextCursor: "two") }
+  #expect(!loop && store.problem != nil && store.retryMore)
+  #expect(store.items.count == 2 && store.nextCursor == "five")
+  let retry = await store.load(more: store.retryMore) { cursor in
+    #expect(cursor == "five")
+    return Page(items: [items[2]], nextCursor: "six")
+  }
+  #expect(retry && store.problem == nil && store.items.count == 3)
+  let refresh = await store.load { _ in throw ReaderError.network }
+  #expect(!refresh && !store.retryMore && store.nextCursor == "six" && store.items.count == 3)
+  let reset = await store.load(more: store.retryMore) { cursor in
+    #expect(cursor == nil)
+    return Page(items: [items[3]], nextCursor: "two")
+  }
+  #expect(reset && store.items.map(\.id) == [items[3].id] && store.nextCursor == "two")
+  let blocked = await store.load(more: true) { _ in throw ReaderError.server(403, "DENIED") }
+  #expect(!blocked && store.items.isEmpty && !store.loaded && !store.retryMore)
+}
+
+@Test @MainActor func duplicatePageBudgetStillPermitsAManualContinuationAndRejectsOldReads() async {
+  let values = samples(2)
+  let store = PageStore<BookSummary>()
+  var calls = 0
+  let bounded = await store.load { _ in
+    calls += 1
+    return Page(items: [], nextCursor: String(calls))
+  }
+  #expect(bounded && calls == 3 && store.nextCursor == "3" && store.items.isEmpty)
+  let old = await store.load(more: true) { cursor in
+    #expect(cursor == "3")
+    await store.load(reset: true) { _ in Page(items: [values[0]], nextCursor: nil) }
+    return Page(items: [values[1]], nextCursor: "old")
+  }
+  #expect(!old && store.items.map(\.id) == [values[0].id] && store.nextCursor == nil)
+  let cancelled = await store.load { _ in
+    store.cancelRead()
+    return Page(items: [values[1]], nextCursor: nil)
+  }
+  #expect(!cancelled && !store.loading && store.items.map(\.id) == [values[0].id])
+}
+
+@Test @MainActor func longPageListDeduplicatesAcrossRefreshAndReusedCursors() async {
+  struct Row: Decodable, Identifiable, Sendable { let id: Int }
+  let store = PageStore<Row>()
+  for i in 0..<500 {
+    let start = i * 24
+    let next = i == 499 ? nil : String(i + 1)
+    await store.load(more: i > 0) { _ in
+      let page = (max(0, start - 2)..<(start + 24)).map { Row(id: $0) }
+      return Page(items: page, nextCursor: next)
+    }
+  }
+  #expect(store.items.count == 12_000 && store.nextCursor == nil)
+  #expect(store.items.enumerated().allSatisfy { $0.offset == $0.element.id })
+  await store.load(reset: true) { _ in Page(items: [Row(id: 0)], nextCursor: "1") }
+  await store.load(more: true) { _ in Page(items: [Row(id: 1)], nextCursor: nil) }
+  #expect(store.items.map(\.id) == [0, 1] && store.problem == nil)
+}
