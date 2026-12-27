@@ -50,6 +50,7 @@ struct PasswordRecoveryScreen: View {
           if busy { ProgressView("正在重设密码") }
         }
       }
+      .scrollContentBackground(.hidden)
       .textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy)
       .scrollDismissesKeyboard(.interactively)
       .readerPage("找回密码")

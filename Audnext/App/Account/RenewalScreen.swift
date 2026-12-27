@@ -70,6 +70,7 @@ struct RenewalScreen: View {
           }
         }
       }
+      .scrollContentBackground(.hidden)
       .textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy)
       .scrollDismissesKeyboard(.interactively)
       .readerPage(api == nil ? "账号续期" : "兑换续期码")

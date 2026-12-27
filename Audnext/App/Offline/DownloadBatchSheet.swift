@@ -71,8 +71,8 @@ struct DownloadBatchSheet: View {
           picker
         }
       }
-      .navigationTitle(mode.title)
-      .navigationBarTitleDisplayMode(.inline)
+      .scrollContentBackground(.hidden)
+      .readerPage(mode.title)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button(work.total == 0 ? "取消" : "完成") { dismiss() }.disabled(work.running)

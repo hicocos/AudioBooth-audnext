@@ -5,18 +5,32 @@ struct PlayerBackdrop: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+  @State private var tint: Color?
+  private struct Source: Equatable {
+    let cover: Cover?
+    let online: Bool
+  }
+
   var body: some View {
+    let source = Source(cover: reduceTransparency ? nil : reader.player.book?.cover, online: reader.online)
     ZStack {
       ReaderBackdrop()
-      if !reduceTransparency, let book = reader.player.book {
-        BookArtwork(cover: book.cover, title: book.title, size: 240, radius: 0)
-          .blur(radius: 64)
-          .opacity(0.16)
-          .mask { LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom) }
-          .accessibilityHidden(true)
+      if !reduceTransparency, let tint {
+        LinearGradient(
+          colors: [tint.opacity(0.24), tint.opacity(0.09), .clear],
+          startPoint: .topLeading,
+          endPoint: .bottomTrailing
+        )
       }
     }
     .ignoresSafeArea()
+    .allowsHitTesting(false)
+    .task(id: source) {
+      tint = nil
+      guard let cover = source.cover else { return }
+      let color = await reader.covers.tint(cover, size: 480)
+      if !Task.isCancelled { tint = color }
+    }
   }
 }
 

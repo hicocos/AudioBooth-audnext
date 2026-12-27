@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 enum ReaderRoute: Hashable {
@@ -88,6 +89,9 @@ struct ReaderTabs: View {
             .frame(maxWidth: .infinity, minHeight: 40).background(.regularMaterial)
         }
       }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+      reader.covers.releaseMemory()
     }
     .task(id: icon) {
       guard let cover = icon.cover else { centralIcon = nil; return }

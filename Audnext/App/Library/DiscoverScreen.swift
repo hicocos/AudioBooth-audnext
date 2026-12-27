@@ -192,6 +192,7 @@ private struct FeaturedRecommendation: View {
     )
     .readerSurface(radius: 24)
     .task(id: book.cover) {
+      tint = Color.forest
       if let color = await reader.covers.tint(book.cover), !Task.isCancelled { tint = color }
     }
   }

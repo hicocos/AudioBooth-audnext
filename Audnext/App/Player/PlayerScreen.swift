@@ -28,7 +28,7 @@ struct PlayerScreen: View {
           let landscape = vertical == .compact && !type.isAccessibilitySize && geometry.size.width > 560
           let width = geometry.size.width
           let height = geometry.size.height
-          let compact = height < 645 || width < 370
+          let compact = height < 645 || width < 370 || type.isAccessibilitySize
           ScrollView {
             VStack(spacing: compact ? 6 : 9) {
               if landscape {
@@ -43,7 +43,8 @@ struct PlayerScreen: View {
               } else {
                 topBar
                 let allowance: CGFloat = compact ? 379 : 444
-                let size = min(325, width * 0.68, max(134, (height - allowance) / 1.05))
+                let maximum: CGFloat = type.isAccessibilitySize ? (height > 680 ? 165 : 128) : 325
+                let size = min(maximum, width * 0.68, max(120, (height - allowance) / 1.05))
                 Spacer(minLength: 5)
                 artwork(current, width: size)
                 Spacer(minLength: 9)

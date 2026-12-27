@@ -79,6 +79,7 @@ struct RegistrationScreen: View {
           )
         }
       }
+      .scrollContentBackground(.hidden)
       .textInputAutocapitalization(.never).autocorrectionDisabled()
       .disabled(busy)
       .readerPage("注册读者账号")

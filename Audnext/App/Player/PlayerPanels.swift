@@ -172,8 +172,8 @@ struct PlaybackQueueSheet: View {
         }
       }
       .searchable(text: $search, prompt: "搜索书名、音轨或集数")
-      .navigationTitle("当前连播")
-      .navigationBarTitleDisplayMode(.inline)
+      .scrollContentBackground(.hidden)
+      .readerPage("当前连播")
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
         ToolbarItemGroup(placement: .topBarTrailing) {

@@ -288,6 +288,7 @@ struct TrackPicker: View {
         }
       }
       .disabled(saving)
+      .scrollContentBackground(.hidden)
       .readerPage(downloading ? "选集下载" : "选择音轨")
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() }.disabled(saving) }

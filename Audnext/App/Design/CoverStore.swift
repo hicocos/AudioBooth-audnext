@@ -11,7 +11,7 @@ final class CoverStore {
   private let disk: LibraryCache
   private var warming: Task<Void, Never>?
   private let cache = NSCache<NSString, UIImage>()
-  private var loading: [String: Task<UIImage, Error>] = [:]
+  private let requests = CoverRequests<UIImage>()
 
   init(api: ReaderAPI, downloads: Downloads, disk: LibraryCache) {
     self.disk = disk
@@ -41,38 +41,41 @@ final class CoverStore {
     return nil
   }
 
-  func image(_ cover: Cover, size: Int) async throws -> UIImage {
-    let prefix = "\(cover.mediaVersionId)/\(cover.resourceId)/"
-    for candidate in [120, 240, 360, 480] where candidate >= size {
-      let key = prefix + String(candidate)
-      if let image = cache.object(forKey: key as NSString) { return image }
-      if let flight = loading[key] { return try await flight.value }
+  func image(_ cover: Cover, size: Int, prefetch: Bool = false) async throws -> UIImage {
+    try Task.checkCancellation()
+    guard cover.path != nil, [120, 240, 360, 480].contains(size) else { throw ReaderError.invalidResponse }
+    if let image = cached(cover, size: size) { return image }
+    let priority: CoverRequests<UIImage>.Priority = prefetch ? .prefetch : size == 480 ? .player : .visible
+    return try await requests.value(for: cover, size: size, priority: priority) { [weak self] pixels in
+      guard let self else { throw CancellationError() }
+      if let image = cached(cover, size: pixels) { return image }
+      let value = try await read(cover, size: pixels)
+      try Task.checkCancellation()
+      let key = "\(cover.mediaVersionId)/\(cover.resourceId)/\(pixels)"
+      let cost = value.cgImage.map { $0.bytesPerRow * $0.height } ?? pixels * pixels * 4
+      cache.setObject(value, forKey: key as NSString, cost: cost)
+      return value
     }
-    let key = prefix + String(size)
-    let task = Task { [api, downloads, disk] in
-      if let data = await disk.cover(cover, size: size),
-        let image = try? await Self.thumbnail(data, size: size)
-      {
-        return image
-      }
-      try Task.checkCancellation()
-      let data: Data
-      if let saved = await downloads.storedCover(cover) {
-        data = saved
-      } else {
-        data = try await api.cover(cover, size: size)
-      }
-      try Task.checkCancellation()
-      let image = try await Self.thumbnail(data, size: size)
-      await disk.store(data, for: cover, size: size)
+  }
+
+  private func read(_ cover: Cover, size: Int) async throws -> UIImage {
+    if let data = await disk.cover(cover, size: size),
+      let image = try? await Self.thumbnail(data, size: size)
+    {
       return image
     }
-    loading[key] = task
-    defer { if loading[key] == task { loading[key] = nil } }
-    let image = try await task.value
-    if !task.isCancelled {
-      cache.setObject(image, forKey: key as NSString, cost: size * size * 4)
+    try Task.checkCancellation()
+    if let saved = await downloads.storedCover(cover),
+      let image = try? await Self.thumbnail(saved, size: size)
+    {
+      return image
     }
+    try Task.checkCancellation()
+    let data = try await api.cover(cover, size: size)
+    try Task.checkCancellation()
+    let image = try await Self.thumbnail(data, size: size)
+    try Task.checkCancellation()
+    await disk.store(data, for: cover, size: size)
     return image
   }
 
@@ -81,16 +84,20 @@ final class CoverStore {
     warming = Task(priority: .utility) { [weak self] in
       for cover in items {
         guard !Task.isCancelled, network.unmetered, let self else { return }
-        _ = try? await image(cover, size: 360)
+        _ = try? await image(cover, size: 360, prefetch: true)
       }
     }
   }
 
-  func clear() {
+  func releaseMemory() {
     warming?.cancel()
-    for task in loading.values { task.cancel() }
-    loading.removeAll()
+    warming = nil
     cache.removeAllObjects()
+  }
+
+  func clear() {
+    releaseMemory()
+    requests.cancelAll()
   }
 
   func clearAll() async {
@@ -115,8 +122,8 @@ final class CoverStore {
 extension CoverStore {
   /// Downsample the decoded thumbnail to one pixel; title contrast continues
   /// to come from the system palette, independent of the image.
-  func tint(_ cover: Cover?) async -> Color? {
-    guard let cover, let image = try? await image(cover, size: 360).cgImage else { return nil }
+  func tint(_ cover: Cover?, size: Int = 360) async -> Color? {
+    guard let cover, let image = try? await image(cover, size: size).cgImage else { return nil }
     var rgba = [UInt8](repeating: 0, count: 4)
     let drawn = rgba.withUnsafeMutableBytes { bytes -> Bool in
       guard
