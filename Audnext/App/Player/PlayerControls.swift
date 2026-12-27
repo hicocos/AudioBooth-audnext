@@ -253,45 +253,54 @@ struct CoverGestures: View {
   @State private var interaction = 0
 
   var body: some View {
-    let player = reader.player
-    let step = player.seekStep
+    let step = reader.player.seekStep
+    let seconds = String(step / 1000)
+    surface
+      .overlay { hint }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("播放封面")
+      .accessibilityAddTraits(.isButton)
+      .accessibilityHint("轻点两下可播放或暂停")
+      .accessibilityAction { reader.player.toggle() }
+      .accessibilityAction(named: Text("后退 " + seconds + " 秒")) { jump(-step) }
+      .accessibilityAction(named: Text("快进 " + seconds + " 秒")) { jump(step) }
+      .accessibilityAction(named: Text("添加书签")) { bookmark() }
+  }
+
+  private var surface: some View {
     GeometryReader { geometry in
-      Rectangle().fill(.clear)
+      Color.clear
         .contentShape(Rectangle())
         .gesture(
-          SpatialTapGesture(count: 2).onEnded { value in
-            let width = geometry.size.width
-            if value.location.x < width * 0.42 {
-              jump(-step)
-            } else if value.location.x > width * 0.58 {
-              jump(step)
-            } else {
-              player.toggle()
-              show(player.wantsPlayback ? "播放" : "已暂停")
-            }
+          SpatialTapGesture(count: 2).onEnded { tap in
+            tapped(x: tap.location.x, width: geometry.size.width)
           }
         )
-        .onLongPressGesture(minimumDuration: 0.55, perform: bookmark)
-        .overlay {
-          if let feedback {
-            Text(feedback).foregroundStyle(.white).font(.subheadline.weight(.semibold))
-              .padding(.horizontal, 17).padding(.vertical, 11).background(.black.opacity(0.64), in: Capsule())
-              .transition(.opacity).allowsHitTesting(false)
-          }
-        }
-        .accessibilityElement()
-        .accessibilityLabel("播放封面")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("轻点两下可播放或暂停")
-        .accessibilityAction { player.toggle() }
-        .accessibilityAction(named: "后退 \(step / 1_000) 秒") { jump(-step) }
-        .accessibilityAction(named: "快进 \(step / 1_000) 秒") { jump(step) }
-        .accessibilityAction(named: "添加书签") { bookmark() }
+        .onLongPressGesture(minimumDuration: 0.55) { bookmark() }
+    }
+  }
+
+  @ViewBuilder private var hint: some View {
+    if let message = feedback {
+      Text(message).foregroundStyle(.white).font(.subheadline.weight(.semibold))
+        .padding(.horizontal, 17).padding(.vertical, 11).background(.black.opacity(0.64), in: Capsule())
+        .transition(.opacity).allowsHitTesting(false)
         .task(id: interaction) {
-          guard feedback != nil else { return }
           do { try await Task.sleep(for: .milliseconds(720)) } catch { return }
           withAnimation(motion ? .easeOut(duration: 0.18) : nil) { feedback = nil }
         }
+    }
+  }
+
+  private func tapped(x: CGFloat, width: CGFloat) {
+    let player = reader.player
+    if x < width * 0.42 {
+      jump(-player.seekStep)
+    } else if x > width * 0.58 {
+      jump(player.seekStep)
+    } else {
+      player.toggle()
+      show(player.wantsPlayback ? "播放" : "已暂停")
     }
   }
 
