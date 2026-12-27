@@ -86,3 +86,14 @@ import Testing
   #expect(try !vault.select(a.id))
   #expect(try vault.profiles().first?.hasSession == false)
 }
+
+@Test func scannedOriginsAreHttpsOnlyAndNeverContainSecrets() throws {
+  #expect(try Origin.scanned(" HTTPS://Library.example.org:443/ ").value == "https://library.example.org")
+  for candidate in [
+    "http://192.168.0.7:81", "library.example.org", "https://user:pass@example.org",
+    "https://example.org/app", "https://example.org?token=example", "https://example.org#section",
+    "https://example.org\nhttps://other.example.org",
+  ] {
+    #expect(throws: ReaderError.self) { try Origin.scanned(candidate) }
+  }
+}

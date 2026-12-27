@@ -4,6 +4,8 @@ struct SpeedPanel: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.dismiss) private var dismiss
   @State private var preview: Double?
+  @Environment(\.readerMotion) private var motion
+  @Namespace private var selectedSpeed
 
   var body: some View {
     NavigationStack {
@@ -21,12 +23,21 @@ struct SpeedPanel: View {
           ForEach([0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3] as [Double], id: \.self) { value in
             let selected = abs(reader.player.speed - value) < 0.001
             Button {
-              set(value)
+              withAnimation(motion ? .snappy(duration: 0.22) : nil) { set(value) }
             } label: {
               Text(value.formatted() + "×").font(.subheadline.weight(.medium))
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(selected ? Color.onForest : Color.ink)
-                .background(selected ? Color.forest : Color.mist, in: RoundedRectangle(cornerRadius: 12))
+                .background {
+                  if selected {
+                    RoundedRectangle(cornerRadius: 12).fill(Color.forest).matchedGeometryEffect(
+                      id: "speed",
+                      in: selectedSpeed
+                    )
+                  }
+                }
+                .background(Color.mist, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
           }
         }
@@ -171,5 +182,68 @@ struct PlaybackQueueSheet: View {
       }
     }
     .presentationDetents([.medium, .large])
+  }
+}
+
+struct SourcePanel: View {
+  @Environment(ReaderContext.self) private var reader
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    let player = reader.player
+    NavigationStack {
+      List {
+        Section {
+          if let book = player.book {
+            Text(book.title).font(.headline)
+            LabeledContent("当前来源", value: source)
+          }
+        }
+        Section {
+          ForEach(PlaybackPreference.allCases, id: \.self) { mode in
+            Button {
+              dismiss()
+              player.changeSource(to: mode)
+            } label: {
+              HStack {
+                Text(mode.label)
+                Spacer()
+                if player.offline == nil && player.sessionPreference == mode {
+                  Image(systemName: "checkmark").accessibilityLabel("当前选择")
+                }
+              }
+            }.disabled(!reader.online)
+          }
+          if let version = player.timeline?.mediaVersionId, reader.downloads.allowed,
+            reader.downloads.books[version]?.valid == true
+          {
+            Button {
+              dismiss()
+              player.changeSource(to: nil)
+            } label: {
+              HStack {
+                Text("本机下载")
+                Spacer()
+                if player.offline != nil { Image(systemName: "checkmark").accessibilityLabel("当前选择") }
+              }
+            }
+          }
+        } footer: {
+          Text("本次播放从当前进度重新打开。自动选择会逐轨优先使用原音，遇到不支持的格式时尝试转码。默认播放偏好可在播放设置中修改。")
+        }
+      }
+      .readerPage("切换播放来源")
+      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+    }.presentationDetents([.medium, .large])
+  }
+
+  private var source: String {
+    if reader.player.offline != nil { return "本机下载" }
+    switch reader.player.mode {
+    case .direct: return "原音直放"
+    case .remux: return "重封装"
+    case .transcode: return "转码播放"
+    case nil: return reader.player.sessionPreference.label
+    }
   }
 }

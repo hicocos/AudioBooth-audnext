@@ -63,3 +63,17 @@ struct ReaderIdentity: Sendable, Equatable {
   var accountKey: String { Wire.digest(Data("\(origin.value)\n\(userId)".utf8)) }
   var deviceKey: String { Self.key(site: origin.value, userId: userId, deviceId: deviceId) }
 }
+
+extension Origin {
+  /// Scans can prefill a secure origin only. Local cleartext addresses always
+  /// require manual entry and a separate network-specific confirmation.
+  static func scanned(_ raw: String) throws -> Self {
+    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard (9...768).contains(value.utf8.count), value.lowercased().hasPrefix("https://"),
+      !value.contains(where: \.isWhitespace), let origin = try? Origin(value), !origin.isLocalHTTP
+    else {
+      throw ReaderError.explanation("请扫描只含 HTTPS 站点地址的二维码。")
+    }
+    return origin
+  }
+}

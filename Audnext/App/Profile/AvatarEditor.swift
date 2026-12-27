@@ -61,8 +61,9 @@ struct AvatarEditor: View {
           }
           if let problem { StatusLine(problem) }
           if busy || loading { ProgressView() }
+          let pickerLabel = image == nil ? "从照片选择" : "重新选择照片"
           PhotosPicker(selection: $selection, matching: .images) {
-            Label(image == nil ? "从照片选择" : "重新选择照片", systemImage: "photo.on.rectangle")
+            Label(pickerLabel, systemImage: "photo.on.rectangle")
           }.buttonStyle(.bordered)
           Text("拖动照片调整位置，滑动滑块缩放。只会上传裁剪后的 256 × 256 像素头像。")
             .font(.footnote).foregroundStyle(Color.muted)

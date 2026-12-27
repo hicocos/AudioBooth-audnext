@@ -158,3 +158,65 @@ private func samples(_ count: Int) -> [BookSummary] {
   restored.removeMark(mark)
   #expect(restored.days.isEmpty && restored.notes[book.id]?.isEmpty == true)
 }
+
+@Test func reportAnchorsMonthDayLabelsAcrossNewYear() throws {
+  let samples = ["12/29", "12/30", "12/31", "01/01", "01/02", "01/03", "01/04"].enumerated().map { i, label in
+    ListeningReport.Sample(label: label, listenedMs: Int64((i + 1) * 1000))
+  }
+  let report = ListeningReport(
+    days: 7,
+    timeZone: "Asia/Shanghai",
+    startDate: "2026-12-29",
+    previous: .init(listenedMs: 0, books: 0),
+    totals: .init(listenedMs: 28000, books: 1),
+    series: samples,
+    top: []
+  )
+  let values = try report.byDate()
+  #expect(values.count == 7)
+  #expect(values["2026-12-31"] == 3000 && values["2027-01-01"] == 4000)
+}
+
+@Test @MainActor func permissionDenialInvalidatesDelayedHomeAndCachedCards() async throws {
+  let stub = Stub { request, _ in
+    if request.url?.path.hasSuffix("/continue") == true { return Response(403) }
+    try? await Task.sleep(for: .milliseconds(60))
+    return Response(
+      200,
+      data: Data(
+        """
+        {"counts":{"readable_items":100,"completed_items":1,"in_progress_items":4},
+         "recently_added":[],"continue_series":[]}
+        """.utf8
+      )
+    )
+  }
+  let identity = ReaderID()
+  let site = Site(origin: Fixture.origin, store: MemoryStore(), transport: stub)
+  let api = try ReaderAPI(
+    site: site,
+    tokens: Credentials(Fixture.auth(user: identity), origin: Fixture.origin),
+    remember: false
+  )
+  let library = ReaderLibrary(
+    api: api,
+    rules: try Wire.decode(
+      from: Data(
+        """
+        {"name":"测试","setup_required":false,"maintenance":false,"web_playback":true}
+        """.utf8
+      )
+    ),
+    settings: ReaderSettings(scope: identity.description)
+  )
+  let preview = LibraryHome(
+    counts: .init(readableItems: 45, completedItems: 1, inProgressItems: 4),
+    recentlyAdded: samples(3),
+    continueSeries: []
+  )
+  await library.cache.store(HomePreview(preview, library: nil))
+  await library.reloadHome()
+  #expect(library.home == nil && !library.isPreview && library.homeError != nil)
+  #expect(await library.cache.preview(nil) == nil)
+  await library.close()
+}

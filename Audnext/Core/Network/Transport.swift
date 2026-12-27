@@ -48,7 +48,15 @@ struct Request: Sendable {
     request.httpMethod = method.rawValue
     request.httpShouldHandleCookies = false
     if origin.isLocalHTTP { request.allowsCellularAccess = false }
-    request.timeoutInterval = path.hasSuffix("/close") || path.hasSuffix("/logout") ? 6 : 25
+    if path.hasSuffix("/close") || path.hasSuffix("/logout") {
+      request.timeoutInterval = 6
+    } else if method == .get && path.hasSuffix("/skip-settings") {
+      // Optional playback rules should not hold the audio slot for a full
+      // network timeout on a slow or partially upgraded site.
+      request.timeoutInterval = 5
+    } else {
+      request.timeoutInterval = 25
+    }
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     if method != .get {
       request.setValue(origin.value, forHTTPHeaderField: "Origin")

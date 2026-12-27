@@ -29,6 +29,7 @@ final class ReaderPlayer {
   var processing: ProcessingState = .inactive
   var speed: Double = 1
   var preference: PlaybackPreference = .automatic
+  private(set) var sessionPreference: PlaybackPreference = .automatic
   var skipStore: SkipStore?
   var skip: SkipSettings?
   var sleep: SleepPlan?
@@ -185,6 +186,7 @@ final class ReaderPlayer {
     pausedSeek = nil
     let previousList = current == nil && savedQueue?.current.id == entry.id ? savedQueue?.following : nil
     current = entry
+    sessionPreference = entry.stream ?? preference
     book = nil
     positionMs = 0
     timeline = nil
@@ -226,7 +228,8 @@ final class ReaderPlayer {
     let layout = try detail.checkedTimeline()
     let requested = try entry.start(in: layout)
     try Task.checkCancellation()
-    if preferDownloaded, detail.permissions.download, downloads?.books[layout.mediaVersionId]?.valid == true,
+    if entry.stream == nil, preferDownloaded, detail.permissions.download,
+      downloads?.books[layout.mediaVersionId]?.valid == true,
       downloads?.allowed == true
     {
       try await openDownloaded(layout.mediaVersionId, entry: entry)
@@ -248,7 +251,7 @@ final class ReaderPlayer {
       item: detail.id,
       timeline: layout,
       startMs: requested,
-      mode: preference
+      mode: sessionPreference
     )
     let initial = try await sessions.create(command)
     if Task.isCancelled {
@@ -269,7 +272,11 @@ final class ReaderPlayer {
     if start != positionMs {
       positionMs = start
       record(.seek)
-      try await select(at: start)
+      if initial.state == .ready, try initial.slice(at: start) != nil {
+        try await prepare(initial, at: start)
+      } else {
+        try await select(at: start)
+      }
     } else {
       try await prepare(initial, at: start)
     }
@@ -284,6 +291,9 @@ final class ReaderPlayer {
     processing = .inactive
     prefetch?.cancel()
     prefetch = nil
+    // A speculative selection may have reached the server before cancellation.
+    // Never present its old target as current after a seek or a sleep boundary.
+    if advancedTarget { playback = nil }
     advancedTarget = false
     outputId = nil
     stallTask?.cancel()
@@ -429,7 +439,13 @@ final class ReaderPlayer {
         play(current.resuming(timeline.position(at: positionMs)), then: queue)
       } else {
         play(
-          PlayRequest(current.itemId, title: current.title, selection: current.selection, download: current.download),
+          PlayRequest(
+            current.itemId,
+            title: current.title,
+            selection: current.selection,
+            download: current.download,
+            stream: current.stream
+          ),
           then: queue
         )
       }
@@ -469,6 +485,41 @@ final class ReaderPlayer {
         replace { player in try await player.select(at: ms) }
       }
     }
+  }
+
+  /// Switch only this album. The next album follows the saved preference.
+  /// Retire the current session before creating the replacement, even on a
+  /// server with a single playback slot.
+  func changeSource(to stream: PlaybackPreference?) {
+    guard let current, let timeline, !opening, resumeChoice == nil else { return }
+    let version = timeline.mediaVersionId
+    if stream == nil {
+      guard let downloads, downloads.allowed, let copy = downloads.books[version],
+        copy.book.id == current.itemId, copy.valid
+      else { notice = ReaderError.downloadDenied.errorDescription; return }
+    } else if !networkAvailable {
+      notice = ReaderError.network.errorDescription
+      return
+    }
+    settle()
+    let point = timeline.position(at: min(range.upperBound - 1, max(range.lowerBound, positionMs)))
+    let playing = wantsPlayback
+    let previousPlan = sleep
+    let offset = sequenceOffset
+    func updated(_ entry: PlayRequest) -> PlayRequest {
+      if let stream { return entry.streaming(stream) }
+      return entry.onDevice(version)
+    }
+    let target = updated(current.resuming(point))
+    var continuation = queue
+    for i in continuation.indices {
+      guard continuation[i].itemId == current.itemId && continuation[i].selection?.version == version else { break }
+      continuation[i] = updated(continuation[i])
+    }
+    play(target, then: continuation)
+    sequenceOffset = offset
+    if let previousPlan { sleep = previousPlan }
+    if !playing { pause() }
   }
 
   func setSpeed(_ rate: Double) {

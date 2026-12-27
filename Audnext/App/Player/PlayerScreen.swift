@@ -11,7 +11,8 @@ struct PlayerScreen: View {
   @State private var capturedTitle: String?
   @State private var feedback: FeedbackTopic?
   private enum Panel: String, Identifiable {
-    case speed, sleep, effects, captions, queue, bookmarks, chapters, skip, addTrack, history, feedback, share, jump
+    case speed, sleep, effects, captions, source, queue, bookmarks, chapters, skip, addTrack, history, feedback, share,
+      jump
     var id: String { rawValue }
   }
 
@@ -73,6 +74,7 @@ struct PlayerScreen: View {
       case .feedback: FeedbackComposer(topic: feedback)
       case .speed: SpeedPanel()
       case .effects: EffectsPanel()
+      case .source: SourcePanel()
       case .captions: CaptionScreen()
       case .sleep: SleepPanel()
       case .queue: PlaybackQueueSheet()
@@ -130,6 +132,7 @@ struct PlayerScreen: View {
         Button("本书收听明细", systemImage: "clock.arrow.circlepath") { panel = .history }
       }
       if player.timeline != nil { Button("字幕跟读", systemImage: "captions.bubble") { panel = .captions } }
+      if player.timeline != nil { Button("切换播放来源", systemImage: "arrow.triangle.swap") { panel = .source } }
       if player.book != nil { Button("跳过片头片尾", systemImage: "forward.end") { panel = .skip } }
       if reader.online, let book = player.book {
         Button("加入书单", systemImage: "music.note.list") {

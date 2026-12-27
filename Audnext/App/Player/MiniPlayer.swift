@@ -8,9 +8,7 @@ struct MiniPlayer: View {
     if let current = player.current {
       HStack(spacing: 4) {
         Button {
-          if !player.wantsPlayback && player.state == .paused && player.resumeChoice == nil { player.resume() }
-          reader.playSequence += 1
-          reader.tab = .player
+          reader.openPlayer(resumePaused: true)
         } label: {
           HStack(spacing: 12) {
             BookArtwork(cover: player.book?.cover, title: current.title, size: 120, radius: 9)
@@ -26,17 +24,16 @@ struct MiniPlayer: View {
         .simultaneousGesture(
           DragGesture(minimumDistance: 24).onEnded { value in
             if value.translation.height < -32 && abs(value.translation.width) < -value.translation.height {
-              reader.playSequence += 1
-              reader.tab = .player
+              reader.openPlayer(resumePaused: false)
             }
           }
         )
-        .contextMenu {
-          Button("只打开播放器", systemImage: "chevron.up") {
-            reader.playSequence += 1
-            reader.tab = .player
+        .highPriorityGesture(
+          LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+            reader.openPlayer(resumePaused: false)
           }
-        }
+        )
+        .accessibilityAction(named: "只打开播放器") { reader.openPlayer(resumePaused: false) }
         if player.resumeChoice != nil {
           Button("选择位置") {
             reader.playSequence += 1

@@ -80,6 +80,7 @@ final class ReaderContext {
     player.journal = journal
     bookmarks.journal = journal
     downloads.journal = journal
+    library.dropArtwork = { [weak self] in self?.covers.clear() }
     library.warm = { [weak self] items in
       guard let self, active, network.unmetered && online else { return }
       covers.prefetch(Array(items.prefix(3)), network: network)
@@ -196,7 +197,15 @@ final class ReaderContext {
       library.account = value
       try? AccountVault(store: site.store).update(api.identity.deviceKey, username: value.username, label: rules.name)
       progress.limit = min(100, max(1, value.limits.syncBatch))
-    } catch { if !Task.isCancelled { message = ReaderError.message(error) } }
+    } catch {
+      if !Task.isCancelled && active {
+        if (error as? ReaderError)?.removesPreview == true {
+          library.account = nil
+          await library.restrict(error)
+        }
+        message = ReaderError.message(error)
+      }
+    }
     if active {
       downloads.connectivity(online, permitsDownloads: rules.webPlayback && rules.webDownload != false)
       if let offline = player.offline, online {
@@ -230,6 +239,15 @@ final class ReaderContext {
       if !player.wantsPlayback { player.resume() }
     } else {
       player.play(entry, then: queue)
+    }
+    playSequence += 1
+    tab = .player
+  }
+
+  func openPlayer(resumePaused: Bool) {
+    guard active else { return }
+    if resumePaused && player.state == .paused && player.resumeChoice == nil && !player.interruptionResume {
+      player.resume()
     }
     playSequence += 1
     tab = .player

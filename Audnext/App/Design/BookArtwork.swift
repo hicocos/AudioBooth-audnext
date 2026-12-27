@@ -7,6 +7,18 @@ struct BookArtwork: View {
   var size = 240
   var radius: CGFloat = 12
   @State private var artwork: UIImage?
+  @State private var displayed: Cover?
+
+  private struct ArtworkKey: Equatable {
+    let cover: Cover?
+    let size: Int
+    let online: Bool
+  }
+
+  private var thumbnail: UIImage? {
+    if displayed == cover, let artwork { return artwork }
+    return reader.covers.cached(cover, size: size)
+  }
 
   private var fallback: some View {
     let seed = title.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFF }
@@ -39,7 +51,7 @@ struct BookArtwork: View {
   var body: some View {
     Rectangle().fill(Color.mist)
       .overlay {
-        if let artwork {
+        if let artwork = thumbnail {
           GeometryReader { geometry in
             Image(uiImage: artwork).resizable().scaledToFill()
               .frame(width: geometry.size.width, height: geometry.size.height)
@@ -53,9 +65,10 @@ struct BookArtwork: View {
         RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(.black.opacity(0.07), lineWidth: 0.5)
       }
       .accessibilityHidden(true)
-      .task(id: cover) {
-        artwork = nil
-        guard let cover else { return }
+      .task(id: ArtworkKey(cover: cover, size: size, online: reader.online)) {
+        displayed = cover
+        artwork = reader.covers.cached(cover, size: size)
+        guard let cover, artwork == nil else { return }
         let next = try? await reader.covers.image(cover, size: size)
         if !Task.isCancelled { artwork = next }
       }

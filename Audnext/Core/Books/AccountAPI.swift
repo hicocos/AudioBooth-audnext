@@ -17,10 +17,48 @@ struct ListeningReport: Decodable, Sendable {
   }
   let days: Int
   let timeZone: String
+  let startDate: String?
   let previous: Total
   let totals: Total
   let series: [Sample]
   let top: [Entry]
+}
+
+extension ListeningReport {
+  /// Series labels are MM/DD and don't include a year. Anchor the first
+  /// calendar day on the server's date, including New Year and DST changes.
+  func byDate(now: Date = Date()) throws -> [String: Int64] {
+    guard days == 7 || days == 30, series.count == days,
+      let zone = TimeZone(identifier: timeZone)
+    else { throw ReaderError.invalidResponse }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
+    let first: Date
+    if let startDate {
+      let fields = startDate.split(separator: "-").compactMap { Int($0) }
+      guard fields.count == 3, (1...9999).contains(fields[0]), (1...12).contains(fields[1]),
+        (1...31).contains(fields[2]),
+        let day = calendar.date(from: DateComponents(year: fields[0], month: fields[1], day: fields[2], hour: 12))
+      else { throw ReaderError.invalidResponse }
+      first = day
+    } else {
+      guard let day = calendar.date(byAdding: .day, value: 1 - days, to: now) else { throw ReaderError.invalidResponse }
+      first = day
+    }
+    var values: [String: Int64] = [:]
+    for (i, sample) in series.enumerated() {
+      guard let date = calendar.date(byAdding: .day, value: i, to: first), sample.listenedMs >= 0 else {
+        throw ReaderError.invalidResponse
+      }
+      let parts = calendar.dateComponents([.year, .month, .day], from: date)
+      let key = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+      guard sample.label == key || sample.label == String(key.suffix(5)).replacingOccurrences(of: "-", with: "/") else {
+        throw ReaderError.invalidResponse
+      }
+      values[key] = sample.listenedMs
+    }
+    return values
+  }
 }
 
 struct SiteNotice: Decodable, Identifiable, Sendable {

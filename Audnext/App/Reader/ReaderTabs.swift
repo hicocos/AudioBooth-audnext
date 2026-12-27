@@ -26,9 +26,23 @@ enum ReaderRoute: Hashable {
 struct ReaderTabs: View {
   @Environment(ReaderContext.self) private var reader
 
+  @State private var centralIcon: UIImage?
+  private struct CoverKey: Equatable {
+    let cover: Cover?
+    let playing: Bool
+    let online: Bool
+  }
+
   var body: some View {
-    @Bindable var reader = reader
-    TabView(selection: $reader.tab) {
+    let icon = CoverKey(cover: reader.player.book?.cover, playing: reader.player.wantsPlayback, online: reader.online)
+    TabView(
+      selection: Binding(
+        get: { reader.tab },
+        set: { tab in
+          if tab == .player { reader.openPlayer(resumePaused: reader.tab != .player) } else { reader.tab = tab }
+        }
+      )
+    ) {
       if !reader.offlineOnly {
         ReaderStack { HomeScreen() }
           .tabItem { Label("首页", systemImage: "house") }.tag(ReaderTab.home)
@@ -36,7 +50,14 @@ struct ReaderTabs: View {
       ReaderStack { DiscoverScreen() }
         .tabItem { Label("发现", systemImage: "safari") }.tag(ReaderTab.discover)
       ReaderStack(mini: false) { PlayerScreen() }
-        .tabItem { Label("播放", systemImage: "play.circle.fill") }.tag(ReaderTab.player)
+        .tabItem {
+          if let centralIcon {
+            Image(uiImage: centralIcon).renderingMode(.original)
+          } else {
+            Image(systemName: "play.circle.fill")
+          }
+          Text("播放")
+        }.tag(ReaderTab.player)
       if reader.offlineOnly {
         ReaderStack { DownloadsScreen() }
           .tabItem { Label("下载", systemImage: "arrow.down.circle") }.tag(ReaderTab.shelf)
@@ -57,6 +78,12 @@ struct ReaderTabs: View {
             .frame(maxWidth: .infinity, minHeight: 40).background(.regularMaterial)
         }
       }
+    }
+    .task(id: icon) {
+      guard let cover = icon.cover else { centralIcon = nil; return }
+      let image = try? await reader.covers.image(cover, size: 120)
+      guard !Task.isCancelled else { return }
+      centralIcon = image.map { Self.tabArtwork($0, playing: icon.playing) }
     }
     .onChange(of: reader.player.speed) { _, rate in reader.settings.speed = rate }
     .overlay(alignment: .top) {
@@ -80,6 +107,28 @@ struct ReaderTabs: View {
         }
       }
     }
+  }
+
+  private static func tabArtwork(_ cover: UIImage, playing: Bool) -> UIImage {
+    let bounds = CGRect(x: 0, y: 0, width: 29, height: 29)
+    let renderer = UIGraphicsImageRenderer(bounds: bounds)
+    return renderer.image { context in
+      UIBezierPath(ovalIn: bounds).addClip()
+      let scale = 29 / max(1, min(cover.size.width, cover.size.height))
+      let w = cover.size.width * scale
+      let h = cover.size.height * scale
+      cover.draw(in: CGRect(x: (29 - w) / 2, y: (29 - h) / 2, width: w, height: h))
+      UIColor.black.withAlphaComponent(0.28).setFill()
+      context.fill(bounds)
+      let symbol = playing ? "waveform" : "play.fill"
+      let config = UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)
+      if let icon = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(
+        .white,
+        renderingMode: .alwaysOriginal
+      ) {
+        icon.draw(at: CGPoint(x: (29 - icon.size.width) / 2 + (playing ? 0 : 1), y: (29 - icon.size.height) / 2))
+      }
+    }.withRenderingMode(.alwaysOriginal)
   }
 
   private func clear(_ text: String) {

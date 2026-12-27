@@ -17,7 +17,9 @@ struct HomeScreen: View {
         }
         if let lead = library.listening.items.first {
           ResumeFeature(book: lead)
-        } else if library.listening.loading || !library.listening.loaded && library.listening.problem == nil {
+        } else if library.listening.loading
+          || !library.listening.loaded && library.listening.problem == nil && library.homeError == nil
+        {
           PlaceholderFeature()
         } else {
           WelcomeFeature()
@@ -51,7 +53,9 @@ struct HomeScreen: View {
           }
           LibraryCounts(counts: home.counts).readerCard(inset: 12)
           if library.isPreview {
-            Text("上次缓存的馆藏 · 正在联网更新").font(.caption).foregroundStyle(Color.muted)
+            Text(library.loadingHome ? "上次缓存的馆藏 · 正在联网更新" : "上次缓存的馆藏 · 暂未更新").font(.caption).foregroundStyle(
+              Color.muted
+            )
           }
           if library.listening.items.count > 1 {
             VStack(alignment: .leading, spacing: 6) {

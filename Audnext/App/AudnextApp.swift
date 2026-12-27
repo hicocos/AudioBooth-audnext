@@ -44,13 +44,7 @@ struct AudnextApp: App {
               }
             }
         } else if model.restoring {
-          ZStack {
-            Color.paper.ignoresSafeArea()
-            VStack(spacing: 24) {
-              Image("CloudMark").resizable().scaledToFit().frame(width: 92)
-              ProgressView("正在连接站点…")
-            }
-          }
+          RestoringScreen(identity: model.restoringIdentity).id(model.restoringIdentity?.deviceKey)
         } else {
           SignInScreen()
         }
@@ -80,6 +74,7 @@ final class AppModel {
   private(set) var reader: ReaderContext?
   private(set) var busy = false
   private(set) var restoring = true
+  private(set) var restoringIdentity: ReaderIdentity?
   var lastSite: String = ""
   var problem: String?
   var retryRestore = false
@@ -147,11 +142,14 @@ final class AppModel {
     retryRestore = false
     busy = true
     problem = nil
-    defer { restoring = false; busy = false }
+    defer { restoringIdentity = nil; restoring = false; busy = false }
     do {
       guard let saved = try RememberedLogin.read(from: store) else { return }
       lastSite = saved.site
       let site = self.site(at: try Origin(saved.site))
+      if site.permitted {
+        restoringIdentity = ReaderIdentity(origin: site.origin, userId: saved.userId, deviceId: saved.deviceId)
+      }
       if requested && !site.permitted {
         retryRestore = true
         network.request(site.origin) { [weak self] in await self?.restore() }
@@ -175,6 +173,9 @@ final class AppModel {
       let api = try await site.restore(saved)
       try await install(api: api, site: site, rules: rules)
     } catch {
+      if let identity = restoringIdentity, (error as? ReaderError)?.removesPreview == true {
+        await LibraryCache(identity: identity).clear()
+      }
       retryRestore = (try? RememberedLogin.read(from: store)) != nil
       problem = ReaderError.message(error)
     }

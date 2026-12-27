@@ -83,6 +83,7 @@ struct PlayRequest: Codable, Sendable, Equatable, Identifiable {
   let selection: TrackSelection?
   let position: Position?
   let download: ReaderID?
+  let stream: PlaybackPreference?
   /// Optional for queues saved before directory selection was distinguished
   /// from an exact bookmark, shared position or manual seek.
   private let directory: Bool?
@@ -95,6 +96,7 @@ struct PlayRequest: Codable, Sendable, Equatable, Identifiable {
     selection: TrackSelection? = nil,
     position: Position? = nil,
     download: ReaderID? = nil,
+    stream: PlaybackPreference? = nil,
     fromDirectory: Bool = false
   ) {
     itemId = item
@@ -102,6 +104,7 @@ struct PlayRequest: Codable, Sendable, Equatable, Identifiable {
     self.selection = selection
     self.position = position
     self.download = download
+    self.stream = download == nil ? stream : nil
     directory = fromDirectory ? true : nil
   }
 
@@ -127,8 +130,12 @@ struct PlayRequest: Codable, Sendable, Equatable, Identifiable {
     )
   }
 
+  func streaming(_ mode: PlaybackPreference) -> Self {
+    Self(itemId, title: title, selection: selection, position: position, stream: mode, fromDirectory: directory == true)
+  }
+
   func resuming(_ position: Position) -> Self {
-    Self(itemId, title: title, selection: selection, position: position, download: download)
+    Self(itemId, title: title, selection: selection, position: position, download: download, stream: stream)
   }
 }
 

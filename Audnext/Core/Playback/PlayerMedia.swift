@@ -177,7 +177,11 @@ extension ReaderPlayer {
     recoveryCount += 1
     stableAfter = positionMs + 5000
     if case .credentials = failure, access != nil { reloadCredentials(); return }
-    if case .decoding = failure, lease.trackSelection == true, preference != .direct {
+    if case .decoding = failure, sessionPreference == .direct {
+      fail(ReaderError.explanation("这段音频无法直放，请在更多中切换到自动选择或转码。"))
+      return
+    }
+    if case .decoding = failure, lease.trackSelection == true, sessionPreference != .direct {
       forcedTrack = timeline.track(at: positionMs).id
     }
     let ms = min(positionMs, range.upperBound - 1)

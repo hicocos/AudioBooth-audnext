@@ -107,7 +107,7 @@ struct ListeningJournalScreen: View {
     do {
       let result = try await reader.api.listening(days: 30)
       guard !Task.isCancelled else { return }
-      samples = Dictionary(result.series.map { ($0.label, $0.listenedMs) }, uniquingKeysWith: max)
+      samples = try result.byDate()
     } catch { if !Task.isCancelled { problem = ReaderError.message(error) } }
   }
 }

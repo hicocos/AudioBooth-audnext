@@ -16,6 +16,7 @@ final class ReaderLibrary {
     }
   }
   private(set) var isPreview = false
+  @ObservationIgnored var dropArtwork: (@MainActor () -> Void)?
   @ObservationIgnored var warm: (@MainActor ([Cover]) -> Void)?
   @ObservationIgnored private var homeTask: Task<Void, Never>?
   @ObservationIgnored private var homeDate: ContinuousClock.Instant?
@@ -45,16 +46,23 @@ final class ReaderLibrary {
   var libraryName: String { libraries.first { $0.id == selectedLibrary }?.name ?? "全部书库" }
 
   func reloadLibraries() async {
+    guard !closed else { return }
     do {
       let list = try await api.libraries()
       try Task.checkCancellation()
+      guard !closed else { return }
       libraries = list
       if let selectedLibrary, !list.contains(where: { $0.id == selectedLibrary }) {
         self.selectedLibrary = nil
       }
       librariesError = nil
     } catch {
-      if !Task.isCancelled { librariesError = ReaderError.message(error) }
+      guard !closed, !Task.isCancelled else { return }
+      librariesError = ReaderError.message(error)
+      if (error as? ReaderError)?.removesPreview == true {
+        libraries = []
+        await restrict(error)
+      }
     }
   }
 
@@ -68,6 +76,16 @@ final class ReaderLibrary {
     isPreview = false
     loadingHome = false
     listening.clear()
+  }
+
+  /// Invalidate both halves of the home request on a permissions failure.
+  /// A late success from the other endpoint must not refill the disk cache.
+  func restrict(_ error: Error) async {
+    guard !closed else { return }
+    invalidateHome()
+    homeError = ReaderError.message(error)
+    dropArtwork?()
+    await cache.clear()
   }
 
   func close() async {
@@ -113,9 +131,7 @@ final class ReaderLibrary {
         homeError = ReaderError.message(error)
         homeDate = nil
         if (error as? ReaderError)?.removesPreview == true {
-          home = nil
-          isPreview = false
-          await cache.clear()
+          await restrict(error)
         }
       }
       await recent
@@ -125,9 +141,20 @@ final class ReaderLibrary {
   }
 
   func loadRecent(reset: Bool = false, more: Bool = false) async {
+    guard !closed else { return }
     let library = selectedLibrary
+    let token = homeRequest
+    var denied: ReaderError?
     await listening.load(more: more, reset: reset) { [api] cursor in
-      try await api.continuing(library: library, cursor: cursor)
+      do { return try await api.continuing(library: library, cursor: cursor) } catch let failure as ReaderError
+        where failure.removesPreview
+      {
+        denied = failure
+        throw failure
+      }
+    }
+    if let denied, !Task.isCancelled, token == homeRequest, library == selectedLibrary {
+      await restrict(denied)
     }
   }
 

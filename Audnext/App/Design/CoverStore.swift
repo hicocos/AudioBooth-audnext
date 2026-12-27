@@ -21,6 +21,15 @@ final class CoverStore {
     cache.countLimit = 160
   }
 
+  func cached(_ cover: Cover?, size: Int) -> UIImage? {
+    guard let cover else { return nil }
+    for candidate in [120, 240, 360, 480] where candidate >= size {
+      let key = "\(cover.mediaVersionId)/\(cover.resourceId)/\(candidate)"
+      if let image = cache.object(forKey: key as NSString) { return image }
+    }
+    return nil
+  }
+
   func image(_ cover: Cover, size: Int) async throws -> UIImage {
     let prefix = "\(cover.mediaVersionId)/\(cover.resourceId)/"
     for candidate in [120, 240, 360, 480] where candidate >= size {
@@ -78,7 +87,7 @@ final class CoverStore {
     await disk.clear()
   }
 
-  private nonisolated static func thumbnail(_ data: Data, size: Int) async throws -> UIImage {
+  nonisolated static func thumbnail(_ data: Data, size: Int) async throws -> UIImage {
     let options: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,

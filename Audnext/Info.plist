@@ -46,6 +46,8 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>在你选择使用相机扫码后读取听书站点地址。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>连接你确认的局域网听书站点，以浏览书库、收听和下载有声书。</string>
 	<key>LSRequiresIPhoneOS</key>

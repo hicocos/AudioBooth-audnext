@@ -4,6 +4,7 @@ struct AccountsScreen: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(AppModel.self) private var model
   @State private var adding = false
+  @State private var code = false
 
   var body: some View {
     ScrollView {
@@ -12,6 +13,7 @@ struct AccountsScreen: View {
           Label(reader.rules.name, systemImage: reader.site.origin.isLocalHTTP ? "lock.open" : "lock.shield")
             .font(.headline)
           Text(reader.site.origin.value).foregroundStyle(Color.muted).font(.footnote).textSelection(.enabled)
+          if !reader.site.origin.isLocalHTTP { Button("显示站点二维码", systemImage: "qrcode") { code = true } }
           if reader.site.origin.isLocalHTTP {
             Text("未加密 · 仅在可信的私人网络使用").font(.footnote).foregroundStyle(Color.rust)
             Button(reader.requiresConsent ? "确认并恢复连接" : "暂停局域网连接") {
@@ -29,6 +31,7 @@ struct AccountsScreen: View {
     }
     .readerPage("服务器与账号")
     .onAppear { model.refreshProfiles() }
+    .sheet(isPresented: $code) { SiteCode(origin: reader.site.origin) }
     .confirmationDialog("前往登录页添加其他账号？", isPresented: $adding, titleVisibility: .visible) {
       Button("继续") { Task { await model.switchAccount() } }
     }

@@ -293,3 +293,54 @@ import Testing
   #expect(player.state == .playing && audio.mediaMs == 0 && audio.loads == 2)
   await player.shutDown()
 }
+
+@Test @MainActor func sourceSwitchHoldsCursorAndSleepWithSingleSlot() async throws {
+  let edition = Edition()
+  let stub = Stub { request, count in
+    let path = request.url?.path ?? ""
+    if path.hasSuffix("/\(edition.item)") { return Response(200, data: edition.detail) }
+    if path.hasSuffix("/skip-settings") { return Response(404) }
+    if path.hasSuffix("/sessions") {
+      if count == 1 { return Response(201, data: edition.playback(at: 75000, start: 75000)) }
+      let data = try #require(request.httpBody)
+      struct Command: Decodable {
+        struct Caps: Decodable { let hls: Bool; let formats: [[String: String]] }
+        let startPosition: Position
+        let capabilities: Caps
+      }
+      let command = try Wire.decode(Command.self, from: data)
+      #expect(command.startPosition.bookMs == 76000)
+      #expect(command.capabilities.formats.isEmpty && command.capabilities.hls)
+      return Response(201, data: edition.playback(at: 76000, mode: "transcode", start: 76000))
+    }
+    if path.hasSuffix("/close") {
+      return Response(200, data: Data(edition.lease("closed", start: count == 1 ? 75000 : 76000).utf8))
+    }
+    if path.hasSuffix("/sync/batches") { return try Edition.receipt(#require(request.httpBody)) }
+    throw ReaderError.invalidResponse
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer { try? FileManager.default.removeItem(at: files.folder) }
+  let output = OutputStub()
+  let player = try ReaderPlayer(
+    api: api,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files),
+    output: output
+  )
+  player.play(PlayRequest(edition.item, title: "海岸"))
+  await player.operation?.value
+  output.tick(16000)
+  player.setSleep(minutes: 15)
+  let plan = player.sleep
+  player.pause()
+  player.changeSource(to: .hls)
+  await player.operation?.value
+  let paths = await stub.all().compactMap { $0.url?.lastPathComponent }.filter { $0 == "sessions" || $0 == "close" }
+  #expect(Array(paths.prefix(3)) == ["sessions", "close", "sessions"])
+  #expect(player.positionMs == 76000 && !player.wantsPlayback && player.sleep == plan)
+  #expect(player.sessionPreference == .hls && player.mode == .transcode && player.preference == .automatic)
+  #expect(output.mediaMs == 6000)
+  await player.shutDown()
+}

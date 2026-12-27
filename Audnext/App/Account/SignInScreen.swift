@@ -14,6 +14,7 @@ struct SignInScreen: View {
   @State private var challenge: LoginChallenge?
   @State private var confirmDevice = false
   @State private var registering = false
+  @State private var scanning = false
   @State private var created: String?
   @State private var newDevice = false
   @State private var showPassword = false
@@ -67,6 +68,13 @@ struct SignInScreen: View {
     }
     .onChange(of: code) {
       if !code.isEmpty { model.problem = nil }
+    }
+    .sheet(isPresented: $scanning) {
+      SiteScanner { origin in
+        if address != origin.value { username = ""; password = ""; code = ""; needsCode = false }
+        address = origin.value
+        model.problem = nil
+      }
     }
     .sheet(isPresented: $registering) {
       if let site, let rules {
@@ -139,6 +147,9 @@ struct SignInScreen: View {
         .keyboardType(.URL).textContentType(.URL)
         .focused($focused, equals: .site).submitLabel(.go)
         .onSubmit { Task { await connect() } }
+      SymbolButton("扫描站点二维码", "qrcode.viewfinder") {
+        focused = nil; scanning = true
+      }
     }
     Button {
       Task { await connect() }
