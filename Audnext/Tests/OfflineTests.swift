@@ -259,6 +259,54 @@ private func authorizedBook(_ edition: Edition) throws -> OfflineBook {
   await player.shutDown()
 }
 
+@Test @MainActor func explicitOfflineQueueCanContinueAcrossAlbumsWithoutAutomaticStreamSwitching() async throws {
+  let first = try authorizedBook(Edition())
+  let second = try authorizedBook(Edition())
+  let copies = [first, second]
+  let stub = Stub { request, _ in
+    let copy = try #require(copies.first { request.url?.path.contains($0.id.description) == true })
+    let index = try #require(copy.manifest.files.firstIndex { $0.url == request.url?.path })
+    let file = copy.manifest.files[index]
+    return Response(206, data: Data([UInt8(index + 1)]), etag: file.etag, contentRange: "bytes 0-0/1")
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  for copy in copies { try files.save(copy, as: copy.file) }
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  let downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+  for copy in copies { try await downloads.audio.transfer(copy.manifest, api: api) { _ in } }
+  downloads.connectivity(false, permitsDownloads: true)
+  progress.connected = false
+  await api.setConnectivity(false)
+  let audio = OutputStub()
+  let player = ReaderPlayer(api: api, sessions: sessions, progress: progress, output: audio, downloads: downloads)
+  player.restoreQueue(from: files)
+  player.networkAvailable = false
+  player.switchOnDisconnect = false
+  let start = PlayRequest(first.book.id, title: "第一本", download: first.id)
+  let continuation = PlayRequest(second.book.id, title: "第二本")
+  let missing = PlayRequest(ReaderID(), title: "尚未下载")
+  player.play(start, then: [continuation, missing])
+  await player.operation?.value
+  #expect(player.state == .playing && player.offline?.version == first.id)
+  player.advanceQueue()
+  await player.operation?.value
+  #expect(player.state == .playing && player.offline?.version == second.id)
+  #expect(player.savedQueue?.current.download == second.id && player.queue == [missing])
+  player.advanceQueue()
+  await player.operation?.value
+  #expect(player.waitingForConnection && player.current == missing && player.preceding.count == 2)
+  player.selectEntry(start.id)
+  await player.operation?.value
+  #expect(player.state == .playing && player.offline?.version == first.id && player.queue.count == 2)
+  #expect(await stub.all().count == 4)
+  await player.shutDown()
+}
+
 @Test func editionAwareReadingLists() async throws {
   let edition = Edition()
   var copy = try authorizedBook(edition)

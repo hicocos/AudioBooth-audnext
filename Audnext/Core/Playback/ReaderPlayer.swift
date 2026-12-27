@@ -741,7 +741,19 @@ final class ReaderPlayer {
     let playing = wantsPlayback
     guard let episode = compatibleEpisode(next), let timeline else {
       let plan = sleep
-      play(next, then: following, precededBy: earlier)
+      // A list originally saved online can be explicitly resumed from a
+      // download. Continuing it offline is independent of the preference
+      // for switching a *playing stream* when the network disappears.
+      // Resolve each book only as needed and leave missing entries in order.
+      let destination: PlayRequest
+      if !networkAvailable, current?.download != nil, next.download == nil, next.stream == nil,
+        let copy = downloads?.localMatch(next)
+      {
+        destination = next.onDevice(copy.id)
+      } else {
+        destination = next
+      }
+      play(destination, then: following, precededBy: earlier)
       if case .episodes = plan, next.selection != nil { sleep = plan }
       if !playing { pause() }
       return
