@@ -846,3 +846,56 @@ func authorizedBook(_ edition: Edition) throws -> OfflineBook {
   await downloads.shutdown()
   await player.shutDown()
 }
+
+@Test(arguments: [
+  ReaderError.network, .server(502, ""), .server(504, ""), .server(403, "FORBIDDEN"),
+  .server(503, "SITE_MAINTENANCE"), .server(504, "ACCESS_DENIED"), .loginRequired,
+  .invalidSession, .invalidResponse, .explanation("站点证书未通过验证"),
+])
+@MainActor func outageFallbackRequiresAnUnexpiredLocalGrant(error: ReaderError) async throws {
+  let login = try Credentials(Fixture.auth(), origin: Fixture.origin)
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(ReaderID().description)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let files = try DeviceFiles(identity: login.identity, root: root)
+  let copy = try authorizedBook(Edition())
+  try files.save(copy, as: copy.file)
+  let rules = Data(#"{"name":"原站点","setup_required":false,"maintenance":false,"web_playback":true}"#.utf8)
+  try files.save(Wire.decode(SiteRules.self, from: rules), as: "site.json")
+  let stub = Stub { _, _ in throw error }
+  let site = Site(origin: Fixture.origin, store: MemoryStore(), transport: stub)
+  let api = ReaderAPI(site: site, tokens: login, remember: false)
+  let downloads = try Downloads(
+    api: api,
+    files: files,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files)
+  )
+  let outage = [ReaderError.network, .server(502, ""), .server(504, "")].contains(error)
+  if outage {
+    let restored = try await RestorePlan.load(site: site, saved: login.saved, reachable: true, root: root)
+    #expect(restored.local && restored.rules.name == "原站点")
+    let result = try await downloads.start(copy.id)
+    #expect(result.version == copy.id && result.expires > Date())
+    var expired = copy
+    expired.checkedAt = Date().addingTimeInterval(-31 * 86400)
+    try files.save(expired, as: copy.file)
+    let cold = try Downloads(
+      api: api,
+      files: files,
+      sessions: PlaybackSessions(api: api, files: files),
+      progress: ProgressQueue(api: api, files: files)
+    )
+    await #expect(throws: error) {
+      try await RestorePlan.load(site: site, saved: login.saved, reachable: true, root: root)
+    }
+    await #expect(throws: ReaderError.offlineExpired) { try await cold.start(copy.id) }
+    await cold.shutdown()
+  } else {
+    await #expect(throws: error) {
+      try await RestorePlan.load(site: site, saved: login.saved, reachable: true, root: root)
+    }
+    await #expect(throws: error) { try await downloads.start(copy.id) }
+  }
+  #expect(await stub.count("/api/v1/auth/refresh") == 0)
+  await downloads.shutdown()
+}

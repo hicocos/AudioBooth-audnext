@@ -626,7 +626,7 @@ final class Downloads {
     guard allowed else { throw ReaderError.downloadDenied }
     // Recheck an expired grant online before rejecting a saved queue entry.
     // On network failure the original grant still has to pass authorize().
-    if !connected || copy.status != .ready { try copy.authorize() }
+    if !connected || !copy.hasLocalAudio { try copy.authorize() }
     let layout = copy.manifest.timeline
     let token = invalidations[version]
     let local = positions[version]
@@ -640,13 +640,8 @@ final class Downloads {
     if connected {
       do {
         copy = try await authorizedCopy(version)
-        if let settings = try? await api.skipSettings(item: copy.book.id) {
-          copy = try currentCopy(version, since: token)
-          if settings.revision >= (copy.skip?.revision ?? 0) {
-            copy.skip = settings
-            try store(copy)
-          }
-        }
+        let item = copy.book.id
+        async let skipRead = try? api.skipSettings(item: item)
         if let lease = copy.sync { await progress.flush(lease.branchId) }
         let pending = progress.pendingBranches.contains {
           $0.lease.itemId == copy.book.id && !$0.archived && $0.mode == .progress
@@ -695,8 +690,15 @@ final class Downloads {
             throw ReaderError.server(409, "REVISION_MISMATCH")
           }
         }
-      } catch ReaderError.network {
-        guard decision == nil else { throw ReaderError.network }
+        if let settings = await skipRead {
+          copy = try currentCopy(version, since: token)
+          if settings.revision >= (copy.skip?.revision ?? 0) {
+            copy.skip = settings
+            try store(copy)
+          }
+        }
+      } catch let failure as ReaderError where failure.permitsOfflineFallback {
+        guard decision == nil else { throw failure }
         try copy.authorize()
       }
     }

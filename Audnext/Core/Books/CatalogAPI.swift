@@ -120,7 +120,8 @@ extension ReaderAPI {
 
   func progress(_ item: ReaderID) async throws -> ReadingProgress {
     let progress: ReadingProgress = try await get("items/\(item)/progress")
-    guard progress.itemId == item else { throw ReaderError.invalidResponse }
+    guard progress.itemId == item, (0...9_007_199_254_740_991).contains(progress.revision)
+    else { throw ReaderError.invalidResponse }
     return progress
   }
 

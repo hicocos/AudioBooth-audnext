@@ -274,9 +274,7 @@ struct RestorePlan: Sendable {
     let connected = reachable != false && site.permitted
     return try await withThrowingTaskGroup(of: SiteRules?.self) { group in
       if connected {
-        group.addTask {
-          do { return try await site.rules() } catch ReaderError.network, ReaderError.localPaused { return nil }
-        }
+        group.addTask { try await site.rules() }
       }
       defer { group.cancelAll() }
       let inventory = try DownloadInventory(files: files, identity: identity)
@@ -288,9 +286,13 @@ struct RestorePlan: Sendable {
             return nil
           }
         }
-        let rules = try await group.next() ?? nil
-        try Task.checkCancellation()
-        if let rules { return Self(rules: rules, local: false, inventory: inventory) }
+        do {
+          let rules = try await group.next() ?? nil
+          try Task.checkCancellation()
+          if let rules { return Self(rules: rules, local: false, inventory: inventory) }
+        } catch let error as ReaderError where canFallback && error.permitsOfflineFallback {
+          try Task.checkCancellation()
+        }
       }
       guard canFallback, let cached else {
         throw site.permitted ? ReaderError.network : ReaderError.localPaused

@@ -51,6 +51,15 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
     return nil
   }
 
+  /// Offline grants remain subject to local expiry and cached site rules.
+  /// Only a connection outage or a plain reverse-proxy failure qualifies.
+  var permitsOfflineFallback: Bool {
+    switch self {
+    case .network, .localPaused, .server(502, "", nil), .server(504, "", nil): true
+    default: false
+    }
+  }
+
   var canRetry: Bool {
     switch self {
     case .network, .server(408, _, _), .server(500...599, _, _): true
