@@ -377,3 +377,92 @@ private func authorizedBook(_ edition: Edition) throws -> OfflineBook {
   #expect(third.waiting.isEmpty && third.books.count == 4)
   #expect(await stub.all().isEmpty)
 }
+
+@Test(arguments: ["download", "skip-settings", "progress"])
+@MainActor func oldResponsesNeverRestoreRevokedLocalAudio(endpoint: String) async throws {
+  let edition = Edition()
+  let copy = try authorizedBook(edition)
+  let denied: BookDetail = try Wire.decode(from: edition.detail)
+  let start = AsyncStream<Void>.makeStream()
+  let release = AsyncStream<Void>.makeStream()
+  let stub = Stub { request, _ in
+    let route = request.url?.lastPathComponent
+    if route == endpoint {
+      start.continuation.yield()
+      for await _ in release.stream { break }
+    }
+    switch route {
+    case "download": return Response(200, data: try Wire.encode(copy.manifest))
+    case "skip-settings":
+      return Response(
+        200,
+        data: try Wire.encode(SkipSettings(itemId: edition.item, revision: 4, introSeconds: 12, outroSeconds: 3))
+      )
+    case "progress":
+      return Response(200, data: try Wire.encode(ReadingProgress(itemId: edition.item, revision: 3, position: nil)))
+    default: return Response(200, data: try Wire.encode(copy.book))
+    }
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  try files.save(copy, as: copy.file)
+  func open() throws -> Downloads {
+    try Downloads(
+      api: api,
+      files: files,
+      sessions: PlaybackSessions(api: api, files: files),
+      progress: ProgressQueue(api: api, files: files)
+    )
+  }
+  let downloads = try open()
+  let pending = Task { try await downloads.start(copy.id) }
+  for await _ in start.stream { break }
+  downloads.observePermissions(denied)
+  release.continuation.yield()
+  await #expect(throws: ReaderError.downloadDenied) { try await pending.value }
+  let reopened = try open()
+  reopened.connectivity(false, permitsDownloads: true)
+  #expect(reopened.books[copy.id]?.status == .revoked)
+  await #expect(throws: ReaderError.downloadDenied) { try await reopened.start(copy.id) }
+}
+
+@Test @MainActor func preloadingBrokenAudioDoesNotCutOffTheCurrentFile() async throws {
+  let edition = Edition()
+  let copy = try authorizedBook(edition)
+  let stub = Stub { request, _ in
+    let index = try #require(copy.manifest.files.firstIndex { $0.url == request.url?.path })
+    let file = copy.manifest.files[index]
+    return Response(206, data: Data([UInt8(index + 1)]), etag: file.etag, contentRange: "bytes 0-0/1")
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  try files.save(copy, as: copy.file)
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  let downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+  try await downloads.audio.transfer(copy.manifest, api: api) { _ in }
+  downloads.connectivity(false, permitsDownloads: true)
+  let damagedFile = try await downloads.audio.verifiedURL(copy.manifest.files[1], version: copy.id)
+  try FileManager.default.removeItem(at: damagedFile)
+  let output = OutputStub()
+  let player = ReaderPlayer(api: api, sessions: sessions, progress: progress, output: output, downloads: downloads)
+  player.networkAvailable = false
+  player.play(PlayRequest(edition.item, title: "海岸", download: copy.id))
+  await player.operation?.value
+  output.tick(54_000)
+  await player.prefetch?.value
+  output.tick(59_000)
+  #expect(player.state == .playing && player.positionMs == 59_000)
+  #expect(downloads.books[copy.id]?.valid == true && output.upcoming == nil)
+  output.tick(60_000)
+  await player.operation?.value
+  #expect(player.state == .failed(ReaderError.message(ReaderError.damagedAudio)))
+  #expect(downloads.books[copy.id]?.status == .damaged)
+  await player.shutDown()
+}

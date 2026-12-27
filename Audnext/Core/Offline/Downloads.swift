@@ -35,6 +35,7 @@ final class Downloads {
   @ObservationIgnored private var waitingForStartup: [ReaderID] = []
   private var retries: [ReaderID: Task<Void, Never>] = [:]
   @ObservationIgnored private var attempts: [ReaderID: Int] = [:]
+  @ObservationIgnored private var invalidations: [ReaderID: ReaderID] = [:]
   private let releaseFile = "download-release.json"
   private let queueFile = "transfer-queue.json"
 
@@ -267,6 +268,7 @@ final class Downloads {
     guard let saved = books[version], busy.insert(version).inserted else { return }
     defer { busy.remove(version) }
     pause(version)
+    invalidations[version] = ReaderID()
     if active == version { await worker?.value }
     try progress.retireOffline(saved.sync)
     try await audio.remove(version)
@@ -409,9 +411,12 @@ final class Downloads {
       switch failure {
       case .downloadDenied, .loginRequired, .server(403, _, _), .server(404, _, _), .server(410, _, _):
         copy.status = .revoked
-      case .mediaChanged: copy.status = .changed
+      case .mediaChanged, .server(409, "MEDIA_VERSION_CHANGED", _): copy.status = .changed
       case .damagedAudio: copy.status = .damaged
       default: break
+      }
+      if copy.status == .revoked || copy.status == .changed || copy.status == .damaged {
+        invalidations[version] = ReaderID()
       }
     }
     problems[version] = ReaderError.message(error)
@@ -419,11 +424,25 @@ final class Downloads {
     try? store(copy)
   }
 
+  /// Re-read the live record after suspension. A newer denial, replacement
+  /// or removal takes precedence over an earlier successful HTTP response.
+  private func currentCopy(_ version: ReaderID, since token: ReaderID?) throws -> OfflineBook {
+    try Task.checkCancellation()
+    guard !shuttingDown, let copy = books[version] else { throw CancellationError() }
+    guard allowed else { throw ReaderError.downloadDenied }
+    guard token == invalidations[version] else {
+      try copy.authorize()
+      throw CancellationError()
+    }
+    return copy
+  }
+
   /// Only a network outage may fall back to an existing, unexpired grant.
   /// A denial or edition change must survive a subsequent offline launch.
   @discardableResult
   private func authorizedCopy(_ version: ReaderID) async throws -> OfflineBook {
     guard let original = books[version] else { throw ReaderError.unavailable }
+    let token = invalidations[version]
     do {
       guard allowed else { throw ReaderError.downloadDenied }
       guard connected else { throw ReaderError.network }
@@ -431,8 +450,7 @@ final class Downloads {
       guard current.mediaVersionId == version else { throw ReaderError.mediaChanged }
       let grant = try await api.downloadManifest(for: current)
       guard grant.compatible(with: original.manifest) else { throw ReaderError.mediaChanged }
-      try Task.checkCancellation()
-      guard var copy = books[version], !shuttingDown else { throw CancellationError() }
+      var copy = try currentCopy(version, since: token)
       copy.book = current
       copy.manifest = grant
       copy.checkedAt = Date()
@@ -443,7 +461,7 @@ final class Downloads {
       problems[version] = nil
       return copy
     } catch {
-      if !Task.isCancelled { flag(error, version: version) }
+      if !Task.isCancelled && token == invalidations[version] { flag(error, version: version) }
       throw error
     }
   }
@@ -475,7 +493,7 @@ final class Downloads {
     )
     let lease = try await sessions.reserveForOffline(command)
     try Task.checkCancellation()
-    guard let latest = books[version], latest.valid else { return }
+    guard let latest = books[version], latest.valid, allowed, !shuttingDown else { return }
     copy = latest
     try progress.retireOffline(copy.sync)
     copy.sync = lease
@@ -503,6 +521,7 @@ final class Downloads {
     // On network failure the original grant still has to pass authorize().
     if !connected || copy.status != .ready { try copy.authorize() }
     let layout = copy.manifest.timeline
+    let token = invalidations[version]
     let local = positions[version]
     let localOnly = local?.localOnly == true && requested == nil
     var position = requested ?? local?.position ?? copy.sync?.startPosition ?? layout.position(at: 0)
@@ -512,8 +531,11 @@ final class Downloads {
       do {
         copy = try await authorizedCopy(version)
         if let settings = try? await api.skipSettings(item: copy.book.id) {
-          copy.skip = settings
-          try store(copy)
+          copy = try currentCopy(version, since: token)
+          if settings.revision >= (copy.skip?.revision ?? 0) {
+            copy.skip = settings
+            try store(copy)
+          }
         }
         if let lease = copy.sync { await progress.flush(lease.branchId) }
         let pending = progress.pendingBranches.contains {
@@ -522,6 +544,7 @@ final class Downloads {
         var expectedRevision: Int64?
         if !pending {
           let remote = try await api.progress(copy.book.id)
+          copy = try currentCopy(version, since: token)
           if requested == nil {
             let point = remote.position ?? layout.position(at: 0)
             guard layout.contains(point) else { throw ReaderError.server(409, "RESUME_POSITION_REQUIRED") }
@@ -562,7 +585,7 @@ final class Downloads {
         try copy.authorize()
       }
     }
-    try Task.checkCancellation()
+    copy = try currentCopy(version, since: token)
     try copy.authorize()
     guard layout.contains(position) else { throw ReaderError.mediaChanged }
     if position.bookMs >= layout.durationMs { position = layout.position(at: 0) }
@@ -590,20 +613,22 @@ final class Downloads {
     return decision.useLocal ? local : point
   }
 
-  func file(_ version: ReaderID, track: Track) async throws -> URL {
+  func file(_ version: ReaderID, track: Track, preloading: Bool = false) async throws -> URL {
     guard let copy = books[version], allowed else { throw ReaderError.downloadDenied }
     try copy.authorize()
     guard track.ordinal > 0, track.ordinal <= copy.manifest.files.count else { throw ReaderError.mediaChanged }
     let entry = copy.manifest.files[track.ordinal - 1]
     guard entry.trackIds == [track.id] else { throw ReaderError.mediaChanged }
+    let token = invalidations[version]
     do {
       let url = try await audio.verifiedURL(entry, version: version)
-      try Task.checkCancellation()
-      guard let current = books[version], allowed else { throw ReaderError.downloadDenied }
+      let current = try currentCopy(version, since: token)
       try current.authorize()
       return url
     } catch {
-      if !Task.isCancelled { flag(error, version: version) }
+      // A damaged upcoming track cannot interrupt a different, verified
+      // track. Verify it again if the reader actually reaches that file.
+      if !Task.isCancelled && !preloading && token == invalidations[version] { flag(error, version: version) }
       throw error
     }
   }

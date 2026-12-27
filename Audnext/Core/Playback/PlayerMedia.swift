@@ -345,7 +345,7 @@ extension ReaderPlayer {
       guard track.offsetMs == next else { return }
       triedStaging = true
       prefetch = Task { [weak self] in
-        guard let url = try? await downloads.file(offline.version, track: track), !Task.isCancelled,
+        guard let url = try? await downloads.file(offline.version, track: track, preloading: true), !Task.isCancelled,
           let self, outputId == bound, canStage(next), self.offline?.version == offline.version
         else { return }
         let id = ReaderID()
