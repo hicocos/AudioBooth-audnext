@@ -12,11 +12,15 @@ final class PageStore<Item: Decodable & Identifiable & Sendable> {
   private(set) var problem: String?
   @ObservationIgnored private var requestId = ReaderID()
 
-  func clear() {
+  func cancelRead() {
     requestId = ReaderID()
+    loading = false
+  }
+
+  func clear() {
+    cancelRead()
     items = []
     nextCursor = nil
-    loading = false
     loaded = false
     problem = nil
   }

@@ -372,3 +372,54 @@ private func samples(_ count: Int) -> [BookSummary] {
   #expect(cold.recentSearches(in: library).isEmpty && cold.recentSearches(in: nil).isEmpty)
   #expect(cold.recentSearches(in: nil, local: true).isEmpty)
 }
+
+@Test @MainActor func aLateLibraryResponseCannotReplaceTheNewConnectionOrClearTheSelection() async throws {
+  let gate = AsyncStream<Void>.makeStream()
+  defer { gate.continuation.finish() }
+  let libraryId = ReaderID()
+  let stub = Stub { request, count in
+    #expect(request.url?.path == "/api/v1/libraries")
+    if count == 1 {
+      for await _ in gate.stream { break }
+      return Response(200, data: Data(#"{"items":[]}"#.utf8))
+    }
+    return Response(
+      200,
+      data: Data(
+        """
+        {"items":[{"library_id":"\(libraryId)","name":"在听书库","availability":"online"}]}
+        """.utf8
+      )
+    )
+  }
+  let identity = ReaderID()
+  let site = Site(origin: Fixture.origin, store: MemoryStore(), transport: stub)
+  let api = try ReaderAPI(
+    site: site,
+    tokens: Credentials(Fixture.auth(user: identity), origin: Fixture.origin),
+    remember: false
+  )
+  let scope = "test.\(identity)"
+  let defaults = try #require(UserDefaults(suiteName: scope))
+  defer { defaults.removePersistentDomain(forName: scope) }
+  let library = ReaderLibrary(
+    api: api,
+    rules: try Wire.decode(
+      from: Data(#"{"name":"测试","setup_required":false,"maintenance":false,"web_playback":true}"#.utf8)
+    ),
+    settings: ReaderSettings(scope: scope, store: defaults)
+  )
+  library.selectedLibrary = libraryId
+  let pending = Task { await library.reloadLibraries() }
+  for _ in 0..<400 {
+    if await !stub.all().isEmpty { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  library.suspendRemoteReads()
+  await library.reloadLibraries()
+  gate.continuation.finish()
+  await pending.value
+  #expect(library.libraryName == "在听书库" && library.selectedLibrary == libraryId && library.libraries.count == 1)
+  #expect(library.librariesError == nil)
+  await library.close()
+}

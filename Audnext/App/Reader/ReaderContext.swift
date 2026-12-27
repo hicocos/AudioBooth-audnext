@@ -45,6 +45,10 @@ final class ReaderContext {
   let network: NetworkState
   @ObservationIgnored private var grace: UIBackgroundTaskIdentifier = .invalid
   @ObservationIgnored private var graceId = ReaderID()
+  @ObservationIgnored private var reachability: Bool?
+  @ObservationIgnored private var networkGeneration = ReaderID()
+  @ObservationIgnored private var unreadRequest = ReaderID()
+  @ObservationIgnored private var pendingHomeRefresh = false
 
   init(
     api: ReaderAPI,
@@ -154,7 +158,13 @@ final class ReaderContext {
   private func updateNetwork(initial: Bool = false) async {
     guard active else { return }
     let connected = network.online != false && site.permitted
+    if reachability != connected {
+      reachability = connected
+      networkGeneration = ReaderID()
+    }
+    let generation = networkGeneration
     if !connected {
+      library.suspendRemoteReads()
       downloads.connectivity(false, permitsDownloads: rules.webPlayback && rules.webDownload != false)
     }
     downloads.networkPolicy(wifiOnly: settings.wifiOnly, available: network.wifi)
@@ -170,7 +180,7 @@ final class ReaderContext {
     }
     if requiresConsent { player.suspendLocalNetwork() }
     await api.setConnectivity(connected)
-    guard active, connected, network.online != false, site.permitted else { return }
+    guard active, connected, generation == networkGeneration, network.online != false, site.permitted else { return }
     online = true
     progress.connected = true
     player.networkAvailable = true
@@ -184,27 +194,53 @@ final class ReaderContext {
   }
 
   func refreshUnread() async {
-    if let count = try? await api.unreadCount(messages: rules.siteMessages == true) { unread = count }
+    guard online, active else { return }
+    let request = ReaderID()
+    unreadRequest = request
+    let generation = networkGeneration
+    if let count = try? await api.unreadCount(messages: rules.siteMessages == true),
+      active, online, generation == networkGeneration, request == unreadRequest, !Task.isCancelled
+    {
+      unread = count
+    }
   }
 
   func refresh(includeSite: Bool = true, forceHome: Bool = false) async {
-    guard active, !refreshing, site.permitted else { return }
+    guard active, site.permitted else { return }
+    if refreshing {
+      if forceHome { pendingHomeRefresh = true }
+      return
+    }
     guard network.online != false else {
       if forceHome { message = "当前离线，请在网络恢复后刷新。" }
       return
     }
+    let generation = networkGeneration
+    func current() -> Bool {
+      active && generation == networkGeneration && network.online != false && site.permitted && !Task.isCancelled
+    }
     refreshing = true
-    defer { refreshing = false }
+    defer {
+      refreshing = false
+      let force = pendingHomeRefresh
+      pendingHomeRefresh = false
+      // A reconnect can arrive while an earlier refresh is winding down.
+      // Perform one fresh read without racing a second token rotation.
+      if active, network.online != false, site.permitted, force || generation != networkGeneration {
+        Task { [weak self] in await self?.refresh(forceHome: true) }
+      }
+    }
     if offlineOnly {
       do {
         let latest = try await site.rules()
-        guard active, network.online != false, site.permitted else { return }
+        guard current() else { return }
         try await api.reconnect()
         guard active else { return }
         guard network.online != false && site.permitted else {
           await api.setConnectivity(false)
           return
         }
+        guard current() else { return }
         library.rules = latest
         try downloads.files.save(latest, as: "site.json")
         progress.connected = true
@@ -213,14 +249,15 @@ final class ReaderContext {
         player.networkAvailable = true
         player.reconnect()
       } catch {
-        message = ReaderError.message(error)
+        if current() { message = ReaderError.message(error) }
         return
       }
     } else if includeSite, let latest = try? await site.rules() {
+      guard current() else { return }
       library.rules = latest
       try? downloads.files.save(latest, as: "site.json")
     }
-    guard active else { return }
+    guard current(), online else { return }
     player.supportsFavorites = rules.trackFavorites == true
     if !rules.webPlayback, player.current != nil {
       player.stop()
@@ -234,12 +271,12 @@ final class ReaderContext {
     async let paused: Void = player.refreshPausedPosition()
     do {
       let value = try await account
-      guard active else { return }
+      guard current() else { return }
       library.account = value
       try? AccountVault(store: site.store).update(api.identity.deviceKey, username: value.username, label: rules.name)
       progress.limit = min(100, max(1, value.limits.syncBatch))
     } catch {
-      if !Task.isCancelled && active {
+      if current() {
         if (error as? ReaderError)?.removesPreview == true {
           library.account = nil
           await library.restrict(error)
@@ -247,7 +284,7 @@ final class ReaderContext {
         message = ReaderError.message(error)
       }
     }
-    if active {
+    if current() {
       downloads.connectivity(online, permitsDownloads: rules.webPlayback && rules.webDownload != false)
       if let offline = player.offline, online {
         do { try await downloads.renew(offline.version, reserve: false) } catch {
@@ -256,7 +293,9 @@ final class ReaderContext {
           }
         }
       }
+      guard current() else { return }
       await downloads.recoverTransfer()
+      guard current() else { return }
       progress.retryAll()
       bookmarks.retry()
       skips.retry()

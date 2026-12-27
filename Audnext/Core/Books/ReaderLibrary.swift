@@ -34,6 +34,7 @@ final class ReaderLibrary {
   var tracksChanged = 0
   var collectionsChanged = 0
   @ObservationIgnored private var homeRequest = ReaderID()
+  @ObservationIgnored private var libraryRequest = ReaderID()
 
   init(api: ReaderAPI, rules: SiteRules, settings: ReaderSettings) {
     self.api = api
@@ -47,17 +48,19 @@ final class ReaderLibrary {
 
   func reloadLibraries() async {
     guard !closed else { return }
+    let request = ReaderID()
+    libraryRequest = request
     do {
       let list = try await api.libraries()
       try Task.checkCancellation()
-      guard !closed else { return }
+      guard !closed, libraryRequest == request else { return }
       libraries = list
       if let selectedLibrary, !list.contains(where: { $0.id == selectedLibrary }) {
         self.selectedLibrary = nil
       }
       librariesError = nil
     } catch {
-      guard !closed, !Task.isCancelled else { return }
+      guard !closed, !Task.isCancelled, libraryRequest == request else { return }
       librariesError = ReaderError.message(error)
       if (error as? ReaderError)?.removesPreview == true {
         libraries = []
@@ -66,15 +69,25 @@ final class ReaderLibrary {
     }
   }
 
-  func invalidateHome() {
+  func suspendRemoteReads() {
+    libraryRequest = ReaderID()
+    stopHomeRead()
+    listening.cancelRead()
+  }
+
+  private func stopHomeRead() {
     homeRequest = ReaderID()
     homeTask?.cancel()
     homeTask = nil
     homeDate = nil
+    loadingHome = false
+  }
+
+  func invalidateHome() {
+    stopHomeRead()
     home = nil
     homeError = nil
     isPreview = false
-    loadingHome = false
     listening.clear()
   }
 
