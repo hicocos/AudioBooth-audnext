@@ -78,6 +78,17 @@ struct SimulatorPreview: View {
         if ["journal", "profile", "captions"].contains(mode) {
           try await fixtures(view, book: api.book(fixture.book))
         }
+        if mode == "marks" {
+          let detail = try await api.book(fixture.book)
+          let marks = try await api.bookmarks(for: fixture.book)
+          view.journal.index(
+            marks.items,
+            item: fixture.book,
+            title: detail.title,
+            timeline: detail.timeline,
+            complete: true
+          )
+        }
         if mode == "discover" { view.tab = .discover }
         if mode == "profile" { view.tab = .profile }
         reader = view
@@ -86,7 +97,7 @@ struct SimulatorPreview: View {
             window.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
           }
         }
-        if mode == "audio" { await SimulatorMediaCheck(covers: view.covers).run() }
+        if mode == "audio" { await SimulatorMediaCheck(covers: view.covers).run(site, login: fixture.login) }
       } catch { self.error = error.localizedDescription }
     }
   }
@@ -100,6 +111,13 @@ struct SimulatorPreview: View {
     case "captions": CaptionScreen()
     case "journal": NavigationStack { ListeningJournalScreen() }
     case "preferences": NavigationStack { PreferencesScreen() }
+    case "playback-options": NavigationStack { PreferencesScreen(start: .player) }
+    case "tools": NavigationStack { PreferencesScreen(start: .tools) }
+    case "network": NavigationStack { PreferencesScreen(start: .network) }
+    case "security": NavigationStack { AccountSecurityScreen() }
+    case "membership": NavigationStack { MembershipScreen() }
+    case "connection": NavigationStack { ConnectionCheckScreen(item: reader.library.home?.recentlyAdded.first?.id) }
+    case "marks": NavigationStack { BookmarkIndexScreen() }
     case "downloads": NavigationStack { DownloadsScreen() }
     case "review": DownloadBatchSheet(mode: .check, reader: reader)
     case "storage": DownloadBatchSheet(mode: .remove, reader: reader)
@@ -267,6 +285,21 @@ private struct PreviewTransport: Transport {
         "username": "听海的人", "administrator": false,
         "limits": ["device_limit": 5, "playback_limit": 2, "sync_batch": 100],
       ] as [String: Any]
+    )
+    index["me/security-events"] = try json([
+      ["event_id": 6, "action": "signed_in", "occurred_at": "2026-12-21T05:20:30Z"] as [String: Any],
+      ["event_id": 5, "action": "email_verified", "occurred_at": "2026-12-20T03:10:00Z"] as [String: Any],
+      ["event_id": 4, "action": "password_changed", "occurred_at": "2026-12-18T11:20:16Z"] as [String: Any],
+    ])
+    index["me/membership-points"] = Data(
+      """
+      {"enabled":true,"points_per_day":3,"balance":125,"membership_status":"active",
+      "membership_expires_at":"2027-02-18T10:00:00Z","items":[],
+      "rewards":{"checkin_points":3,"streak_bonus":1,"listen_minutes":30,"listen_points":2,
+      "weekly_bonus":5,"week_discount":5,"month_discount":8,"year_discount":10},
+      "progress":{"day":"2026-12-27","checked_in":true,"streak":4,"listened_ms":1172000,
+      "week":[1,2,3],"listening_claimed":false,"listening_days":3}}
+      """.utf8
     )
     index["me/export"] = try json(
       [

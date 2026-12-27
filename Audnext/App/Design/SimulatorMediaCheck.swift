@@ -33,7 +33,7 @@ final class SimulatorMediaCheck {
     }
   }
 
-  func run() async {
+  func run(_ site: Site, login: Response) async {
     let result = directory.appendingPathComponent("audnext-media-check.txt")
     let url = directory.appendingPathComponent("test-silence.wav")
     defer {
@@ -75,6 +75,8 @@ final class SimulatorMediaCheck {
       latest = 0
       try output.play(rate: 1)
       try await wait("staged track") { active == third && latest > 125 }
+      output.stop()
+      try await readOffline(site, login: login)
       report.append("PASS")
     } catch {
       report.append("FAIL \(step) \(failure ?? error.localizedDescription) at \(output.mediaMs ?? -1) ms")
@@ -85,10 +87,164 @@ final class SimulatorMediaCheck {
     step = label
     for _ in 0..<200 {
       if failure != nil { throw ReaderError.unavailable }
-      if complete() { report.append("\(label) \(latest) ms"); return }
+      if complete() { report.append("\(label) \(output.mediaMs ?? latest) ms"); return }
       try await Task.sleep(for: .milliseconds(50))
     }
     throw ReaderError.unavailable
+  }
+
+  private struct Ranges: Transport {
+    let audio: Data
+    let tag: String
+    let urls: Set<String>
+    func send(_ request: URLRequest) async throws -> Response {
+      guard let path = request.url?.path, urls.contains(path), request.httpMethod == "GET",
+        request.value(forHTTPHeaderField: "If-Range") == tag,
+        let range = request.value(forHTTPHeaderField: "Range"), range.hasPrefix("bytes=")
+      else {
+        throw ReaderError.invalidResponse
+      }
+      let parts = range.dropFirst(6).split(separator: "-")
+      guard parts.count == 2, let start = Int(parts[0]), let end = Int(parts[1]),
+        start >= 0, end >= start, end < audio.count
+      else { throw ReaderError.invalidResponse }
+      return Response(
+        206,
+        data: audio.subdata(in: start..<(end + 1)),
+        etag: tag,
+        contentRange: "bytes \(start)-\(end)/\(audio.count)"
+      )
+    }
+  }
+
+  /// Exercise actual AVQueuePlayer callbacks all the way through ReaderPlayer
+  /// and the offline store. The in-memory server can only return silent PCM
+  /// for the two generated download paths. There is no external connection.
+  private func readOffline(_ preview: Site, login: Response) async throws {
+    step = "local download"
+    let bytes = Self.silence()
+    let hash = Wire.digest(bytes)
+    let tag = "\"\(hash)\""
+    let version = ReaderID()
+    let tracks = [
+      Track(trackId: ReaderID(), ordinal: 1, offsetMs: 0, durationMs: 12_000, label: "第一轨"),
+      Track(trackId: ReaderID(), ordinal: 2, offsetMs: 12_000, durationMs: 12_000, label: "第二轨"),
+    ]
+    let timeline = try Timeline(
+      mediaVersionId: version,
+      durationMs: 24_000,
+      tracks: tracks,
+      chapters: [
+        Chapter(chapterId: ReaderID(), title: "开头", startMs: 0, endMs: 4_500),
+        Chapter(chapterId: ReaderID(), title: "同轨第二章", startMs: 4_500, endMs: 12_000),
+        Chapter(chapterId: ReaderID(), title: "第二轨", startMs: 12_000, endMs: 24_000),
+      ]
+    )
+    let book = BookDetail(
+      itemId: ReaderID(),
+      libraryId: nil,
+      bibliography: nil,
+      title: "静音测试",
+      availability: "available",
+      mediaVersionId: version,
+      durationMs: timeline.durationMs,
+      cover: nil,
+      authors: [],
+      narrators: [],
+      series: [],
+      tags: [],
+      description: nil,
+      favorite: false,
+      permissions: .init(play: true, download: true),
+      timeline: timeline
+    )
+    let entries = tracks.map { track in
+      let resource = ReaderID()
+      return DownloadFile(
+        resourceId: resource,
+        trackIds: [track.id],
+        url: "/api/v1/media/\(version)/downloads/\(resource)",
+        contentType: "audio/wav",
+        lengthBytes: Int64(bytes.count),
+        etag: tag,
+        sha256: hash
+      )
+    }
+    let manifest = DownloadManifest(
+      itemId: book.id,
+      mediaVersionId: version,
+      timeline: timeline,
+      offlineValidUntil: Date.now.addingTimeInterval(3600),
+      files: entries
+    )
+    let transport = Ranges(audio: bytes, tag: tag, urls: Set(entries.map(\.url)))
+    let site = Site(origin: preview.origin, store: preview.store, transport: transport)
+    let api = ReaderAPI(site: site, tokens: try Credentials(login, origin: site.origin), remember: false)
+    let root = directory.appendingPathComponent("sample-\(version)", isDirectory: true)
+    let suite = "preview-\(version)"
+    guard let store = UserDefaults(suiteName: suite) else { throw ReaderError.storage }
+    defer {
+      store.removePersistentDomain(forName: suite)
+      try? FileManager.default.removeItem(at: root)
+    }
+    let files = try DeviceFiles(identity: api.identity, root: root)
+    let total = try manifest.validate(for: book)
+    try await AudioFiles(files).transfer(manifest, api: api) { _ in }
+    let copy = OfflineBook(
+      book: book,
+      manifest: manifest,
+      checkedAt: .now,
+      status: .ready,
+      downloaded: total,
+      total: total
+    )
+    try files.save(copy, as: copy.file)
+    report.append("verified local audio \(total) bytes")
+
+    let sessions = try PlaybackSessions(api: api, files: files)
+    let progress = try ProgressQueue(api: api, files: files)
+    let downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+    downloads.connectivity(false, permitsDownloads: true)
+    progress.connected = false
+    await api.setConnectivity(false)
+    let player = ReaderPlayer(api: api, sessions: sessions, progress: progress, output: output, downloads: downloads)
+    player.settings = ReaderSettings(scope: suite, store: store)
+    player.networkAvailable = false
+    player.journal = ListeningJournal(files: files)
+    player.restoreQueue(from: files)
+    player.play(PlayRequest(book.id, title: book.title, position: timeline.position(at: 1_700), download: version))
+    await player.operation?.value
+    player.setSleep(chapters: 1)
+    try await wait("offline initial playback") { player.state == .playing && player.positionMs >= 1800 }
+    try await wait("offline chapter sleep") { player.state == .paused && player.resumeAtChapter }
+    guard player.positionMs == 4_500, player.chapter?.id == timeline.sections[0].id,
+      downloads.positions[version]?.position.bookMs == 4_500, player.bedtime?.stop == 4_500
+    else { throw ReaderError.progress }
+    report.append("reader sleep and local position 4500 ms")
+    player.resume()
+    try await wait("resume at second chapter") {
+      player.state == .playing && player.chapter?.id == timeline.sections[1].id
+    }
+    player.setSpeed(2)
+    guard let scope = player.repeatScope else { throw ReaderError.unavailable }
+    try player.startLoop(from: 5_000, to: 7_250, count: 2, for: scope)
+    try await wait("second loop pass") { player.loop?.pass == 2 && player.state == .playing }
+    try await wait("loop continues at end") { player.loop == nil && player.positionMs >= 7_250 }
+    player.seek(10_000)
+    try await wait("second offline track") {
+      player.state == .playing && player.positionMs > 12_000 && player.track?.id == tracks[1].id
+    }
+    player.handle(.interrupt)
+    player.handle(.unplug)
+    player.handle(.interruptionEnded(resume: true))
+    guard player.state == .paused, !player.wantsPlayback, player.positionMs >= 12_000 else {
+      throw ReaderError.progress
+    }
+    let position = player.positionMs
+    await player.shutDown()
+    let resume: LocalResume? = try files.load(copy.resumeFile)
+    guard resume?.position.bookMs == position else { throw ReaderError.progress }
+    report.append("unplug protected, persisted \(position) ms")
   }
 
   private static func silence() -> Data {

@@ -7,6 +7,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/audnext-sim.XXXXXXXX")"
 out="$PWD/Audnext/build/screens"
 mkdir -p "$out"
 xcrun simctl list devices available -j > "$work/devices.json"
+xcrun simctl list runtimes
 device="$(python3 - "$work/devices.json" <<'PY'
 import json,sys
 devices = json.load(open(sys.argv[1]))["devices"]
@@ -59,7 +60,7 @@ app="$work/DerivedData/Build/Products/Debug-iphonesimulator/Audnext.app"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 xcrun simctl status_bar "$device" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
-screens=(home discover search book notes related intro player night effects repeat profile login speed sleep journal chapters captions preferences downloads review storage queue skip export large large-home wide)
+screens=(home discover search book notes related intro player night effects repeat profile login speed sleep journal chapters captions preferences playback-options tools network security membership connection marks downloads review storage queue skip export large large-home wide)
 for screen in "${screens[@]}"; do
   SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$device" com.audnext.preview \
     -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
@@ -105,7 +106,7 @@ if [[ -n "$small" ]]; then
   xcrun simctl bootstatus "$small" -b
   xcrun simctl install "$small" "$app"
   xcrun simctl status_bar "$small" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
-  for screen in home player sleep search journal login wide; do
+  for screen in home player sleep search journal login wide preferences; do
     SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$small" com.audnext.preview \
       -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     if [[ "$screen" == "home" ]]; then sleep 12; else sleep 5; fi
