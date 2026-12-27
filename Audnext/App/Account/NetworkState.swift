@@ -17,6 +17,19 @@ final class NetworkState {
   @ObservationIgnored private var last: NWPath?
   @ObservationIgnored var changed: (@MainActor () -> Void)?
 
+  var connectionDescription: String {
+    guard let last, online != nil else { return "正在识别网络" }
+    guard online == true else { return "当前离线" }
+    let label =
+      last.usesInterfaceType(.cellular)
+      ? "移动网络"
+      : last.usesInterfaceType(.wiredEthernet)
+        ? "有线网络"
+        : last.usesInterfaceType(.wifi) ? "Wi-Fi" : "已联网"
+    if last.isConstrained { return label + " · 低数据模式" }
+    return last.isExpensive && !last.usesInterfaceType(.cellular) ? label + " · 可能按流量计费" : label
+  }
+
   init() {
     monitor.pathUpdateHandler = { [weak self] path in
       Task { @MainActor [weak self] in self?.accept(path) }

@@ -97,3 +97,52 @@ import Testing
     #expect(throws: ReaderError.self) { try Origin.scanned(candidate) }
   }
 }
+
+@Test @MainActor func connectionCheckUsesReadOnlyRoutesAndNoMediaSlots() async throws {
+  let book = Edition()
+  let stub = Stub { request, _ in
+    #expect(request.httpMethod == "GET" && request.httpBody == nil)
+    let path = request.url?.path ?? ""
+    if path.hasSuffix("/site") {
+      #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
+      return Response(
+        200,
+        data: Data(#"{"name":"家庭书房","setup_required":false,"maintenance":false,"web_playback":true}"#.utf8)
+      )
+    }
+    if path.hasSuffix("/me") {
+      return Response(
+        200,
+        data: Data(#"{"username":"test","limits":{"device_limit":4,"playback_limit":2,"sync_batch":20}}"#.utf8)
+      )
+    }
+    if path.hasSuffix("/items") {
+      #expect(request.url?.query?.contains("limit=1") == true)
+      return Response(200, data: Data(#"{"items":[]}"#.utf8))
+    }
+    guard path.hasSuffix("/items/\(book.item)") else { throw ReaderError.invalidResponse }
+    return Response(200, data: book.detail)
+  }
+  let server = Site(origin: Fixture.origin, store: MemoryStore(), transport: stub)
+  let api = try Fixture.client(stub)
+  for check in ConnectionCheck.allCases {
+    let value = await check.run(on: server, api: api, item: book.item, library: nil)
+    #expect(value.state == .ok)
+  }
+  let empty = await ConnectionCheck.playback.run(on: server, api: api, item: nil, library: nil)
+  #expect(empty.state == .notice)
+  let other = Site(origin: try Origin("https://another.example.org"), store: MemoryStore(), transport: stub)
+  let invalid = await ConnectionCheck.site.run(on: other, api: api, item: nil, library: nil)
+  #expect(invalid.state == .issue)
+  #expect(await stub.all().count == 4)
+}
+
+@Test func slowChecksCanBeCancelledWithoutBlockingOtherResults() async throws {
+  let stub = Stub { _, _ in
+    try await Task.sleep(for: .seconds(90)); return Response(500)
+  }
+  let site = Site(origin: Fixture.origin, store: MemoryStore(), transport: stub)
+  let api = try Fixture.client(stub)
+  let slow = await ConnectionCheck.site.run(on: site, api: api, item: nil, library: nil, timeout: .milliseconds(10))
+  #expect(slow.state == .issue && slow.detail.contains("超时"))
+}

@@ -46,6 +46,8 @@ struct ProfileScreen: View {
         VStack(spacing: 0) {
           row("服务器与账号", icon: "server.rack", route: .accounts)
           Divider()
+          row("连接检查", icon: "network", route: .diagnostics(reader.player.current?.itemId))
+          Divider()
           if reader.online {
             if reader.library.account?.administrator == false {
               row("邮箱与提醒", icon: "envelope", route: .email)

@@ -190,6 +190,22 @@ struct PlayerScreen: View {
           feedback = FeedbackTopic(book, at: player.displayedMs)
           panel = .feedback
         }
+        if let version = book.mediaVersionId {
+          if reader.downloads.books[version] != nil {
+            NavigationLink(value: ReaderRoute.downloads) {
+              Label("管理本机副本", systemImage: "arrow.down.circle")
+            }
+          } else if book.canPlay && book.permissions.download && reader.downloads.allowed {
+            Button("下载整本", systemImage: "arrow.down.circle") {
+              Task {
+                do {
+                  try await reader.downloads.enqueue(book)
+                  reader.message = "已加入下载队列。"
+                } catch { reader.message = ReaderError.message(error) }
+              }
+            }.disabled(reader.downloads.busy.contains(version))
+          }
+        }
         if let mode = player.mode {
           Text(mode == .direct ? "原音直放" : mode == .remux ? "重封装" : "转码播放")
         }
@@ -262,6 +278,9 @@ struct PlayerScreen: View {
       }
       if case .failed(let text) = player.state {
         StatusLine(text) { player.resume() }
+        NavigationLink(value: ReaderRoute.diagnostics(current.itemId)) {
+          Label("检查连接和播放权限", systemImage: "network")
+        }.font(.subheadline.weight(.medium))
       }
       if let choice = player.resumeChoice {
         VStack(alignment: .leading, spacing: 12) {
