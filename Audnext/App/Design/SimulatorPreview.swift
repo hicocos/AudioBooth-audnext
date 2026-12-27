@@ -66,6 +66,7 @@ struct SimulatorPreview: View {
         if mode == "discover" { view.tab = .discover }
         if mode == "profile" { view.tab = .profile }
         reader = view
+        if mode == "audio" { await SimulatorMediaCheck(covers: view.covers).run() }
       } catch { self.error = error.localizedDescription }
     }
   }

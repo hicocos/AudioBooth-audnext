@@ -52,3 +52,18 @@ files = [Path(sys.argv[1]) / (mode + ".png") for mode in sys.argv[2:]]
 if len({hashlib.sha256(f.read_bytes()).digest() for f in files}) != len(files):
     raise SystemExit("Unexpected duplicate or missing previews")
 PY
+
+# Check actual AVQueuePlayer behavior separately from the layout fixtures.
+data="$(xcrun simctl get_app_container "$device" com.audnext.preview data)"
+report="$data/tmp/audnext-media-check.txt"
+rm -f "$report"
+SIMCTL_CHILD_AUDNEXT_SCREEN=audio xcrun simctl launch --terminate-running-process "$device" com.audnext.preview
+for ((i=0; i<75; i++)); do
+  [[ -s "$report" ]] && break
+  sleep 1
+done
+[[ -s "$report" ]] || { echo "No simulator media report"; exit 1; }
+cat "$report"
+echo
+grep -qx 'PASS' "$report"
+xcrun simctl terminate "$device" com.audnext.preview
