@@ -12,6 +12,24 @@ struct SavedPlaybackQueue: Codable, Equatable, Sendable {
   fileprivate var snapshotId: ReaderID?
   fileprivate var count: Int { (preceding?.count ?? 0) + 1 + following.count }
 
+  /// Home may resume the selection only when its saved cursor agrees with
+  /// the site's continue card, including an exact prior sleep boundary.
+  func matches(_ recent: ContinuingBook) -> Bool {
+    let position = recent.position
+    guard recent.preview?.versionMatches != false, current.itemId == recent.id,
+      current.download == nil || current.download == position.mediaVersionId
+    else { return false }
+    guard let selection = current.selection else { return count > 1 }
+    guard selection.version == position.mediaVersionId else { return false }
+    if let cursor = current.position { return cursor == position && selection.track.id == position.trackId }
+    guard let last = preceding?.last, last.itemId == current.itemId, let ended = last.selection,
+      ended.version == selection.version, ended.track.id == position.trackId,
+      position.trackMs >= 0, position.trackMs <= position.bookMs,
+      position.bookMs - position.trackMs == ended.track.offsetMs, ended.track.durationMs > 0
+    else { return false }
+    return position.trackMs == ended.track.durationMs - 1
+  }
+
   init(_ current: PlayRequest, following: [PlayRequest], cursor: Position?, preceding: [PlayRequest] = []) {
     let point: Position? = cursor.flatMap { position in
       guard let selection = current.selection, selection.version == position.mediaVersionId,

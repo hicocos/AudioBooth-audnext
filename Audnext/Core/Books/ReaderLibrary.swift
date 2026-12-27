@@ -192,11 +192,13 @@ struct HomeResume: Sendable {
   let duration: Int64?
   let playable: Bool
   let savedMs: Int64?
+  let resumeList: SavedPlaybackQueue?
   var live: Bool { savedMs == nil }
 
   @MainActor init?(library: ReaderID?, player: ReaderPlayer, recent: ContinuingBook?) {
     if let book = player.book, let timeline = player.timeline, book.id == player.current?.itemId,
-      book.mediaVersionId == timeline.mediaVersionId, book.canPlay, player.hasSession,
+      book.mediaVersionId == timeline.mediaVersionId, book.canPlay,
+      player.hasSession || (player.state == .paused && player.resumeChoice == nil),
       library == nil || library == book.libraryId
     {
       id = book.id
@@ -206,6 +208,7 @@ struct HomeResume: Sendable {
       duration = timeline.durationMs
       playable = true
       savedMs = nil
+      resumeList = nil
     } else if let recent {
       id = recent.id
       version = recent.position.mediaVersionId
@@ -214,6 +217,14 @@ struct HomeResume: Sendable {
       duration = recent.preview?.durationMs
       playable = recent.preview?.playable != false
       savedMs = recent.position.bookMs
+      if player.current == nil, let saved = player.savedQueue, saved.matches(recent),
+        saved.current.download == nil || player.downloads?.localMatch(saved.current) != nil,
+        !player.progress.branches.values.contains(where: { $0.lease.itemId == recent.id && $0.conflict != nil })
+      {
+        resumeList = saved
+      } else {
+        resumeList = nil
+      }
     } else {
       return nil
     }

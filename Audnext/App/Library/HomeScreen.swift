@@ -158,6 +158,12 @@ private struct ResumeFeature: View {
     book.isCurrent(reader.player) ? reader.player.clockMs : book.savedMs ?? 0
   }
 
+  private var action: String {
+    if book.live && reader.player.wantsPlayback { return "打开播放器" }
+    if let list = book.resumeList { return list.current.selection == nil ? "继续连播" : "继续选集" }
+    return "继续收听"
+  }
+
   var body: some View {
     let layout =
       type.isAccessibilitySize
@@ -187,6 +193,10 @@ private struct ResumeFeature: View {
           Button {
             if book.isCurrent(reader.player) {
               reader.openPlayer(resumePaused: true)
+            } else if let list = book.resumeList,
+              reader.online || reader.downloads.localMatch(list.current) != nil
+            {
+              reader.resumeList(list)
             } else if reader.online {
               reader.play(PlayRequest(book.id, title: book.title))
             } else if let copy = reader.downloads.localMatch(
@@ -197,7 +207,7 @@ private struct ResumeFeature: View {
               reader.message = "此版本未下载或许可已过期，请联网后重试。"
             }
           } label: {
-            Label(book.live && reader.player.wantsPlayback ? "打开播放器" : "继续收听", systemImage: "play.fill").font(
+            Label(action, systemImage: "play.fill").font(
               .subheadline.bold()
             )
             .padding(.horizontal, 15).frame(minHeight: 40)

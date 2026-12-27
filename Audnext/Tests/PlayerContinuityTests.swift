@@ -557,3 +557,38 @@ private struct PlaybackRig {
   #expect(player.savedQueue?.current.position == rig.layout.position(at: 51_000))
   await player.shutDown()
 }
+
+@Test @MainActor func homeKeepsReleasedBookButRejectsUnrelatedSavedSelections() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  func recent(_ position: Position, current: Bool = true) -> ContinuingBook {
+    ContinuingBook(
+      itemId: rig.edition.item,
+      title: "海岸",
+      position: position,
+      revision: 9,
+      preview: PreviewInfo(coverUrl: nil, durationMs: rig.layout.durationMs, playable: true, versionMatches: current)
+    )
+  }
+  let point = rig.layout.position(at: 17_500)
+  let saved = SavedPlaybackQueue(rig.episodes[0], following: [rig.episodes[1]], cursor: point)
+  player.savedQueue = saved
+  #expect(HomeResume(library: nil, player: player, recent: recent(point))?.resumeList == saved)
+  #expect(HomeResume(library: nil, player: player, recent: recent(point, current: false))?.resumeList == nil)
+  #expect(HomeResume(library: nil, player: player, recent: recent(rig.layout.position(at: 18_000)))?.resumeList == nil)
+  #expect(HomeResume(library: nil, player: player, recent: recent(rig.layout.position(at: 119_000)))?.resumeList == nil)
+  let afterSleep = SavedPlaybackQueue(rig.episodes[1], following: [], cursor: nil, preceding: [rig.episodes[0]])
+  #expect(afterSleep.matches(recent(rig.layout.position(at: 59_999))))
+  #expect(!afterSleep.matches(recent(rig.layout.position(at: 59_998))))
+  player.play(rig.whole)
+  await player.operation?.value
+  rig.output.tick(5_500)
+  player.pause()
+  player.releasePausedSession()
+  await player.operation?.value
+  let lead = try #require(HomeResume(library: nil, player: player, recent: nil))
+  #expect(lead.live && lead.isCurrent(player) && !player.hasSession)
+  #expect(player.clockMs == 5_500)
+  await player.shutDown()
+}

@@ -196,7 +196,7 @@ struct EmptyPlayer: View {
           }
         }
         Button {
-          reader.play(saved.current, then: saved.following, precededBy: saved.preceding ?? [])
+          reader.resumeList(saved)
         } label: {
           Label("继续收听", systemImage: "play.fill")
         }

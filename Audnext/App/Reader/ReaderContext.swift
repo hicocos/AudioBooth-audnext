@@ -282,6 +282,21 @@ final class ReaderContext {
     tab = .player
   }
 
+  func resumeList(_ list: SavedPlaybackQueue) {
+    guard active, player.current == nil, player.savedQueue?.current == list.current else { return }
+    var entry = list.current
+    if !online {
+      guard let copy = downloads.localMatch(entry) else {
+        message = "当前选集没有可用的本机副本。"
+        return
+      }
+      // This is an explicit offline selection, independent of the setting
+      // for automatically switching an already playing stream.
+      entry = entry.onDevice(copy.id)
+    }
+    play(entry, then: list.following, precededBy: list.preceding ?? [])
+  }
+
   func openPlayer(resumePaused: Bool) {
     guard active else { return }
     if resumePaused && player.state == .paused && player.resumeChoice == nil && !player.interruptionResume {
