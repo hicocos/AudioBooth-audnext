@@ -337,8 +337,17 @@ struct TrackPicker: View {
         } else if let destination {
           Button("加入当前书单") { Task { await join(destination, members: members) } }
             .disabled(!reader.online || selection.isEmpty)
-        } else if reader.online && reader.rules.collectionTracks == true {
-          Button("加入书单") { add = true }.disabled(selection.isEmpty)
+        } else {
+          if reader.player.current != nil && reader.player.resumeChoice == nil && book.canPlay
+            && reader.rules.webPlayback
+          {
+            Menu("加入连播") {
+              QueueActions(entries: { requests }, added: { dismiss() })
+            }.disabled(selection.isEmpty)
+          }
+          if reader.online && reader.rules.collectionTracks == true {
+            Button("加入书单") { add = true }.disabled(selection.isEmpty)
+          }
         }
       }.font(.subheadline.weight(.medium)).frame(minHeight: 40)
       if downloading {
@@ -391,8 +400,8 @@ struct TrackPicker: View {
     }
   }
 
-  private func play() {
-    let requests = timeline.tracks.compactMap { track -> PlayRequest? in
+  private var requests: [PlayRequest] {
+    timeline.tracks.compactMap { track -> PlayRequest? in
       guard selection.contains(track.id) else { return nil }
       return PlayRequest(
         book.id,
@@ -401,9 +410,13 @@ struct TrackPicker: View {
         download: reader.online ? nil : timeline.mediaVersionId
       )
     }
-    guard let first = requests.first else { return }
+  }
+
+  private func play() {
+    let entries = requests
+    guard let first = entries.first else { return }
     dismiss()
     completed?()
-    reader.play(first, then: Array(requests.dropFirst()))
+    reader.play(first, then: Array(entries.dropFirst()))
   }
 }

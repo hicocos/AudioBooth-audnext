@@ -97,6 +97,17 @@ struct PlaybackQueueSheet: View {
   @State private var matches: [PlayRequest] = []
   @State private var finished: Search?
   @State private var stopping = false
+  @State private var clearing: QueueAnchor?
+  @State private var editMode = EditMode.inactive
+  @State private var undo: QueueEdit?
+  @State private var lastLocated: CollectionMember?
+  @State private var saving: SavedItems?
+  @State private var problem: String?
+
+  private struct SavedItems: Identifiable {
+    let id = ReaderID()
+    let members: [CollectionMember]
+  }
 
   private struct Search: Equatable {
     let sequence: ReaderID
@@ -114,6 +125,7 @@ struct PlaybackQueueSheet: View {
     NavigationStack {
       ScrollViewReader { proxy in
         List {
+          if let problem { StatusLine(problem) }
           if input.query.isEmpty {
             contents
           } else if finished != input {
@@ -127,18 +139,27 @@ struct PlaybackQueueSheet: View {
                   current(entry)
                 } else {
                   row(entry)
+                    .contextMenu {
+                      if player.queue.contains(where: { $0.id == entry.id }) { editActions(entry) }
+                    }
                 }
               }
             }
           }
         }
+        .environment(\.editMode, $editMode)
         .task(id: input) {
           if input.query.isEmpty {
             matches = []
             finished = nil
-            if !player.preceding.isEmpty, let current = player.current { proxy.scrollTo(current.id, anchor: .center) }
+            if !player.preceding.isEmpty, let current = player.current, lastLocated != current.id {
+              proxy.scrollTo(current.id, anchor: .center)
+            }
+            lastLocated = player.current?.id
             return
           }
+          editMode = .inactive
+          lastLocated = nil
           guard let current = player.current else { return }
           do {
             try await Task.sleep(for: .milliseconds(130))
@@ -155,10 +176,43 @@ struct PlaybackQueueSheet: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("结束连播", role: .destructive) { stopping = true }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          if let undo, undo.anchor == player.queueAnchor {
+            Button("撤销上次编辑", systemImage: "arrow.uturn.backward") {
+              player.undoQueueEdit(undo)
+              self.undo = nil
+            }.labelStyle(.iconOnly)
+          }
+          if editMode.isEditing {
+            Button("排好", systemImage: "checkmark") { editMode = .inactive }.labelStyle(.iconOnly)
+          } else {
+            options
+          }
         }
       }
+    }
+    .onChange(of: player.current?.id) { _, current in
+      undo = nil
+      editMode = .inactive
+      if current == nil { dismiss() }
+    }
+    .sheet(item: $saving) { value in
+      AddToCollection(
+        members: value.members,
+        capturedTitle: "本次选中 \(value.members.count) 项。书单会按专辑归组，同一专辑按集数排列。"
+      )
+    }
+    .confirmationDialog(
+      "清空接下来的 \(player.queue.count) 项？",
+      isPresented: Binding(get: { clearing != nil }, set: { if !$0 { clearing = nil } }),
+      titleVisibility: .visible,
+      presenting: clearing
+    ) { anchor in
+      Button("清空接下来", role: .destructive) {
+        if let edit = player.clearUpcoming(at: anchor) { undo = edit } else { problem = "播放内容已变化，请重新选择。" }
+      }
+    } message: { _ in
+      Text("正在播放的内容和之前的条目都会保留，不影响原书单。")
     }
     .confirmationDialog("停止播放并清除本次连播记录？", isPresented: $stopping, titleVisibility: .visible) {
       Button("结束连播", role: .destructive) {
@@ -170,8 +224,58 @@ struct PlaybackQueueSheet: View {
     .presentationDetents([.medium, .large])
   }
 
+  private var options: some View {
+    Menu {
+      if player.queue.count > 1 {
+        Button("拖动排序", systemImage: "arrow.up.arrow.down") {
+          search = ""
+          editMode = .active
+        }
+      }
+      if reader.online {
+        Button("全部加入书单", systemImage: "text.badge.plus") { save(fromCurrent: false) }
+        if !player.preceding.isEmpty {
+          Button("从当前项加入书单", systemImage: "text.append") { save(fromCurrent: true) }
+        }
+      }
+      if !player.queue.isEmpty {
+        Button("清空接下来", systemImage: "minus.circle") { clearing = player.queueAnchor }
+      }
+      Divider()
+      Button("结束连播", systemImage: "stop.circle", role: .destructive) { stopping = true }
+    } label: {
+      Image(systemName: "ellipsis.circle")
+    }
+    .accessibilityLabel("管理连播")
+  }
+
+  private func save(fromCurrent: Bool) {
+    do {
+      problem = nil
+      let members = try player.collectionMembers(
+        fromCurrent: fromCurrent,
+        tracks: reader.rules.collectionTracks == true
+      )
+      saving = SavedItems(members: members)
+    } catch {
+      problem = ReaderError.message(error)
+    }
+  }
+
+  @ViewBuilder private func editActions(_ entry: PlayRequest) -> some View {
+    if entry.id != player.queue.first?.id {
+      Button("下一项播放", systemImage: "text.line.first.and.arrowtriangle.forward") {
+        undo = player.editUpcoming(entry.id, playNext: true)
+      }
+    }
+    Button("移出连播", systemImage: "minus.circle", role: .destructive) {
+      undo = player.editUpcoming(entry.id, playNext: false)
+    }
+  }
+
   @ViewBuilder
   private var contents: some View {
+    let anchor = player.queueAnchor
     if !player.preceding.isEmpty {
       Section("之前 · \(player.preceding.count) 项") {
         ForEach(player.preceding) { entry in row(entry) }
@@ -188,28 +292,21 @@ struct PlaybackQueueSheet: View {
       }
       ForEach(player.queue) { entry in
         row(entry)
-          .swipeActions(allowsFullSwipe: false) {
-            Button("移出连播", role: .destructive) { player.editUpcoming(entry.id, playNext: false) }
-            if entry.id != player.queue.first?.id {
-              Button("下一项播放") { player.editUpcoming(entry.id, playNext: true) }
-                .tint(Color.forest)
-            }
-          }
-          .contextMenu {
-            if entry.id != player.queue.first?.id {
-              Button("下一项播放", systemImage: "text.line.first.and.arrowtriangle.forward") {
-                player.editUpcoming(entry.id, playNext: true)
-              }
-            }
-            Button("移出连播", systemImage: "minus.circle", role: .destructive) {
-              player.editUpcoming(entry.id, playNext: false)
-            }
-          }
+          .swipeActions(allowsFullSwipe: false) { editActions(entry) }
+          .contextMenu { editActions(entry) }
       }
+      .onMove { source, destination in
+        if let anchor, let edit = player.moveUpcoming(source, to: destination, at: anchor) { undo = edit }
+      }
+      .moveDisabled(!editMode.isEditing)
     } header: {
       Text("接下来 · \(player.queue.count) 项")
     } footer: {
-      if !player.queue.isEmpty { Text("左滑或长按调整播放顺序。只影响本次连播。") }
+      if editMode.isEditing {
+        Text("拖动右侧手柄调整顺序，完成后点右上角对勾。")
+      } else {
+        Text("可从专辑、选集或书单加入内容。左滑可移除或安排下一项，只影响本次连播。")
+      }
     }
   }
 
@@ -221,7 +318,7 @@ struct PlaybackQueueSheet: View {
 
   private func row(_ entry: PlayRequest) -> some View {
     Button {
-      guard reader.active && reader.rules.webPlayback else { return }
+      guard !editMode.isEditing, reader.active && reader.rules.webPlayback else { return }
       dismiss()
       reader.player.selectEntry(entry.id, startPlayback: true)
     } label: {
@@ -233,7 +330,7 @@ struct PlaybackQueueSheet: View {
           }
         }
         Spacer()
-        Image(systemName: "play.circle")
+        if !editMode.isEditing { Image(systemName: "play.circle") }
       }.frame(minHeight: 44).contentShape(Rectangle())
     }
   }

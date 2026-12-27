@@ -69,6 +69,9 @@ import Testing
   player.networkAvailable = false
   player.restoreQueue(from: files)
   let entry = PlayRequest(edition.item, title: "海岸", download: edition.version)
+  let localQueue = try offline.queueEntries(for: entry)
+  #expect(localQueue.count == 1 && localQueue[0].selection?.track.id == edition.second)
+  #expect(localQueue[0].download == edition.version && localQueue[0].position == nil)
   player.play(entry)
   await player.operation?.value
   #expect(player.current?.selection?.track.id == edition.second)

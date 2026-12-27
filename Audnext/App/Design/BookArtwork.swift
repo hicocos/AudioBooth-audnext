@@ -166,6 +166,9 @@ struct BookRow: View {
           reader.play(PlayRequest(item, title: title, download: version))
         }
         .background(Color.foam, in: Circle())
+        .contextMenu {
+          QueueActions(entries: { [PlayRequest(item, title: title, download: version)] })
+        }
       }
     }
     .padding(.vertical, 8)

@@ -714,3 +714,54 @@ struct PlaybackRig {
   #expect(unrelated.notice != nil && unrelated.savedQueue == nil && unrelated.queueFiles == nil)
   await player.shutDown()
 }
+
+@Test @MainActor func temporaryQueueCanInsertMoveUndoAndSaveWithoutRestartingPlayback() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  let head = rig.episodes[0]
+  let second = rig.episodes[1]
+  let history = PlayRequest(ReaderID(), title: "已听")
+  let extras = (1...4).map { PlayRequest(ReaderID(), title: "专辑 \($0)") }
+  player.play(head, then: [second], precededBy: [history])
+  await player.operation?.value
+  rig.output.tick(41_213)
+  player.pause()
+  let id = rig.output.current
+  let old = try #require(player.queueAnchor)
+  let added = try player.enqueue([head, history, second] + extras + [extras[0]], placement: .end, at: old)
+  #expect(added == 4 && player.queue == [second] + extras)
+  #expect(player.moveUpcoming([0], to: 5, at: old) == nil)
+  #expect(throws: ReaderError.self) { try player.enqueue([head], placement: .next, at: old) }
+  let anchor = try #require(player.queueAnchor)
+  let next = try player.enqueue([extras[2], second, extras[2]], placement: .next, at: anchor)
+  #expect(next == 2 && player.queue == [extras[2], second, extras[0], extras[1], extras[3]])
+  let start = try #require(player.queueAnchor)
+  #expect(player.moveUpcoming([5], to: 3, at: start) == nil)
+  #expect(player.moveUpcoming([2], to: 6, at: start) == nil)
+  let edit = try #require(player.moveUpcoming([1, 3], to: 5, at: start))
+  #expect(player.queue == [extras[2], extras[0], extras[3], second, extras[1]])
+  let complete = try player.collectionMembers(fromCurrent: false, tracks: true)
+  #expect(complete == [history.id, head.id] + player.queue.map(\.id))
+  #expect(try player.collectionMembers(fromCurrent: true, tracks: true) == [head.id] + player.queue.map(\.id))
+  #expect(throws: ReaderError.self) { try player.collectionMembers(fromCurrent: false, tracks: false) }
+  player.undoQueueEdit(edit)
+  #expect(player.queue == [extras[2], second, extras[0], extras[1], extras[3]])
+  #expect(player.savedQueue?.following == player.queue)
+  let updated = try #require(player.queueAnchor)
+  let cleared = try #require(player.clearUpcoming(at: updated))
+  #expect(player.queue.isEmpty && player.preceding == [history])
+  #expect(player.current == head && player.positionMs == 41_213 && player.state == .paused)
+  #expect(rig.output.current == id && rig.output.loads == 1)
+  player.undoQueueEdit(cleared)
+  #expect(player.queue.count == 5)
+  let restore = try SavedPlaybackQueue.read(from: rig.files)
+  #expect(restore?.following == player.queue && restore?.current.position?.bookMs == 41_213)
+  let late = try #require(player.queueAnchor)
+  player.play(second)
+  await player.operation?.value
+  #expect(player.clearUpcoming(at: late) == nil)
+  player.undoQueueEdit(cleared)
+  #expect(player.current == second && player.queue.isEmpty)
+  await player.shutDown()
+}

@@ -26,6 +26,11 @@ struct CollectionScreen: View {
           HStack {
             Text("共 \(list.items.count) 项").font(.subheadline).foregroundStyle(Color.muted)
             Spacer()
+            if reader.player.current != nil && reader.player.resumeChoice == nil && !playback.requests.isEmpty
+              && reader.rules.webPlayback
+            {
+              Menu("加入连播") { QueueActions(entries: { playback.requests }) }
+            }
             Button("顺序播放", systemImage: "play.fill") {
               if let first = groups.first?.entries.first { play(from: first) }
             }

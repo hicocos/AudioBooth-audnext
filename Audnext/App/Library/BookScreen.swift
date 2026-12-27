@@ -121,6 +121,7 @@ struct BookScreen: View {
               Button("批量选集", systemImage: "checklist") { sheet = .tracks }
             }
             if book.canPlay && reader.rules.webPlayback {
+              QueueActions(entries: { [PlayRequest(book.id, title: book.title, download: localCopy?.id)] })
               Button("跳过片头片尾", systemImage: "forward.end") { sheet = .skip }
             }
             if reader.online {

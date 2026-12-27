@@ -156,3 +156,22 @@ extension Downloads {
     return copy.includes(timeline.track(at: chapter.startMs))
   }
 }
+
+extension Downloads {
+  /// When adding a partial local album explicitly, include only files
+  /// already available and keep the original order, independent of cursor.
+  func queueEntries(for request: PlayRequest) throws -> [PlayRequest] {
+    guard let version = request.download else {
+      guard connected else { throw ReaderError.network }
+      return [request]
+    }
+    guard allowed, let copy = books[version], copy.book.id == request.itemId else {
+      throw ReaderError.downloadDenied
+    }
+    try copy.authorize()
+    if copy.covers(request) { return [request] }
+    guard request.selection == nil, request.position == nil else { throw ReaderError.missingTrack }
+    let list = try copy.selectedQueue(request, local: nil)
+    return [list.current.inSequence] + list.following
+  }
+}

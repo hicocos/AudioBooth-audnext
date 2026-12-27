@@ -127,19 +127,106 @@ extension PlayRequest {
   }
 }
 
+struct QueueAnchor: Equatable, Sendable {
+  let sequence: ReaderID
+  let current: CollectionMember
+}
+
+struct QueueEdit: Sendable {
+  let anchor: QueueAnchor
+  fileprivate let previous: [PlayRequest]
+}
+
+enum QueuePlacement: Sendable {
+  case next, end
+}
+
 extension ReaderPlayer {
+  var queueAnchor: QueueAnchor? {
+    current.map { QueueAnchor(sequence: sequenceID, current: $0.id) }
+  }
+
   /// The editable queue is local to this player. Never change the source
   /// reading list, favorites or the position of the track already playing.
-  func editUpcoming(_ id: CollectionMember, playNext: Bool) {
-    guard let current, let index = queue.firstIndex(where: { $0.id == id }),
+  @discardableResult
+  func editUpcoming(_ id: CollectionMember, playNext: Bool) -> QueueEdit? {
+    guard let index = queue.firstIndex(where: { $0.id == id }),
       !playNext || index > 0
-    else { return }
+    else { return nil }
     var next = queue
     let entry = next.remove(at: index)
     if playNext { next.insert(entry, at: 0) }
-    replaceFollowing(next, after: current, precededBy: preceding)
+    return applyUpcoming(next)
+  }
+
+  /// A SwiftUI move uses offsets from the pre-move list. Never apply a
+  /// delayed drag or clear confirmation to a different episode's queue.
+  func moveUpcoming(_ source: IndexSet, to destination: Int, at anchor: QueueAnchor) -> QueueEdit? {
+    guard queueAnchor == anchor, !source.isEmpty, (0...queue.count).contains(destination),
+      source.allSatisfy(queue.indices.contains)
+    else { return nil }
+    let entries = source.map { queue[$0] }
+    var remainder = queue.indices.compactMap { source.contains($0) ? nil : queue[$0] }
+    let index = destination - source.count(in: 0..<destination)
+    remainder.insert(contentsOf: entries, at: index)
+    return applyUpcoming(remainder)
+  }
+
+  func clearUpcoming(at anchor: QueueAnchor) -> QueueEdit? {
+    guard queueAnchor == anchor else { return nil }
+    return applyUpcoming([])
+  }
+
+  func undoQueueEdit(_ edit: QueueEdit) {
+    guard edit.anchor == queueAnchor else { return }
+    _ = applyUpcoming(edit.previous)
+  }
+
+  private func applyUpcoming(_ replacement: [PlayRequest]) -> QueueEdit? {
+    guard let current, replacement != queue else { return nil }
+    let old = queue
+    replaceFollowing(replacement, after: current, precededBy: preceding)
     clampQueueTimer()
     publish()
+    return QueueEdit(anchor: QueueAnchor(sequence: sequenceID, current: current.id), previous: old)
+  }
+
+  /// Preserve history and the playing source. Adding an existing upcoming
+  /// entry as "next" moves it, retaining any explicit offline preference.
+  func enqueue(_ entries: [PlayRequest], placement: QueuePlacement, at anchor: QueueAnchor) throws -> Int {
+    guard let current, queueAnchor == anchor, resumeChoice == nil else {
+      throw ReaderError.explanation("播放内容已切换，请重新选择。")
+    }
+    var seen = Set(preceding.map(\.id))
+    seen.insert(current.id)
+    let existing = Dictionary(queue.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var additions: [PlayRequest] = []
+    for item in entries where seen.insert(item.id).inserted {
+      guard !item.itemId.isEmpty else { throw ReaderError.invalidResponse }
+      if let known = existing[item.id] {
+        if placement == .next { additions.append(known) }
+        continue
+      }
+      let request = item.inSequence
+      if request.download != nil {
+        guard let copy = downloads?.localMatch(request), copy.covers(request) else {
+          throw ReaderError.missingTrack
+        }
+      }
+      additions.append(request)
+    }
+    guard !additions.isEmpty else { return 0 }
+    let next = placement == .next ? additions + queue.filter { !seen.contains($0.id) } : queue + additions
+    return applyUpcoming(next) == nil ? 0 : additions.count
+  }
+
+  func collectionMembers(fromCurrent: Bool, tracks: Bool) throws -> [CollectionMember] {
+    guard let current else { throw ReaderError.unavailable }
+    let entries = (fromCurrent ? [] : preceding) + [current] + queue
+    guard tracks || !entries.contains(where: { $0.selection != nil }) else {
+      throw ReaderError.explanation("这个站点的书单暂不支持单集。")
+    }
+    return entries.map(\.id)
   }
 
   private func clampQueueTimer() {

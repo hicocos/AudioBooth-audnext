@@ -154,6 +154,9 @@ struct PlayerScreen: View {
       if reader.online && player.book != nil {
         Button("本书收听明细", systemImage: "clock.arrow.circlepath") { panel = .history }
       }
+      if player.current != nil && !player.hasSequence {
+        Button("当前连播", systemImage: "list.number") { panel = .queue }
+      }
       if let back = player.returnPoint {
         Button("撤销跳转 · " + ListeningTime.clock(back.point.bookMs), systemImage: "arrow.uturn.backward") {
           player.undoSeek(back)
