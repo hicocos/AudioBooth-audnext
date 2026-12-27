@@ -294,3 +294,30 @@ private func samples(_ count: Int) -> [BookSummary] {
   #expect(BookDetail.cleanIntroduction("数值 1 < 2 > 0 &lt;标题&gt; &copy;") == "数值 1 < 2 > 0 <标题> &copy;")
   #expect(BookDetail.cleanIntroduction("<style>.a {}</style><script>bad()</script><br>") == nil)
 }
+
+@Test func searchLongDirectoriesAndSkipAlreadyIncludedTracks() async throws {
+  let tracks = (0..<5_024).map { index in
+    Track(
+      trackId: ReaderID(),
+      ordinal: index + 1,
+      offsetMs: Int64(index) * 1_000,
+      durationMs: 1_000,
+      label: index == 2999 ? "夜间的风" : nil
+    )
+  }
+  let timeline = try Timeline(mediaVersionId: ReaderID(), durationMs: Int64(tracks.count) * 1_000, tracks: tracks)
+  #expect(timeline.chapterGroups.count <= 24)
+  #expect(timeline.chapterGroups.flatMap(Array.init) == Array(tracks.indices))
+  #expect(timeline.matchingChapters("１，第 ５ 至 ７ 集、8～9, 6") == [0, 4, 5, 6, 7, 8])
+  #expect(timeline.matchingChapters("第3－5章", reversed: true) == [4, 3, 2])
+  #expect(timeline.matchingChapters("5024") == [5023])
+  for invalid in ["0", "5—3", "1,2-", "1—6000", "1--2", "1,,3"] {
+    #expect(timeline.matchingChapters(invalid).isEmpty)
+  }
+  let results = try await ChapterSearch(term: "夜间", reversed: true).results(in: timeline)
+  #expect(results == [2999])
+  let omitted = tracks[2].id
+  let matches = try await TrackResults.matching("2-4", in: timeline, excluding: [omitted])
+  #expect(matches.tracks.map(\.ordinal) == [2, 3, 4])
+  #expect(matches.ids == Set([tracks[1].id, tracks[3].id]))
+}

@@ -1,41 +1,124 @@
 import Foundation
 
-extension Timeline {
-  /// A comma-separated set of one-based episode numbers and inclusive ranges.
-  /// Resolve ordinals against this immutable edition before editing a list.
-  func trackIds(from input: String) throws -> Set<ReaderID> {
-    let normalized =
-      input
-      .replacingOccurrences(of: "，", with: ",")
-      .replacingOccurrences(of: "、", with: ",")
-      .replacingOccurrences(of: "–", with: "-")
-      .replacingOccurrences(of: "—", with: "-")
-    let invalid = ReaderError.explanation("请填写 1 至 \(tracks.count) 之间的集数，例如 1,5-12。")
-    guard normalized.count <= 1024 else { throw invalid }
-    var selected = IndexSet()
-    for segment in normalized.split(separator: ",", omittingEmptySubsequences: false) {
-      let range = segment.split(separator: "-", omittingEmptySubsequences: false).map {
-        $0.trimmingCharacters(in: .whitespacesAndNewlines)
+/// Share the same one-based input conventions for embedded chapters and
+/// audio files. An ordinal always refers to the original order on the album.
+private enum EpisodeQuery {
+  case numbers(IndexSet)
+  case title(String)
+
+  init(_ input: String, count: Int) {
+    let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { self = .numbers(IndexSet(integersIn: 0..<count)); return }
+    guard text.utf8.count <= 4096 else { self = .numbers([]); return }
+    var normalized = ""
+    for character in text {
+      switch character {
+      case "，", "、", ",", "；", ";": normalized.append(",")
+      case "-", "–", "—", "－", "~", "～", "至": normalized.append("-")
+      case "第", "集", "章": continue
+      default:
+        if character.isWhitespace {
+          normalized.append(" ")
+        } else if let digit = character.wholeNumberValue, digit < 10,
+          character.unicodeScalars.allSatisfy({
+            CharacterSet.decimalDigits.contains($0)
+          })
+        {
+          normalized.append(String(digit))
+        } else {
+          self = .title(text)
+          return
+        }
       }
-      guard (1...2).contains(range.count), let lower = Int(range[0]), let upper = Int(range[range.count - 1]),
-        lower > 0, lower <= upper, upper <= tracks.count
-      else { throw invalid }
-      selected.insert(integersIn: (lower - 1)..<upper)
     }
-    return Set(selected.map { tracks[$0].id })
+    guard normalized.contains(where: \.isNumber) else { self = .title(text); return }
+    var selected = IndexSet()
+    for part in normalized.split(separator: ",", omittingEmptySubsequences: false) {
+      let bounds = part.split(separator: "-", omittingEmptySubsequences: false).map {
+        $0.trimmingCharacters(in: .whitespaces)
+      }
+      guard (1...2).contains(bounds.count), let low = Int(bounds[0]), let high = Int(bounds[bounds.count - 1]),
+        low > 0, low <= high, high <= count
+      else { self = .numbers([]); return }
+      selected.insert(integersIn: (low - 1)..<high)
+    }
+    self = .numbers(selected)
+  }
+
+  func resolve(count: Int, title: (Int) -> String) -> [Int] {
+    switch self {
+    case .numbers(let set): return Array(set)
+    case .title(let text):
+      var result: [Int] = []
+      for index in 0..<count {
+        if index.isMultiple(of: 128), Task.isCancelled { return [] }
+        if title(index).localizedStandardContains(text) { result.append(index) }
+      }
+      return result
+    }
   }
 }
 
 extension Timeline {
-  /// Numeric input denotes ordinals. A title such as "天涯 1" remains a
-  /// text search. Filtering does not mutate the selection outside its result.
   func matchingTracks(_ text: String) -> [Track] {
-    let word = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    if word.isEmpty { return tracks }
-    if word.allSatisfy({ $0.isNumber || $0.isWhitespace || ",，、-–—".contains($0) }) {
-      guard let ids = try? trackIds(from: word) else { return [] }
-      return tracks.filter { ids.contains($0.id) }
+    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return tracks }
+    let filter = EpisodeQuery(text, count: tracks.count)
+    return filter.resolve(count: tracks.count) { tracks[$0].title }.map { tracks[$0] }
+  }
+
+  func matchingChapters(_ text: String, reversed: Bool = false) -> [Int] {
+    let filter = EpisodeQuery(text, count: sections.count)
+    var visible = filter.resolve(count: sections.count) { sections[$0].title }
+    if reversed { visible.reverse() }
+    return visible
+  }
+
+  /// Large albums get at most 24 navigation shortcuts. Small ones can be
+  /// browsed directly without an extra control.
+  var chapterGroups: [Range<Int>] {
+    guard sections.count > 50 else { return [] }
+    let size = 50 * (1 + (sections.count - 1) / 1_200)
+    return stride(from: 0, to: sections.count, by: size).map { $0..<min($0 + size, sections.count) }
+  }
+}
+
+struct ChapterSearch: Equatable, Sendable {
+  let term: String
+  let reversed: Bool
+
+  func results(in timeline: Timeline) async throws -> [Int] {
+    if !term.isEmpty { try await Task.sleep(for: .milliseconds(130)) }
+    try Task.checkCancellation()
+    let results = timeline.matchingChapters(term, reversed: reversed)
+    try Task.checkCancellation()
+    return results
+  }
+}
+
+struct TrackResults: Sendable {
+  let tracks: [Track]
+  let ids: Set<ReaderID>
+
+  static func matching(
+    _ term: String,
+    in timeline: Timeline,
+    excluding included: Set<ReaderID> = []
+  ) async throws -> Self {
+    if !term.isEmpty { try await Task.sleep(for: .milliseconds(130)) }
+    try Task.checkCancellation()
+    let tracks = timeline.matchingTracks(term)
+    try Task.checkCancellation()
+    return Self(tracks: tracks, ids: Set(tracks.map(\.id)).subtracting(included))
+  }
+}
+
+extension BookCollection {
+  func existingTracks(in item: ReaderID) -> Set<ReaderID> {
+    var result = Set<ReaderID>()
+    for entry in items where entry.itemId == item {
+      if let source = entry.sourceTrackId { result.insert(source) }
+      if let mapped = entry.selection?.track.id { result.insert(mapped) }
     }
-    return tracks.filter { $0.title.localizedStandardContains(word) }
+    return result
   }
 }

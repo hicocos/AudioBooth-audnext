@@ -47,76 +47,125 @@ struct ChapterRow: View {
 struct ChapterSheet: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.readerMotion) private var motion
   let book: BookDetail
   let position: Int64
-  @Environment(\.readerMotion) private var motion
   @State private var text = ""
   @State private var reverse = false
+  @State private var visible: [Int] = []
+  @State private var applied: ChapterSearch?
+  @State private var pending: ReaderID?
+  @State private var choosing = false
 
   var body: some View {
     NavigationStack {
       if let timeline = book.timeline {
-        let same =
-          reader.player.book?.id == book.id && reader.player.timeline?.mediaVersionId == timeline.mediaVersionId
-        let selected = same ? reader.player.chapter?.id : timeline.chapter(at: position)?.id
-        let chapters = matches(timeline)
-        ScrollViewReader { proxy in
-          ScrollView {
-            LazyVStack(spacing: 4) {
-              if chapters.isEmpty { ContentUnavailableView.search(text: text) }
-              ForEach(chapters, id: \.self) { index in
-                let chapter = timeline.sections[index]
-                Button {
-                  dismiss()
-                  let point = timeline.position(at: chapter.startMs)
-                  let local = reader.online ? nil : timeline.mediaVersionId
-                  reader.play(
-                    PlayRequest(book.id, title: book.title, position: point, download: local, fromDirectory: true)
-                  )
-                } label: {
-                  ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position)
-                }
-                .buttonStyle(.plain)
-                .disabled(!book.canPlay || !reader.rules.webPlayback)
-                .id(chapter.id)
-              }
-            }.padding(.horizontal, 15).padding(.bottom, 20)
-          }
-          .scrollDismissesKeyboard(.interactively)
-          .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "章节名或集数")
-          .task { if let selected { proxy.scrollTo(selected, anchor: .center) } }
-          .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-              Button {
-                reverse.toggle()
-              } label: {
-                Image(systemName: "arrow.up.arrow.down")
-              }
-              .accessibilityLabel(reverse ? "正序" : "倒序")
-              Button {
-                if let selected { withAnimation(motion ? .default : nil) { proxy.scrollTo(selected, anchor: .center) } }
-              } label: {
-                Image(systemName: "scope")
-              }
-              .accessibilityLabel("定位当前章节").disabled(!text.isEmpty || selected == nil)
-            }
-          }
+        directory(timeline)
+          .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "章节名、集数或范围，如 5-12")
           .readerPage("目录 · \(timeline.sections.count) 集")
-        }
+          .sheet(isPresented: $choosing) {
+            TrackPicker(book: book, timeline: timeline, completed: { dismiss() })
+          }
       }
     }
     .presentationDetents([.large])
   }
 
-  private func matches(_ timeline: Timeline) -> [Int] {
-    let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    let ordinal = Int(query)
-    var indices = timeline.sections.indices.filter { i in
-      query.isEmpty || i + 1 == ordinal || timeline.sections[i].title.localizedStandardContains(query)
+  private func directory(_ timeline: Timeline) -> some View {
+    let player = reader.player
+    let same = player.book?.id == book.id && player.timeline?.mediaVersionId == timeline.mediaVersionId
+    let selected = same ? player.chapter?.id : (position > 0 ? timeline.chapter(at: position)?.id : nil)
+    let query = ChapterSearch(term: text.trimmingCharacters(in: .whitespacesAndNewlines), reversed: reverse)
+    return ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(spacing: 4) {
+          if query != applied {
+            ProgressView().frame(minHeight: 80)
+          } else if visible.isEmpty {
+            ContentUnavailableView.search(text: text)
+          } else {
+            if !query.term.isEmpty {
+              Text("找到 \(visible.count) 集").font(.caption).foregroundStyle(Color.muted)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
+            }
+            ForEach(visible, id: \.self) { index in
+              let chapter = timeline.sections[index]
+              Button {
+                dismiss()
+                let point = timeline.position(at: chapter.startMs)
+                let local = reader.online ? nil : timeline.mediaVersionId
+                reader.play(
+                  PlayRequest(book.id, title: book.title, position: point, download: local, fromDirectory: true)
+                )
+              } label: {
+                ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position)
+              }
+              .buttonStyle(.plain)
+              .disabled(!book.canPlay || !reader.rules.webPlayback)
+              .id(chapter.id)
+            }
+          }
+        }.padding(.horizontal, 15).padding(.bottom, 20)
+      }
+      .scrollDismissesKeyboard(.interactively)
+      .task(id: query) {
+        guard query != applied, let found = try? await query.results(in: timeline), !Task.isCancelled else { return }
+        visible = found
+        applied = query
+      }
+      .onChange(of: applied) { previous, current in
+        guard let current else { return }
+        let target =
+          pending ?? (current.term.isEmpty && (previous == nil || previous?.reversed != reverse) ? selected : nil)
+        pending = nil
+        if let target {
+          proxy.scrollTo(target, anchor: .center)
+        } else if let index = visible.first {
+          proxy.scrollTo(timeline.sections[index].id, anchor: .top)
+        }
+      }
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          if !timeline.chapterGroups.isEmpty {
+            Menu {
+              ForEach(timeline.chapterGroups, id: \.lowerBound) { group in
+                Button("\(group.lowerBound + 1) – \(group.upperBound) 集") {
+                  let index = reverse ? group.upperBound - 1 : group.lowerBound
+                  locate(timeline.sections[index].id, proxy: proxy)
+                }
+              }
+            } label: {
+              Image(systemName: "number")
+            }.accessibilityLabel("分段跳转")
+          }
+          Button {
+            if let selected { locate(selected, proxy: proxy) }
+          } label: {
+            Image(systemName: "scope")
+          }.accessibilityLabel("定位当前章节").disabled(selected == nil)
+          Menu {
+            Button(reverse ? "按正序排列" : "按倒序排列", systemImage: "arrow.up.arrow.down") { reverse.toggle() }
+            if book.canPlay && reader.rules.webPlayback {
+              Button("批量选集", systemImage: "checklist") { choosing = true }
+            }
+          } label: {
+            Image(systemName: "ellipsis.circle")
+          }.accessibilityLabel("排序与选集")
+        }
+      }
     }
-    if reverse { indices.reverse() }
-    return indices
+  }
+
+  private func locate(_ id: ReaderID, proxy: ScrollViewProxy) {
+    if applied?.term.isEmpty == true {
+      pending = nil
+      text = ""
+      withAnimation(motion ? .easeOut(duration: 0.2) : nil) { proxy.scrollTo(id, anchor: .center) }
+    } else {
+      pending = id
+      text = ""
+    }
   }
 }
 
@@ -132,10 +181,14 @@ struct TrackPicker: View {
   @State private var problem: String?
   @State private var add = false
   @State private var saving = false
+  @State private var results: TrackResults?
+  @State private var applied: String?
+  @State private var included = Set<ReaderID>()
 
   var body: some View {
-    let shown = timeline.matchingTracks(text)
-    let matching = Set(shown.map(\.id))
+    let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let shown = results?.tracks ?? []
+    let matching = results?.ids ?? []
     let checked = matching.isSubset(of: selection)
     NavigationStack {
       List {
@@ -145,16 +198,17 @@ struct TrackPicker: View {
             Text(book.title).font(.headline)
             Button("整本加入「\(destination.title)」", systemImage: "books.vertical") {
               Task { await join(destination, members: [CollectionMember(book.id)]) }
-            }.disabled(destination.missing([CollectionMember(book.id)]).isEmpty)
+            }.disabled(!reader.online || destination.missing([CollectionMember(book.id)]).isEmpty)
           }
         }
         if destination == nil || reader.rules.collectionTracks == true {
           Section {
-            if shown.isEmpty {
+            if applied != term {
+              ProgressView().frame(maxWidth: .infinity, minHeight: 60)
+            } else if shown.isEmpty {
               ContentUnavailableView("没有匹配的单集", systemImage: "magnifyingglass", description: Text("输入标题或集数，例如 1,5-12。"))
-            }
-            ForEach(shown) { track in
-              row(track)
+            } else {
+              ForEach(shown) { track in row(track) }
             }
           } header: {
             HStack {
@@ -162,12 +216,22 @@ struct TrackPicker: View {
               Spacer()
               Button(checked && !matching.isEmpty ? "取消全选结果" : "全选结果") {
                 if checked { selection.subtract(matching) } else { selection.formUnion(matching) }
-              }.disabled(matching.isEmpty)
+              }.disabled(matching.isEmpty || applied != term)
             }
           }
         }
       }
       .searchable(text: $text, prompt: "集名、集数或范围，例如 5-12")
+      .task(id: term) {
+        guard applied != term else { return }
+        let existing = destination?.existingTracks(in: book.id) ?? []
+        guard let found = try? await TrackResults.matching(term, in: timeline, excluding: existing),
+          !Task.isCancelled
+        else { return }
+        included = existing
+        results = found
+        applied = term
+      }
       .safeAreaInset(edge: .bottom) {
         if destination == nil || reader.rules.collectionTracks == true {
           actions.padding(16).background(.bar)
@@ -188,21 +252,21 @@ struct TrackPicker: View {
 
   private func row(_ track: Track) -> some View {
     let selected = selection.contains(track.id)
-    let included = destination?.missing([CollectionMember(book.id, track: track.id)]).isEmpty == true
+    let present = included.contains(track.id)
     return Button {
       if selected { selection.remove(track.id) } else { selection.insert(track.id) }
     } label: {
       HStack {
-        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+        Image(systemName: selected || present ? "checkmark.circle.fill" : "circle")
           .foregroundStyle(selected ? Color.forest : Color.muted)
         Text("\(track.ordinal)").font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
         Text(track.title).foregroundStyle(Color.ink).lineLimit(2)
         Spacer()
-        Text(included ? "已加入" : ListeningTime.clock(track.durationMs)).font(.caption.monospacedDigit()).foregroundStyle(
+        Text(present ? "已加入" : ListeningTime.clock(track.durationMs)).font(.caption.monospacedDigit()).foregroundStyle(
           Color.muted
         )
       }
-    }.accessibilityAddTraits(selected ? .isSelected : [])
+    }.disabled(present).accessibilityAddTraits(selected || present ? .isSelected : [])
   }
 
   private var members: [CollectionMember] {
@@ -218,8 +282,8 @@ struct TrackPicker: View {
           ProgressView()
         } else if let destination {
           Button("加入当前书单") { Task { await join(destination, members: members) } }
-            .disabled(destination.missing(members).isEmpty)
-        } else if reader.rules.collectionTracks == true {
+            .disabled(!reader.online || selection.isEmpty)
+        } else if reader.online && reader.rules.collectionTracks == true {
           Button("加入书单") { add = true }.disabled(selection.isEmpty)
         }
       }.font(.subheadline.weight(.medium)).frame(minHeight: 40)
@@ -258,11 +322,13 @@ struct TrackPicker: View {
       return PlayRequest(
         book.id,
         title: book.title,
-        selection: TrackSelection(version: timeline.mediaVersionId, track: track)
+        selection: TrackSelection(version: timeline.mediaVersionId, track: track),
+        download: reader.online ? nil : timeline.mediaVersionId
       )
     }
     guard let first = requests.first else { return }
     dismiss()
+    completed?()
     reader.play(first, then: Array(requests.dropFirst()))
   }
 }

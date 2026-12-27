@@ -109,11 +109,11 @@ struct BookScreen: View {
               }
               Button("收听记录", systemImage: "clock.arrow.circlepath") { sheet = .history }
               Button("加入书单", systemImage: "text.badge.plus") { sheet = .list }
-              if book.timeline != nil,
-                reader.rules.collectionTracks == true || (book.canPlay && reader.rules.webPlayback)
-              {
-                Button("批量选集", systemImage: "checklist") { sheet = .tracks }
-              }
+            }
+            if book.timeline != nil,
+              (reader.online && reader.rules.collectionTracks == true) || (book.canPlay && reader.rules.webPlayback)
+            {
+              Button("批量选集", systemImage: "checklist") { sheet = .tracks }
             }
             if book.canPlay && reader.rules.webPlayback {
               Button("跳过片头片尾", systemImage: "forward.end") { sheet = .skip }
