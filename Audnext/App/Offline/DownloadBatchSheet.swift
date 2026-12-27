@@ -19,7 +19,44 @@ struct DownloadBatchSheet: View {
     _selected = State(initialValue: mode == .check ? Set(options.filter { $0.needsCheck() }.map(\.id)) : [])
   }
 
-  private var verify: Bool { mode == .check }
+  private var actionTitle: String {
+    switch mode {
+    case .check: "联网复核"
+    case .inspect: "开始检查"
+    case .remove: "移除所选下载"
+    }
+  }
+
+  private var outcome: String {
+    switch mode {
+    case .check: "\(work.succeeded) 本许可可用"
+    case .inspect: "\(work.succeeded) 本已通过文件检查"
+    case .remove: "已移除 \(work.succeeded) 本 · " + bytes(work.bytes)
+    }
+  }
+
+  @ViewBuilder private var empty: some View {
+    switch mode {
+    case .check:
+      ContentUnavailableView(
+        "没有可复核的许可",
+        systemImage: "checkmark.shield",
+        description: Text("已自动跳过正在下载的书。")
+      )
+    case .inspect:
+      ContentUnavailableView(
+        "没有可检查的音频",
+        systemImage: "waveform.badge.magnifyingglass",
+        description: Text("可检查许可有效的本机音频。正在收听、下载或排队的书已排除。")
+      )
+    case .remove:
+      ContentUnavailableView(
+        "暂无可整理的下载",
+        systemImage: "internaldrive",
+        description: Text("正在收听、下载或等待下载的书已排除。")
+      )
+    }
+  }
   private var chosen: [OfflineBook] { choices.filter { selected.contains($0.id) } }
   private var available: Bool { reader.online && reader.downloads.allowed }
 
@@ -29,11 +66,7 @@ struct DownloadBatchSheet: View {
         if work.total > 0 {
           report
         } else if choices.isEmpty {
-          ContentUnavailableView(
-            verify ? "没有可复核的许可" : "暂无可整理的下载",
-            systemImage: verify ? "checkmark.shield" : "internaldrive",
-            description: Text(verify ? "已自动跳过正在下载的书。" : "正在收听、下载或等待下载的书已排除。")
-          )
+          empty
         } else {
           picker
         }
@@ -57,9 +90,12 @@ struct DownloadBatchSheet: View {
     let all = ids.isSubset(of: selected)
     return List {
       Section {
-        if verify {
+        switch mode {
+        case .check:
           Text(available ? "已预选过期和 3 天内到期的许可。复核只更新许可，无需重新下载音频。" : "请联网并确认站点允许下载后再复核。")
-        } else {
+        case .inspect:
+          Text("无需联网，逐一核对已下载的音频。检查期间请保持应用在前台，可随时停止。发现缺失或损坏后，可联网修复。")
+        case .remove:
           Text("已排除正在播放、下载或排队的书。移除本机音频不会删除站点原件、书签或收听进度。")
         }
       }.font(.subheadline).foregroundStyle(Color.muted)
@@ -107,11 +143,11 @@ struct DownloadBatchSheet: View {
     return VStack(spacing: 9) {
       Text("共选中 \(rows.count) 本 · " + bytes(rows.downloadedBytes))
         .font(.subheadline.monospacedDigit()).foregroundStyle(Color.muted)
-      Button(role: verify ? nil : .destructive) {
-        if verify { run(rows) } else { confirming = true }
+      Button(role: mode == .remove ? .destructive : nil) {
+        if mode == .remove { confirming = true } else { run(rows) }
       } label: {
-        Text(verify ? "联网复核" : "移除所选下载").frame(maxWidth: .infinity, minHeight: 34)
-      }.buttonStyle(.borderedProminent).disabled(rows.isEmpty || (verify && !available))
+        Text(actionTitle).frame(maxWidth: .infinity, minHeight: 34)
+      }.buttonStyle(.borderedProminent).disabled(rows.isEmpty || (mode == .check && !available))
     }
     .padding(.horizontal, 20).padding(.vertical, 10).background(.regularMaterial)
     .confirmationDialog("移除 \(rows.count) 本本机下载？", isPresented: $confirming, titleVisibility: .visible) {
@@ -125,20 +161,31 @@ struct DownloadBatchSheet: View {
     Task { await work.run(mode, copies: rows, downloads: reader.downloads, player: reader.player) }
   }
 
+  private var progress: Double {
+    guard mode == .inspect, work.tracks > 0 else { return Double(work.handled) }
+    return min(Double(work.total), Double(work.handled) + Double(work.inspected) / Double(work.tracks))
+  }
+
+  private var stopTitle: String {
+    if mode == .inspect { return work.stopping ? "正在停止" : "停止检查" }
+    return work.stopping ? "将在当前书目处理完后停止" : "停止后续处理"
+  }
+
   private var report: some View {
     List {
       Section {
         if work.running {
-          ProgressView(value: Double(work.handled), total: Double(max(1, work.total))) {
+          ProgressView(value: progress, total: Double(max(1, work.total))) {
             Text(work.current ?? mode.title).lineLimit(2)
           }
           Text("已处理 \(work.handled) / \(work.total) 本").font(.subheadline.monospacedDigit())
-          Button(work.stopping ? "将在当前书目处理完后停止" : "停止后续处理") { work.stop() }.disabled(work.stopping)
+          if mode == .inspect && work.tracks > 0 {
+            Text("当前书目 · 已检查 \(work.inspected) / \(work.tracks) 个音频文件")
+              .font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+          }
+          Button(stopTitle) { work.stop() }.disabled(work.stopping)
         } else {
-          Label(
-            verify ? "\(work.succeeded) 本许可可用" : "已移除 \(work.succeeded) 本 · " + bytes(work.bytes),
-            systemImage: "checkmark.circle"
-          ).font(.headline)
+          Label(outcome, systemImage: "checkmark.circle").font(.headline)
           if work.total > work.handled { Text("还有 \(work.total - work.handled) 本未处理。") }
         }
       }
@@ -148,6 +195,14 @@ struct DownloadBatchSheet: View {
             VStack(alignment: .leading, spacing: 5) {
               Text(issue.title).font(.headline)
               Text(issue.message).font(.subheadline).foregroundStyle(Color.rust)
+              if mode == .inspect, reader.downloads.books[issue.id]?.status == .damaged {
+                if reader.downloads.active == issue.id || reader.downloads.waiting.contains(issue.id) {
+                  Text("已加入修复队列").font(.caption)
+                } else {
+                  Button("修复下载", systemImage: "arrow.clockwise") { reader.downloads.resume(issue.id) }
+                    .disabled(!available)
+                }
+              }
             }
           }
         }

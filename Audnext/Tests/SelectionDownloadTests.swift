@@ -132,7 +132,9 @@ import Testing
   }
   let api = try Fixture.client(stub)
   let files = try deviceFiles(api)
-  defer { try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent()) }
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
   let storage = AudioFiles(files)
   try await storage.transfer(copy.manifest, api: api) { _ in }
   let file = copy.manifest.files[0]
@@ -151,4 +153,158 @@ import Testing
   #expect(await storage.verificationReads == 4)
   try await storage.remove(copy.id)
   await #expect(throws: ReaderError.damagedAudio) { try await storage.verifiedURL(file, version: copy.id) }
+}
+
+@Test @MainActor func offlineInspectionChecksCompletedTracksOnlyAndRepairRefetchesOnlyDamage() async throws {
+  let edition = Edition()
+  let copy = try authorizedBook(edition)
+  let stub = Stub { request, _ in
+    let path = request.url?.path ?? ""
+    if request.httpMethod == "DELETE" { return Response(204) }
+    if path.hasSuffix("/download") { return Response(200, data: try Wire.encode(copy.manifest)) }
+    if path.hasSuffix("/\(copy.book.id)") { return Response(200, data: try Wire.encode(copy.book)) }
+    if path.hasSuffix("/sessions") { return Response(201, data: edition.playback()) }
+    if path.hasSuffix("/close") { return Response(200, data: Data(edition.lease("closed").utf8)) }
+    guard let index = copy.manifest.files.firstIndex(where: { $0.url == path }) else { return Response(404) }
+    return Response(
+      206,
+      data: Data([UInt8(index + 1)]),
+      etag: copy.manifest.files[index].etag,
+      contentRange: "bytes 0-0/1"
+    )
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  try files.save(copy, as: copy.file)
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  let downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+  let player = ReaderPlayer(
+    api: api,
+    sessions: sessions,
+    progress: progress,
+    output: OutputStub(),
+    downloads: downloads
+  )
+  try await downloads.audio.transfer(copy.manifest, api: api) { _ in }
+  downloads.connectivity(false, permitsDownloads: true)
+  let first = copy.manifest.files[0]
+  let last = copy.manifest.files[1]
+  let url = try await downloads.audio.verifiedURL(last, version: copy.id)
+  let result = DownloadBatch()
+  await result.run(.inspect, copies: downloads.ordered, downloads: downloads, player: player)
+  #expect(result.handled == 1 && result.succeeded == 1 && result.issues.isEmpty && result.inspected == 2)
+  #expect(await downloads.audio.verificationReads == 3)
+  #expect(await stub.all().count == 2)
+  try Data([88]).write(to: url)
+  await #expect(throws: CancellationError.self) {
+    try await downloads.inspect(copy.id) { done, count in
+      #expect(count == 2)
+      if done == 1 { throw CancellationError() }
+    }
+  }
+  #expect(downloads.books[copy.id]?.valid == true && downloads.busy.isEmpty)
+  player.current = PlayRequest(copy.book.id, title: "海岸", download: copy.id)
+  let skipped = DownloadBatch()
+  await skipped.run(.inspect, copies: downloads.ordered, downloads: downloads, player: player)
+  #expect(skipped.issues.count == 1 && downloads.books[copy.id]?.valid == true)
+  player.current = nil
+  let broken = DownloadBatch()
+  await broken.run(.inspect, copies: downloads.ordered, downloads: downloads, player: player)
+  #expect(broken.handled == 1 && broken.succeeded == 0 && broken.issues.count == 1)
+  #expect(downloads.books[copy.id]?.status == .damaged && downloads.busy.isEmpty)
+  let saved: OfflineBook? = try files.load(copy.file)
+  #expect(saved?.status == .damaged)
+  #expect(await stub.all().count == 2)
+  downloads.connectivity(true, permitsDownloads: true)
+  downloads.resumeAll()
+  for _ in 0..<500 {
+    if downloads.active == nil { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(downloads.books[copy.id]?.valid == true)
+  #expect(await stub.count(first.url) == 1)
+  #expect(await stub.count(last.url) == 2)
+  #expect(try Data(contentsOf: url) == Data([2]))
+  await player.shutDown()
+  await downloads.shutdown()
+}
+
+@Test @MainActor func offlineInspectionHonorsRevocationAndLeavesUnselectedFilesAlone() async throws {
+  let edition = Edition()
+  var copy = try authorizedBook(edition)
+  copy.selection = try DownloadSelection([1, 2], ready: [2], manifest: copy.manifest)
+  copy.status = .incomplete
+  copy.downloaded = 1
+  let file = copy.manifest.files[1]
+  let stub = Stub { request, _ in
+    #expect(request.url?.path == file.url)
+    return Response(206, data: Data([2]), etag: file.etag, contentRange: "bytes 0-0/1")
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  try files.save(copy, as: copy.file)
+  let manager = try Downloads(
+    api: api,
+    files: files,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files)
+  )
+  try await manager.audio.transfer(copy.manifest, api: api, selection: DownloadSelection([2], manifest: copy.manifest))
+  { _ in }
+  manager.connectivity(false, permitsDownloads: true)
+  var finished = 0
+  try await manager.inspect(copy.id) { done, count in
+    finished = done; #expect(count == 1)
+  }
+  #expect(finished == 1)
+  let denied: BookDetail = try Wire.decode(from: edition.detail)
+  await #expect(throws: ReaderError.downloadDenied) {
+    try await manager.inspect(copy.id) { done, _ in
+      if done == 0 { manager.observePermissions(denied) }
+    }
+  }
+  #expect(manager.books[copy.id]?.status == .revoked && manager.busy.isEmpty)
+  #expect(await stub.all().count == 1)
+  await manager.shutdown()
+}
+
+@Test @MainActor func aDenialBeforeTheFirstManifestArrivesPreventsRegistration() async throws {
+  let edition = Edition()
+  let copy = try authorizedBook(edition)
+  let gate = AsyncStream<Void>.makeStream()
+  defer { gate.continuation.finish() }
+  let stub = Stub { _, _ in
+    for await _ in gate.stream { break }
+    return Response(200, data: try Wire.encode(copy.manifest))
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  let manager = try Downloads(
+    api: api,
+    files: files,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files)
+  )
+  let task = Task { try await manager.enqueue(copy.book) }
+  for _ in 0..<500 {
+    if await !stub.all().isEmpty { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(manager.busy.contains(copy.id))
+  manager.observePermissions(try Wire.decode(from: edition.detail))
+  gate.continuation.finish()
+  await #expect(throws: ReaderError.downloadDenied) { try await task.value }
+  #expect(manager.books.isEmpty && manager.waiting.isEmpty && manager.active == nil)
+  #expect(await stub.all().count == 1)
+  await manager.shutdown()
 }

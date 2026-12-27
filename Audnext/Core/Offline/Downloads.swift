@@ -38,6 +38,7 @@ final class Downloads {
   private var retries: [ReaderID: Task<Void, Never>] = [:]
   @ObservationIgnored private var attempts: [ReaderID: Int] = [:]
   @ObservationIgnored private var invalidations: [ReaderID: ReaderID] = [:]
+  @ObservationIgnored private var registering: [ReaderID: ReaderID] = [:]
   private let releaseFile = "download-release.json"
   private let queueFile = DownloadInventory.queueFile
 
@@ -81,7 +82,7 @@ final class Downloads {
   /// sorting, the shelf and every visible download permission indicator.
   func displayedBytes(_ copy: OfflineBook) -> Int64 {
     guard active == copy.id, let transferBytes else { return copy.downloaded }
-    return min(copy.targetBytes, max(0, transferBytes))
+    return min(copy.targetBytes, max(copy.downloaded, transferBytes))
   }
 
   func ordered(by sort: DownloadSort) -> [OfflineBook] {
@@ -137,9 +138,13 @@ final class Downloads {
         try store(copy)
       }
     } else {
+      registering[version] = book.id
+      defer { registering[version] = nil }
+      let token = invalidations[version]
       let manifest = try await api.downloadManifest(for: book)
       try Task.checkCancellation()
-      guard !shuttingDown, allowed else { throw CancellationError() }
+      guard !shuttingDown else { throw CancellationError() }
+      guard allowed, token == invalidations[version] else { throw ReaderError.downloadDenied }
       var copy = OfflineBook(
         book: book,
         manifest: manifest,
@@ -176,7 +181,10 @@ final class Downloads {
   func resumeAll() {
     guard !shuttingDown else { return }
     var known = Set(waiting)
-    for copy in ordered where copy.status == .incomplete && copy.id != active && known.insert(copy.id).inserted {
+    for copy in ordered
+    where (copy.status == .incomplete || copy.status == .damaged)
+      && copy.id != active && !busy.contains(copy.id) && known.insert(copy.id).inserted
+    {
       problems[copy.id] = nil
       waiting.append(copy.id)
     }
@@ -338,9 +346,10 @@ final class Downloads {
         if var saved = books[version], saved.status == .incomplete || saved.status == .damaged {
           if let selection = saved.selection {
             let ready = selection.ready.union(verified)
-            let minimum = try DownloadSelection.size(ready, in: saved.manifest)
-            saved.selection?.ready = ready
-            saved.downloaded = max(minimum, meter.last?.bytes ?? saved.downloaded)
+            if let minimum = try? DownloadSelection.size(ready, in: saved.manifest) {
+              saved.selection?.ready = ready
+              saved.downloaded = max(minimum, meter.last?.bytes ?? saved.downloaded)
+            }
           } else if let sample = meter.last {
             saved.downloaded = sample.bytes
           }
@@ -432,6 +441,12 @@ final class Downloads {
   /// change of rights or replacement of the server's current audio.
   func observePermissions(_ book: BookDetail) {
     guard !shuttingDown else { return }
+    // An initial manifest may still be in flight and have no inventory row.
+    for (version, item) in registering where item == book.id {
+      if book.mediaVersionId != version || !book.permissions.download || !book.permissions.play {
+        invalidations[version] = ReaderID()
+      }
+    }
     for copy in books.values where copy.book.id == book.id {
       let failure: ReaderError
       if let version = book.mediaVersionId, version != copy.id {
@@ -514,6 +529,42 @@ final class Downloads {
     defer { busy.remove(version) }
     let saved = try await authorizedCopy(version)
     if saved.status == .ready && reserve { try await prepareSync(version) }
+  }
+
+  /// A deliberate local inspection always re-reads the bytes. It never
+  /// renews a grant, reserves playback or fetches a missing audio file.
+  func inspect(_ version: ReaderID, report: (Int, Int) throws -> Void) async throws {
+    guard !shuttingDown, active != version, !waiting.contains(version),
+      let saved = books[version], busy.insert(version).inserted
+    else { throw ReaderError.explanation("记录已变化或正在使用，已跳过。") }
+    defer { busy.remove(version) }
+    let token = invalidations[version]
+    let count = saved.selection?.ready.count ?? saved.manifest.files.count
+    func check() throws {
+      let live = try currentCopy(version, since: token)
+      try live.authorize()
+      guard active != version, !waiting.contains(version), live.selection == saved.selection else {
+        throw ReaderError.explanation("正在下载，已跳过。")
+      }
+    }
+    try check()
+    try report(0, count)
+    var finished = 0
+    for (index, entry) in saved.manifest.files.enumerated() {
+      if let plan = saved.selection, !plan.ready.contains(index + 1) { continue }
+      try check()
+      do {
+        _ = try await audio.verifiedURL(entry, version: version, force: true)
+      } catch ReaderError.damagedAudio {
+        try check()
+        try report(finished, count)
+        flag(ReaderError.damagedAudio, version: version)
+        throw ReaderError.damagedAudio
+      }
+      try check()
+      finished += 1
+      try report(finished, count)
+    }
   }
 
   private func canSync(_ copy: OfflineBook) -> Bool {

@@ -29,7 +29,7 @@ struct SimulatorPreview: View {
         let site = Site(origin: try Origin("https://reader.example.invalid"), store: PreviewStore(), transport: fixture)
         let api = ReaderAPI(site: site, tokens: try Credentials(fixture.login, origin: site.origin), remember: false)
         let rules = try await site.rules()
-        if ["downloads", "search", "review", "storage", "offline-shelf"].contains(mode) {
+        if ["downloads", "search", "review", "inspect", "storage", "offline-shelf"].contains(mode) {
           try fixture.saveDownloads(in: DeviceFiles(identity: api.identity))
         }
         let view = try ReaderContext(api: api, site: site, rules: rules, network: model.network)
@@ -148,6 +148,7 @@ struct SimulatorPreview: View {
         TrackPicker(book: book, timeline: timeline, downloading: true)
       }
     case "review": DownloadBatchSheet(mode: .check, reader: reader)
+    case "inspect": DownloadBatchSheet(mode: .inspect, reader: reader)
     case "storage": DownloadBatchSheet(mode: .remove, reader: reader)
     case "skip": if let item = reader.player.book?.id { SkipEditor(item: item) }
     case "queue": PlaybackQueueSheet()

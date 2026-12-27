@@ -73,7 +73,7 @@ struct DownloadsScreen: View {
         ContentUnavailableView(
           "没有本机下载",
           systemImage: "arrow.down.circle",
-          description: Text("在有下载权限的专辑详情中，选择“下载整本”即可保存到这台 iPhone。")
+          description: Text("在有下载权限的专辑详情中，选择“下载整本”或“选集下载”即可保存到这台 iPhone。")
         )
         .listRowBackground(Color.clear)
       } else {
@@ -119,7 +119,7 @@ struct DownloadsScreen: View {
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          Button("继续未完成的下载", systemImage: "arrow.down") {
+          Button("继续下载与修复", systemImage: "arrow.down") {
             downloads.resumeAll()
           }.disabled(!reader.online || !downloads.allowed)
           Button("全部暂停", systemImage: "pause") {
@@ -128,6 +128,8 @@ struct DownloadsScreen: View {
           Divider()
           sorting
           Button("复核离线许可", systemImage: "checkmark.shield") { batch = .check }
+            .disabled(downloads.books.isEmpty)
+          Button("检查本机音频", systemImage: "waveform.badge.magnifyingglass") { batch = .inspect }
             .disabled(downloads.books.isEmpty)
           Button("整理下载空间", systemImage: "internaldrive") { batch = .remove }
             .disabled(downloads.books.isEmpty)
@@ -275,7 +277,10 @@ private struct DownloadRow: View {
         if let slot = downloads.waiting.firstIndex(of: copy.id), slot > 0, downloads.active != copy.id {
           Button("优先下载") { downloads.prioritize(copy.id) }
         }
-        if reader.online && copy.status != .incomplete && !active {
+        if copy.status == .damaged && !active {
+          Button("修复下载") { downloads.resume(copy.id) }
+            .disabled(!reader.online || !downloads.allowed || downloads.busy.contains(copy.id))
+        } else if reader.online && (copy.status != .incomplete || copy.hasLocalAudio) && !active {
           Button("更新许可与同步") { renew() }.disabled(downloads.busy.contains(copy.id) || active)
         }
         Spacer()
@@ -299,8 +304,11 @@ private struct DownloadRow: View {
       }
       .buttonStyle(.borderless).background(Color.foam, in: Circle())
     } else if copy.status == .incomplete || copy.status == .damaged {
-      SymbolButton("继续下载", "arrow.down.circle") { downloads.resume(copy.id) }
-        .disabled(!reader.online || !downloads.allowed).buttonStyle(.borderless)
+      SymbolButton(
+        copy.status == .damaged ? "修复下载" : "继续下载",
+        copy.status == .damaged ? "arrow.clockwise.circle" : "arrow.down.circle"
+      ) { downloads.resume(copy.id) }
+      .disabled(!reader.online || !downloads.allowed).buttonStyle(.borderless)
     } else {
       Image(systemName: "lock").foregroundStyle(Color.muted).frame(width: 44)
     }

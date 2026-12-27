@@ -42,15 +42,22 @@ extension Sequence where Element == OfflineBook {
 @MainActor @Observable
 final class DownloadBatch {
   enum Mode: String, Identifiable {
-    case check, remove
+    case check, inspect, remove
     var id: String { rawValue }
-    var title: String { self == .check ? "复核离线许可" : "整理下载空间" }
+    var title: String {
+      switch self {
+      case .check: "复核离线许可"
+      case .inspect: "检查本机音频"
+      case .remove: "整理下载空间"
+      }
+    }
 
     @MainActor func eligible(_ copy: OfflineBook, downloads: Downloads, player: ReaderPlayer) -> Bool {
       guard downloads.active != copy.id, !downloads.waiting.contains(copy.id), !downloads.busy.contains(copy.id)
       else { return false }
       switch self {
       case .check: return copy.hasLocalAudio || copy.status == .revoked || copy.status == .changed
+      case .inspect: return downloads.allowed && copy.valid && player.current?.itemId != copy.book.id
       case .remove: return player.current?.itemId != copy.book.id
       }
     }
@@ -70,7 +77,13 @@ final class DownloadBatch {
   private(set) var issues: [Issue] = []
   private(set) var running = false
   private(set) var stopping = false
-  func stop() { stopping = true }
+  private(set) var inspected = 0
+  private(set) var tracks = 0
+  @ObservationIgnored private var inspection: Task<Void, Error>?
+  func stop() {
+    stopping = true
+    inspection?.cancel()
+  }
 
   func run(_ mode: Mode, copies: [OfflineBook], downloads: Downloads, player: ReaderPlayer) async {
     guard total == 0, !running, !copies.isEmpty else { return }
@@ -83,7 +96,8 @@ final class DownloadBatch {
     for target in copies {
       guard !Task.isCancelled, !stopping else { return }
       current = target.book.title
-      defer { handled += 1 }
+      inspected = 0
+      tracks = 0
       do {
         guard let copy = downloads.books[target.id], copy.book.id == target.book.id,
           copy.checkedAt == target.checkedAt, copy.added == target.added, copy.status == target.status,
@@ -95,6 +109,24 @@ final class DownloadBatch {
           guard downloads.connected else { throw ReaderError.network }
           try await downloads.renew(copy.id, reserve: false)
           guard downloads.books[copy.id]?.valid == true else { throw ReaderError.offlineExpired }
+        case .inspect:
+          let task = Task {
+            try await downloads.inspect(copy.id) { done, total in
+              guard !self.stopping else { throw CancellationError() }
+              guard player.current?.itemId != copy.book.id else {
+                throw ReaderError.explanation("正在收听，已跳过。")
+              }
+              self.inspected = done
+              self.tracks = total
+            }
+          }
+          inspection = task
+          defer { inspection = nil }
+          try await withTaskCancellationHandler {
+            try await task.value
+          } onCancel: {
+            task.cancel()
+          }
         case .remove:
           try await downloads.remove(copy.id)
           guard downloads.books[copy.id] == nil else { throw ReaderError.storage }
@@ -102,9 +134,11 @@ final class DownloadBatch {
           bytes = bytes <= Int64.max - copy.downloaded ? bytes + copy.downloaded : Int64.max
         }
         succeeded += 1
+        handled += 1
       } catch is CancellationError {
         return
       } catch {
+        handled += 1
         issues.append(Issue(id: target.id, title: target.book.title, message: ReaderError.message(error)))
         if let failure = error as? ReaderError,
           failure.retryDelay != nil || failure == .network || failure == .loginRequired
