@@ -60,6 +60,23 @@ struct SavedPlaybackQueue: Codable, Equatable, Sendable {
 }
 
 extension PlayRequest {
+  static func matching(_ term: String, in entries: [PlayRequest]) async throws -> [PlayRequest] {
+    let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !query.isEmpty else { return entries }
+    var result: [PlayRequest] = []
+    let ordinal = Int(query.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? query)
+    for (index, entry) in entries.enumerated() {
+      if index.isMultiple(of: 64) { try Task.checkCancellation() }
+      if entry.title.localizedStandardContains(query)
+        || entry.selection?.track.title.localizedStandardContains(query) == true
+        || (ordinal != nil && entry.selection?.track.ordinal == ordinal)
+      {
+        result.append(entry)
+      }
+    }
+    return result
+  }
+
   // Manual selection of an earlier episode should open at its own start,
   // even if the previous visit began at a restored cursor.
   var inSequence: PlayRequest {
@@ -68,6 +85,27 @@ extension PlayRequest {
 }
 
 extension ReaderPlayer {
+  /// The editable queue is local to this player. Never change the source
+  /// reading list, favorites or the position of the track already playing.
+  func editUpcoming(_ id: CollectionMember, playNext: Bool) {
+    guard let current, let index = queue.firstIndex(where: { $0.id == id }),
+      !playNext || index > 0
+    else { return }
+    var next = queue
+    let entry = next.remove(at: index)
+    if playNext { next.insert(entry, at: 0) }
+    replaceFollowing(next, after: current, precededBy: preceding)
+    clampQueueTimer()
+    publish()
+  }
+
+  private func clampQueueTimer() {
+    guard case .episodes(let count) = sleep, current?.selection != nil else { return }
+    // Preserve the original bedtime marker when editing future entries.
+    let limit = 1 + queue.prefix(98).prefix { $0.selection != nil }.count
+    if count > limit { sleep = .episodes(limit) }
+  }
+
   func replaceFollowing(_ entries: [PlayRequest], after entry: PlayRequest, precededBy earlier: [PlayRequest]) {
     var seen: Set<CollectionMember> = [entry.id]
     let history = earlier.filter { seen.insert($0.id).inserted }
@@ -155,7 +193,7 @@ extension ReaderPlayer {
       let following = queue.filter { $0.download != version }
       guard earlier.count != preceding.count || following.count != queue.count else { return }
       replaceFollowing(following, after: current, precededBy: earlier)
-      if case .episodes(let count) = sleep { setSleep(chapters: count) }
+      clampQueueTimer()
       publish()
     } else if let saved = savedQueue {
       if saved.current.download == version { forgetQueue(); return }

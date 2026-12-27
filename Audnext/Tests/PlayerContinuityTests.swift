@@ -522,3 +522,38 @@ private struct PlaybackRig {
   }
   await player.shutDown()
 }
+
+@Test @MainActor func editingFutureEpisodesInvalidatesPreloadAndClampsSleep() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  let first = rig.episodes[0]
+  let next = rig.episodes[1]
+  let alternative = PlayRequest(ReaderID(), title: "新节目", selection: first.selection)
+  player.play(first, then: [next, alternative])
+  await player.operation?.value
+  rig.output.tick(51_000)
+  player.setSleep(chapters: 3)
+  #expect(rig.output.upcoming != nil)
+  let session = player.activeLease
+  let output = rig.output.current
+  let sequence = player.sequenceID
+  player.editUpcoming(first.id, playNext: false)
+  #expect(player.sequenceID == sequence)
+  player.editUpcoming(alternative.id, playNext: true)
+  #expect(rig.output.upcoming == nil && player.staged == nil)
+  #expect(player.sequenceID != sequence && player.queue == [alternative, next])
+  #expect(player.current == first && player.positionMs == 51_000 && rig.output.current == output)
+  #expect(player.activeLease == session && player.sleep == .episodes(3))
+  player.editUpcoming(alternative.id, playNext: false)
+  #expect(player.queue == [next] && player.sleep == .episodes(2))
+  #expect(player.savedQueue?.following == [next])
+  let filtered = try await PlayRequest.matching("２", in: [first, alternative, next])
+  #expect(filtered == [next])
+  let byTitle = try await PlayRequest.matching("节目", in: [first, alternative, next])
+  #expect(byTitle == [alternative])
+  player.editUpcoming(next.id, playNext: false)
+  #expect(player.sleep == .episodes(1) && !player.hasSequence && !player.canNext)
+  #expect(player.savedQueue?.current.position == rig.layout.position(at: 51_000))
+  await player.shutDown()
+}

@@ -93,41 +93,130 @@ struct SpeedPanel: View {
 struct PlaybackQueueSheet: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.dismiss) private var dismiss
+  @State private var search = ""
+  @State private var matches: [PlayRequest] = []
+  @State private var finished: Search?
+  @State private var stopping = false
+
+  private struct Search: Equatable {
+    let sequence: ReaderID
+    let current: CollectionMember?
+    let query: String
+  }
+  private var player: ReaderPlayer { reader.player }
 
   var body: some View {
-    let player = reader.player
+    let input = Search(
+      sequence: player.sequenceID,
+      current: player.current?.id,
+      query: search.trimmingCharacters(in: .whitespacesAndNewlines)
+    )
     NavigationStack {
       ScrollViewReader { proxy in
         List {
-          if !player.preceding.isEmpty {
-            Section("之前 · \(player.preceding.count) 项") {
-              ForEach(player.preceding) { entry in row(entry) }
+          if input.query.isEmpty {
+            contents
+          } else if finished != input {
+            ProgressView("正在查找")
+          } else if matches.isEmpty {
+            ContentUnavailableView.search(text: input.query)
+          } else {
+            Section("搜索结果 · \(matches.count) 项") {
+              ForEach(matches) { entry in
+                if player.current?.id == entry.id {
+                  current(entry)
+                } else {
+                  row(entry)
+                }
+              }
             }
-          }
-          if let current = player.current {
-            Section("当前 · \(player.sequenceOffset + 1) / \(player.sequenceOffset + 1 + player.queue.count)") {
-              Label(current.selection?.track.title ?? current.title, systemImage: "waveform")
-                .font(.headline).foregroundStyle(Color.forest).id(current.id)
-            }
-          }
-          Section("接下来 · \(player.queue.count) 项") {
-            if player.queue.isEmpty {
-              Text("当前连播已到最后一项。").foregroundStyle(Color.muted)
-            }
-            ForEach(player.queue) { entry in row(entry) }
           }
         }
-        .task {
-          if !player.preceding.isEmpty, let current = player.current { proxy.scrollTo(current.id, anchor: .center) }
+        .task(id: input) {
+          if input.query.isEmpty {
+            matches = []
+            finished = nil
+            if !player.preceding.isEmpty, let current = player.current { proxy.scrollTo(current.id, anchor: .center) }
+            return
+          }
+          guard let current = player.current else { return }
+          do {
+            try await Task.sleep(for: .milliseconds(130))
+            let entries = player.preceding + [current] + player.queue
+            let results = try await PlayRequest.matching(input.query, in: entries)
+            try Task.checkCancellation()
+            matches = results
+            finished = input
+          } catch {}
         }
       }
+      .searchable(text: $search, prompt: "搜索书名、音轨或集数")
       .navigationTitle("当前连播")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("结束连播", role: .destructive) { stopping = true }
+        }
       }
     }
+    .confirmationDialog("停止播放并清除本次连播记录？", isPresented: $stopping, titleVisibility: .visible) {
+      Button("结束连播", role: .destructive) {
+        player.stop(); dismiss()
+      }
+    } message: {
+      Text("书单和收藏不会改变。")
+    }
     .presentationDetents([.medium, .large])
+  }
+
+  @ViewBuilder
+  private var contents: some View {
+    if !player.preceding.isEmpty {
+      Section("之前 · \(player.preceding.count) 项") {
+        ForEach(player.preceding) { entry in row(entry) }
+      }
+    }
+    if let entry = player.current {
+      Section("当前 · \(player.sequenceOffset + 1) / \(player.sequenceOffset + 1 + player.queue.count)") {
+        current(entry)
+      }
+    }
+    Section {
+      if player.queue.isEmpty {
+        Text("当前连播已到最后一项。").foregroundStyle(Color.muted)
+      }
+      ForEach(player.queue) { entry in
+        row(entry)
+          .swipeActions(allowsFullSwipe: false) {
+            Button("移出连播", role: .destructive) { player.editUpcoming(entry.id, playNext: false) }
+            if entry.id != player.queue.first?.id {
+              Button("下一项播放") { player.editUpcoming(entry.id, playNext: true) }
+                .tint(Color.forest)
+            }
+          }
+          .contextMenu {
+            if entry.id != player.queue.first?.id {
+              Button("下一项播放", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                player.editUpcoming(entry.id, playNext: true)
+              }
+            }
+            Button("移出连播", systemImage: "minus.circle", role: .destructive) {
+              player.editUpcoming(entry.id, playNext: false)
+            }
+          }
+      }
+    } header: {
+      Text("接下来 · \(player.queue.count) 项")
+    } footer: {
+      if !player.queue.isEmpty { Text("左滑或长按调整播放顺序。只影响本次连播。") }
+    }
+  }
+
+  private func current(_ entry: PlayRequest) -> some View {
+    Label(entry.selection?.track.title ?? entry.title, systemImage: "waveform")
+      .font(.headline).foregroundStyle(Color.forest).id(entry.id)
+      .accessibilityAddTraits(.isSelected)
   }
 
   private func row(_ entry: PlayRequest) -> some View {
@@ -139,11 +228,13 @@ struct PlaybackQueueSheet: View {
       HStack {
         VStack(alignment: .leading, spacing: 5) {
           Text(entry.selection?.track.title ?? entry.title).foregroundStyle(Color.ink)
-          if entry.selection != nil { Text(entry.title).font(.caption).foregroundStyle(Color.muted) }
+          if let track = entry.selection?.track {
+            Text("第 \(track.ordinal) 集 · " + entry.title).font(.caption).foregroundStyle(Color.muted)
+          }
         }
         Spacer()
         Image(systemName: "play.circle")
-      }
+      }.frame(minHeight: 44).contentShape(Rectangle())
     }
   }
 }
