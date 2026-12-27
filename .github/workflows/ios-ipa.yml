@@ -6,12 +6,18 @@ on:
         description: Also check sample screens on an iPhone simulator
         type: boolean
         default: false
+      playback:
+        description: Check simulator playback without saving screenshots
+        type: boolean
+        default: false
       runner:
         description: macOS image with Xcode 26.3
         type: choice
         options:
           - macos-26
           - macos-15
+          - macos-15-intel
+          - macos-26-intel
         default: macos-26
 
 permissions:
@@ -53,8 +59,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-      - name: Capture local sample layouts in the simulator
-        if: inputs.screenshots == true
+      - name: Check simulator playback and optional layouts
+        if: inputs.screenshots || inputs.playback
+        env:
+          AUDNEXT_CAPTURE: ${{ inputs.screenshots }}
         run: Audnext/Scripts/simulator.sh
       - name: Store sample screens
         if: inputs.screenshots == true && !cancelled()

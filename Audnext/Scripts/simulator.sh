@@ -5,7 +5,13 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 work="$(mktemp -d "${TMPDIR:-/tmp}/audnext-sim.XXXXXXXX")"
 out="$PWD/Audnext/build/screens"
-mkdir -p "$out"
+capture="${AUDNEXT_CAPTURE:-true}"
+if [[ "$capture" == true ]]; then mkdir -p "$out"; fi
+sim_arch="$(uname -m)"
+case "$sim_arch" in
+  arm64|x86_64) ;;
+  *) echo "Unsupported simulator host: $sim_arch" >&2; exit 1 ;;
+esac
 xcrun simctl list devices available -j > "$work/devices.json"
 xcrun simctl list runtimes
 device="$(python3 - "$work/devices.json" <<'PY'
@@ -18,7 +24,9 @@ for name in ("iPhone 17", "iPhone 16", "iPhone 16 Pro", "iPhone 15"):
         phones = preferred
         break
 if not phones: raise SystemExit("iOS simulator runtime unavailable")
-chosen = phones[-1]
+# Prefer the runtime matching this Xcode's SDK when multiple are installed.
+preferred = [p for runtime, group in devices.items() if runtime.endswith(".iOS-26-2") for p in phones if p in group]
+chosen = (preferred or phones)[-1]
 runtime = next(key for key, group in devices.items() if chosen in group)
 print("Primary runtime", runtime, chosen["name"], file=sys.stderr)
 print(chosen["udid"])
@@ -52,7 +60,7 @@ cleanup() {
 }
 trap cleanup EXIT
 xcodebuild -quiet -workspace Audnext.xcworkspace -scheme Audnext \
-  -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device,arch=arm64" \
+  -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device,arch=$sim_arch" \
   -derivedDataPath "$work/DerivedData" CODE_SIGN_IDENTITY="-" \
   PRODUCT_BUNDLE_IDENTIFIER=com.audnext.preview \
   SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG AUDNEXT_SCREENSHOTS" build
@@ -79,21 +87,32 @@ check_audio() {
 }
 check_audio "$device"
 
-screens=(home discover search book notes related intro player night effects repeat profile login speed sleep journal chapters captions preferences playback-options tools network security reminders history about membership connection marks downloads review storage queue skip export large large-home wide)
-for screen in "${screens[@]}"; do
-  SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$device" com.audnext.preview \
-    -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
-  if [[ "$screen" == "home" ]]; then sleep 12; else sleep 5; fi
-  xcrun simctl io "$device" screenshot "$out/$screen.png"
-  xcrun simctl terminate "$device" com.audnext.preview
-done
-python3 - "$out" "${screens[@]}" <<'PY'
+capture_layouts() {
+  local target="$1" prefix="$2" screen name
+  shift 2
+  local files=()
+  for screen in "$@"; do
+    name="$prefix$screen"
+    SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$target" com.audnext.preview \
+      -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    if [[ "$screen" == "home" ]]; then sleep 12; else sleep 5; fi
+    xcrun simctl io "$target" screenshot "$out/$name.png"
+    files+=("$name")
+    xcrun simctl terminate "$target" com.audnext.preview
+  done
+  python3 - "$out" "${files[@]}" <<'PY'
 from pathlib import Path
 import sys,hashlib
 files = [Path(sys.argv[1]) / (mode + ".png") for mode in sys.argv[2:]]
 if len({hashlib.sha256(f.read_bytes()).digest() for f in files}) != len(files):
     raise SystemExit("Unexpected duplicate or missing previews")
 PY
+}
+
+if [[ "$capture" == true ]]; then
+  screens=(home discover search book notes related intro player night effects repeat profile login speed sleep journal chapters captions preferences playback-options tools network security reminders history about membership connection marks downloads review storage queue skip export large large-home wide)
+  capture_layouts "$device" "" "${screens[@]}"
+fi
 
 if [[ -n "$small" ]]; then
   if [[ "$booted" = true ]]; then
@@ -107,11 +126,7 @@ if [[ -n "$small" ]]; then
   xcrun simctl install "$small" "$app"
   xcrun simctl status_bar "$small" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
   check_audio "$small"
-  for screen in home player sleep search journal login wide preferences; do
-    SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$small" com.audnext.preview \
-      -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
-    if [[ "$screen" == "home" ]]; then sleep 12; else sleep 5; fi
-    xcrun simctl io "$small" screenshot "$out/small-$screen.png"
-    xcrun simctl terminate "$small" com.audnext.preview
-  done
+  if [[ "$capture" == true ]]; then
+    capture_layouts "$small" "small-" home player sleep search journal login wide preferences
+  fi
 fi
