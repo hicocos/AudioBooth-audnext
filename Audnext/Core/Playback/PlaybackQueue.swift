@@ -37,7 +37,7 @@ extension ReaderPlayer {
       else { throw ReaderError.storage }
       savedQueue = saved
     } catch {
-      notice = "上次的待播列表无法读取，仍可从书架继续播放。"
+      notice = "上次的连播记录无法读取，仍可从书架继续播放。"
     }
   }
 

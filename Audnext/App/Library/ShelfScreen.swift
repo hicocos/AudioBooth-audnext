@@ -3,12 +3,12 @@ import SwiftUI
 struct ShelfScreen: View {
   enum ShelfTab: String, CaseIterable {
     case books = "收藏"
-    case tracks = "单集"
     case lists = "书单"
     case recent = "在听"
   }
   @Environment(ReaderContext.self) private var reader
   private var tab: ShelfTab { reader.shelfTab }
+  @Environment(\.readerMotion) private var motion
 
   var body: some View {
     @Bindable var reader = reader
@@ -23,14 +23,11 @@ struct ShelfScreen: View {
       }.padding(.horizontal, 20).padding(.top, 12)
       Picker("书架内容", selection: $reader.shelfTab) {
         ForEach(ShelfTab.allCases, id: \.self) { item in
-          if item != .tracks || reader.rules.trackFavorites == true {
-            Text(item.rawValue).tag(item)
-          }
+          Text(item.rawValue).tag(item)
         }
       }.pickerStyle(.segmented).padding(.horizontal, 20)
       switch tab {
-      case .books: FavoriteBooks()
-      case .tracks: FavoriteTracksList()
+      case .books: FavoriteShelf()
       case .lists: CollectionsList()
       case .recent:
         ScrollView {
@@ -50,9 +47,82 @@ struct ShelfScreen: View {
     }
     .toolbar(.hidden, for: .navigationBar)
     .background { ReaderBackdrop() }
-    .onChange(of: reader.rules.trackFavorites) {
-      if reader.rules.trackFavorites != true && tab == .tracks { reader.shelfTab = .books }
+    .simultaneousGesture(
+      DragGesture(minimumDistance: 38).onEnded { value in
+        guard abs(value.translation.width) > max(75, abs(value.translation.height) * 2.4),
+          let index = ShelfTab.allCases.firstIndex(of: tab)
+        else { return }
+        let next = index + (value.translation.width > 0 ? -1 : 1)
+        if ShelfTab.allCases.indices.contains(next) {
+          withAnimation(motion ? .easeInOut(duration: 0.2) : nil) { reader.shelfTab = ShelfTab.allCases[next] }
+        }
+      }
+    )
+  }
+}
+
+private struct FavoriteShelf: View {
+  private enum Mode: String, CaseIterable {
+    case albums = "收藏专辑"
+    case groups = "按专辑看单集"
+    case tracks = "全部单集"
+  }
+  @Environment(ReaderContext.self) private var reader
+  @State private var mode: Mode = .albums
+
+  var body: some View {
+    if reader.rules.trackFavorites == true {
+      HStack(spacing: 5) {
+        ForEach(Mode.allCases, id: \.self) { choice in
+          Button(choice.rawValue) { mode = choice }
+            .font(.subheadline.weight(mode == choice ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.77)
+            .foregroundStyle(mode == choice ? Color.forest : Color.muted)
+            .padding(.horizontal, 10).frame(minHeight: 36)
+            .background(mode == choice ? Color.foam : .clear, in: Capsule())
+            .accessibilityAddTraits(mode == choice ? .isSelected : [])
+        }
+        Spacer(minLength: 0)
+      }.padding(.horizontal, 16)
+      switch mode {
+      case .albums: FavoriteBooks()
+      case .groups: FavoriteAlbumList()
+      case .tracks: FavoriteTracksList()
+      }
+    } else {
+      FavoriteBooks()
     }
+  }
+}
+
+private struct FavoriteAlbumList: View {
+  @Environment(ReaderContext.self) private var reader
+  @State private var store = PageStore<FavoriteAlbum>()
+
+  var body: some View {
+    ScrollView {
+      LazyVStack(spacing: 15) {
+        ForEach(store.items) { album in
+          NavigationLink(value: ReaderRoute.albumFavorites(album.id, album.item.title)) {
+            HStack(spacing: 14) {
+              BookArtwork(cover: album.item.cover, title: album.item.title).frame(width: 62, height: 70)
+              VStack(alignment: .leading, spacing: 7) {
+                Text(album.item.title).font(.headline).lineLimit(2).foregroundStyle(Color.ink)
+                Text("\(album.trackCount) 集收藏").font(.caption).foregroundStyle(Color.muted)
+              }
+              Spacer()
+              Image(systemName: "chevron.right").font(.caption)
+            }.contentShape(Rectangle())
+          }.buttonStyle(.plain)
+        }
+        PageFooter(store: store, empty: "还没有收藏单集") { more in await load(more) }
+      }.padding(.horizontal, 20)
+    }
+    .task(id: reader.library.tracksChanged) { await load(false) }
+    .refreshable { await load(false) }
+  }
+
+  private func load(_ more: Bool) async {
+    await store.load(more: more) { try await reader.api.favoriteAlbums(cursor: $0) }
   }
 }
 
@@ -85,7 +155,11 @@ private struct FavoriteBooks: View {
   }
 }
 
-private struct FavoriteTracksList: View {
+struct FavoriteTracksList: View {
+  var album: ReaderID?
+  @State private var preparing = false
+  @State private var command: Task<Void, Never>?
+  @State private var problem: String?
   @Environment(ReaderContext.self) private var reader
   @State private var store = PageStore<FavoriteTrack>()
   @State private var pick: FavoriteTrack?
@@ -93,14 +167,18 @@ private struct FavoriteTracksList: View {
   var body: some View {
     ScrollView {
       LazyVStack(spacing: 6) {
-        if let first = playable.first, reader.rules.webPlayback {
+        if let problem { StatusLine(problem) }
+        if !store.items.isEmpty && reader.rules.webPlayback {
           Button {
-            reader.play(first, then: Array(playable.dropFirst()))
+            if preparing { command?.cancel() } else { command = Task { await playAll() } }
           } label: {
-            Label(store.nextCursor == nil ? "播放全部" : "播放已加载的单集", systemImage: "play.fill")
-              .font(.subheadline.bold())
-              .frame(maxWidth: .infinity, minHeight: 46)
-              .background(Color.foam, in: RoundedRectangle(cornerRadius: 14))
+            Label(
+              preparing ? "正在整理单集，点此取消" : album == nil ? "全部单集连播" : "本专辑收藏连播",
+              systemImage: preparing ? "xmark" : "play.fill"
+            )
+            .font(.subheadline.bold())
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(Color.foam, in: RoundedRectangle(cornerRadius: 14))
           }
           .padding(.vertical, 8)
         }
@@ -125,9 +203,6 @@ private struct FavoriteTracksList: View {
             .buttonStyle(.plain).disabled(favorite.selection == nil || !reader.rules.webPlayback)
             Menu {
               NavigationLink(value: ReaderRoute.book(favorite.item.id)) { Label("专辑详情", systemImage: "book") }
-              if let entry = request(favorite), reader.rules.webPlayback {
-                Button("加入待播", systemImage: "text.badge.plus") { reader.enqueue(entry) }
-              }
               if reader.rules.collectionTracks == true, favorite.selection != nil {
                 Button("加入书单", systemImage: "text.badge.plus") { pick = favorite }
               }
@@ -149,12 +224,32 @@ private struct FavoriteTracksList: View {
     }
     .task(id: reader.library.tracksChanged) { await load(false) }
     .refreshable { await load(false) }
+    .onDisappear { command?.cancel() }
     .sheet(item: $pick) { favorite in
       AddToCollection(members: [CollectionMember(favorite.item.id, track: favorite.track.id)])
     }
   }
 
-  private var playable: [PlayRequest] { store.items.compactMap(request) }
+  private func playAll() async {
+    guard !preparing else { return }
+    preparing = true
+    problem = nil
+    defer { preparing = false; command = nil }
+    do {
+      let revision = reader.library.tracksChanged
+      let requests = try await reader.api.allFavoriteRequests(album: album)
+      guard reader.active, !Task.isCancelled else { return }
+      guard reader.library.tracksChanged == revision else {
+        problem = "收藏已变化，请重新开始连播。"
+        return
+      }
+      guard let first = requests.first else {
+        problem = "收藏的音频暂时都不可播放。"
+        return
+      }
+      reader.play(first, then: Array(requests.dropFirst()))
+    } catch { if !Task.isCancelled { problem = ReaderError.message(error) } }
+  }
 
   private func request(_ item: FavoriteTrack) -> PlayRequest? {
     guard let selection = item.selection else { return nil }
@@ -162,6 +257,6 @@ private struct FavoriteTracksList: View {
   }
 
   private func load(_ more: Bool) async {
-    await store.load(more: more) { try await reader.api.trackFavorites(cursor: $0) }
+    await store.load(more: more) { try await reader.api.trackFavorites(item: album, cursor: $0) }
   }
 }

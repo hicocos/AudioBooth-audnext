@@ -21,6 +21,13 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
   case explanation(String)
   case server(Int, String, reason: String? = nil)
 
+  var invalidatesEntry: Bool {
+    switch self {
+    case .unavailable, .mediaChanged, .server(409, "MEDIA_VERSION_CHANGED", _), .server(404, _, _): true
+    default: false
+    }
+  }
+
   var removesPreview: Bool {
     switch self {
     case .loginRequired, .invalidSession, .server(401, _, _), .server(403, _, _), .server(404, _, _): true

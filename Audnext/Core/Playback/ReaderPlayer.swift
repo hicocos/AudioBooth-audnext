@@ -340,6 +340,15 @@ final class ReaderPlayer {
   }
 
   func fail(_ error: Error) {
+    // Only skip a permanently stale selection. Authentication, quotas,
+    // decoding and connectivity failures require their own recovery paths.
+    if let failure = error as? ReaderError, current?.selection != nil, activeLease == nil, offline == nil,
+      wantsPlayback, !queue.isEmpty, failure.invalidatesEntry
+    {
+      advanceQueue()
+      notice = "音频已失效，已跳到下一项。"
+      return
+    }
     if let failure = error as? ReaderError, ["SESSION_CLOSED", "SESSION_SUSPENDED"].contains(failure.code ?? ""),
       !reopenedLease, wantsPlayback, networkAvailable, hasRecorded, activeLease != nil,
       let current, let timeline, positionMs < range.upperBound

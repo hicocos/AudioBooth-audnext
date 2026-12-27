@@ -53,15 +53,22 @@ struct AudnextApp: App {
       .sheet(item: Binding(get: { model.network.prompt }, set: { model.network.prompt = $0 })) { request in
         LocalNetworkSheet(request: request).environment(model)
       }
+      .sheet(item: Binding(get: { model.updates.offered }, set: { model.updates.offered = $0 })) { update in
+        UpdateScreen(update: update).environment(model)
+      }
       .environment(model)
       .tint(Color("Forest"))
       .task { await model.start() }
+      .task(id: phase) {
+        if phase == .active { await model.updates.check() }
+      }
     }
   }
 }
 
 @MainActor @Observable
 final class AppModel {
+  let updates = AppUpdates()
   let store = KeychainStore()
   let network = NetworkState()
   private(set) var reader: ReaderContext?

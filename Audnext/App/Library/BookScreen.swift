@@ -72,7 +72,6 @@ struct BookScreen: View {
               Button("批量选集", systemImage: "checklist") { sheet = .tracks }
             }
             if book.canPlay && reader.rules.webPlayback {
-              Button("加入待播", systemImage: "text.append") { reader.enqueue(PlayRequest(book.id, title: book.title)) }
               Button("跳过片头片尾", systemImage: "forward.end") { sheet = .skip }
             }
             if reader.online {

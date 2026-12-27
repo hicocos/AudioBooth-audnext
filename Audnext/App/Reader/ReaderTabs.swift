@@ -6,7 +6,9 @@ enum ReaderRoute: Hashable {
   case catalog(String, CatalogFilter)
   case search
   case continuing
+  case albumFavorites(ReaderID, String)
   case collection(ReaderID)
+  case lists
   case conflicts
   case listening
   case localHistory
@@ -117,6 +119,8 @@ private struct ReaderStack<Content: View>: View {
     case .catalog(let title, let filter): CatalogScreen(title: title, initial: filter)
     case .search: SearchScreen()
     case .continuing: ContinuingScreen()
+    case .lists: CollectionsList().readerPage("书单")
+    case .albumFavorites(let id, let title): FavoriteTracksList(album: id).readerPage(title)
     case .collection(let id): CollectionScreen(id: id)
     case .conflicts: SyncScreen()
     case .listening: ListeningScreen()

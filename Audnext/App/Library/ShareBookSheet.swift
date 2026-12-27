@@ -26,6 +26,11 @@ struct ShareBookSheet: View {
         if let url = link.address {
           Section {
             Text(url.absoluteString).textSelection(.enabled).font(.footnote).foregroundStyle(Color.muted)
+            Button("复制链接", systemImage: "doc.on.doc") {
+              UIPasteboard.general.string = url.absoluteString
+              reader.message = include ? "已复制带收听位置的链接。" : "已复制书籍链接。"
+              dismiss()
+            }
             ShareLink(item: url, subject: Text(book.title)) {
               Label("选择分享方式", systemImage: "square.and.arrow.up")
             }

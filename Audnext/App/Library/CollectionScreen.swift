@@ -10,31 +10,37 @@ struct CollectionScreen: View {
   @State private var name = ""
   @State private var renaming = false
   @State private var deleting = false
+  @State private var adding = false
+  @State private var showing = Set<CollectionGroup.Key>()
+  @State private var offline = false
 
   var body: some View {
     List {
       if let problem { StatusLine(problem) { Task { await load() } } }
       if let list {
+        let groups = list.groups
+        if offline { Text("仅显示本机可收听的内容").font(.footnote).foregroundStyle(Color.muted) }
         if !list.items.isEmpty {
           HStack {
             Text("共 \(list.items.count) 项").font(.subheadline).foregroundStyle(Color.muted)
             Spacer()
-            Button("顺序播放", systemImage: "play.fill") { play(from: list.items[0]) }
-              .disabled(!reader.rules.webPlayback || !list.items.contains(where: \.playable))
+            Button("顺序播放", systemImage: "play.fill") {
+              if let first = groups.first?.entries.first { play(from: first) }
+            }
+            .disabled(!reader.rules.webPlayback || !list.items.contains(where: \.playable))
           }.listRowBackground(Color.clear)
-          ForEach(list.items) { item in
-            row(item)
-              .swipeActions {
-                Button("移除", role: .destructive) { edit(removing: [item.id]) }
-              }
+          ForEach(groups) { group in
+            album(group)
           }
           .onMove { offsets, destination in
-            var next = list.items.map(\.id)
-            next.move(fromOffsets: offsets, toOffset: destination)
+            var ordered = groups
+            ordered.move(fromOffsets: offsets, toOffset: destination)
+            let next = ordered.flatMap { $0.entries.map(\.id) }
+            guard next != list.ordered.map(\.id) else { return }
             edit(removing: list.items.map(\.id), adding: next)
-          }
+          }.moveDisabled(offline || !reader.online)
         } else {
-          ContentUnavailableView("书单里还没有内容", systemImage: "text.badge.plus", description: Text("在专辑详情中选择“加入书单”。"))
+          ContentUnavailableView("书单里还没有内容", systemImage: "text.badge.plus", description: Text("点右上角的加号，选择整本专辑或单集。"))
             .listRowBackground(Color.clear)
         }
       } else if problem == nil {
@@ -46,20 +52,26 @@ struct CollectionScreen: View {
     .scrollContentBackground(.hidden)
     .readerPage(list?.title ?? "书单")
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) { EditButton().disabled(busy || list == nil) }
-      ToolbarItem(placement: .topBarTrailing) {
-        Menu {
-          Button("重命名", systemImage: "pencil") {
-            name = list?.title ?? ""; renaming = true
-          }
-          Button("删除书单", systemImage: "trash", role: .destructive) { deleting = true }
-        } label: {
-          Image(systemName: "ellipsis.circle")
+      if reader.online && !offline {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("加入专辑", systemImage: "plus") { adding = true }.disabled(busy || list == nil)
         }
-        .disabled(busy || list == nil).accessibilityLabel("管理书单")
+        ToolbarItem(placement: .topBarTrailing) { EditButton().disabled(busy || list == nil) }
+        ToolbarItem(placement: .topBarTrailing) {
+          Menu {
+            Button("重命名", systemImage: "pencil") {
+              name = list?.title ?? ""; renaming = true
+            }
+            Button("删除书单", systemImage: "trash", role: .destructive) { deleting = true }
+          } label: {
+            Image(systemName: "ellipsis.circle")
+          }
+          .disabled(busy || list == nil).accessibilityLabel("管理书单")
+        }
       }
     }
-    .task(id: reader.library.collectionsChanged) { await load() }
+    .sheet(isPresented: $adding) { if let list { CollectionAlbumPicker(destination: list) } }
+    .task(id: "\(reader.library.collectionsChanged)-\(reader.online)") { await load() }
     .refreshable { await load() }
     .alert("重命名书单", isPresented: $renaming) {
       TextField("书单名称", text: $name)
@@ -73,9 +85,66 @@ struct CollectionScreen: View {
     }
   }
 
+  @ViewBuilder
+  private func album(_ group: CollectionGroup) -> some View {
+    if let first = group.entries.first {
+      if group.id.episodes {
+        DisclosureGroup(
+          isExpanded: Binding(
+            get: { showing.contains(group.id) },
+            set: { value in
+              if value { showing.insert(group.id) } else { showing.remove(group.id) }
+            }
+          )
+        ) {
+          ForEach(group.entries) { entry in
+            HStack(spacing: 10) {
+              Button {
+                play(from: entry)
+              } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(entry.track?.title ?? "已失效的音频").font(.subheadline).lineLimit(2)
+                  Text(entry.playable ? ListeningTime.duration(entry.track?.durationMs) : "已失效，连播时跳过")
+                    .font(.caption).foregroundStyle(Color.muted)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+              }.buttonStyle(.borderless).disabled(!reader.rules.webPlayback || !entry.playable)
+              if reader.online && !offline {
+                Menu {
+                  Button("从书单移除本集", systemImage: "minus.circle", role: .destructive) { edit(removing: [entry.id]) }
+                } label: {
+                  Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                }.accessibilityLabel("单集操作")
+              }
+            }
+          }
+        } label: {
+          HStack(spacing: 11) {
+            BookArtwork(cover: first.preview?.cover, title: first.title, radius: 9).frame(width: 48, height: 58)
+            VStack(alignment: .leading, spacing: 5) {
+              Text(group.title).font(.subheadline.bold()).lineLimit(2)
+              Text("已选 \(group.entries.count) 集").font(.caption).foregroundStyle(Color.muted)
+            }
+            Spacer(minLength: 0)
+            if reader.rules.webPlayback && group.entries.contains(where: \.playable) {
+              SymbolButton("从这组开始播放", "play.fill") { play(from: first) }.buttonStyle(.borderless)
+            }
+          }
+        }.swipeActions {
+          if reader.online && !offline {
+            Button("移除整组", role: .destructive) { edit(removing: group.entries.map(\.id)) }
+          }
+        }
+      } else {
+        row(first).swipeActions {
+          if reader.online && !offline { Button("移除", role: .destructive) { edit(removing: [first.id]) } }
+        }
+      }
+    }
+  }
+
   private func row(_ item: CollectionEntry) -> some View {
     HStack {
-      NavigationLink(value: ReaderRoute.book(item.itemId)) {
+      NavigationLink(value: offline ? nil : ReaderRoute.book(item.itemId)) {
         HStack(spacing: 12) {
           BookArtwork(cover: item.preview?.cover, title: item.title, radius: 8).frame(width: 47, height: 55)
           VStack(alignment: .leading, spacing: 5) {
@@ -93,24 +162,31 @@ struct CollectionScreen: View {
   }
 
   private func play(from item: CollectionEntry) {
-    guard let items = list?.items, let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+    guard let items = list?.ordered, let index = items.firstIndex(where: { $0.id == item.id }) else { return }
     let requests = items[index...].filter(\.playable).map {
-      PlayRequest($0.itemId, title: $0.title, selection: $0.selection)
+      PlayRequest($0.itemId, title: $0.title, selection: $0.selection, download: offline ? $0.mediaVersionId : nil)
     }
     if let first = requests.first { reader.play(first, then: Array(requests.dropFirst())) }
   }
 
   private func load() async {
     do {
-      let values = try await reader.api.collections(tracks: reader.rules.collectionTracks == true)
+      let online = reader.online
+      let values = try await reader.lists.load(online: online, tracks: reader.rules.collectionTracks == true)
       try Task.checkCancellation()
+      offline = !online
       list = values.first { $0.id == id }
       problem = list == nil ? "找不到这份书单。" : nil
-    } catch { if !Task.isCancelled { problem = ReaderError.message(error) } }
+    } catch {
+      if !Task.isCancelled {
+        if (error as? ReaderError)?.removesPreview == true { list = nil }
+        problem = ReaderError.message(error)
+      }
+    }
   }
 
   private func edit(title: String? = nil, removing: [CollectionMember] = [], adding: [CollectionMember] = []) {
-    guard let list, !busy else { return }
+    guard reader.online, !offline, let list, !busy else { return }
     busy = true
     Task {
       defer { busy = false }
@@ -131,11 +207,12 @@ struct CollectionScreen: View {
   }
 
   private func remove() async {
-    guard let list, !busy else { return }
+    guard reader.online, !offline, let list, !busy else { return }
     busy = true
     defer { busy = false }
     do {
       try await reader.api.deleteCollection(list, tracks: reader.rules.collectionTracks == true)
+      reader.lists.forget(id)
       dismiss()
       reader.library.collectionsChanged += 1
     } catch {

@@ -181,7 +181,7 @@ struct EmptyPlayer: View {
             Text(selection.track.title).font(.subheadline).foregroundStyle(Color.muted)
           }
           if !saved.following.isEmpty {
-            Text("待播 \(saved.following.count) 项").font(.subheadline).foregroundStyle(Color.muted)
+            Text("接下来还有 \(saved.following.count) 项").font(.subheadline).foregroundStyle(Color.muted)
           }
         }
         Button {
@@ -190,7 +190,7 @@ struct EmptyPlayer: View {
           Label("继续收听", systemImage: "play.fill")
         }
         .buttonStyle(PrimaryButtonStyle())
-        Button("清除本机待播记录") { reader.player.forgetQueue() }
+        Button("清除本机连播记录") { reader.player.forgetQueue() }
       } else if reader.offlineOnly {
         Text("选择已下载的书目").font(.title2.bold()).foregroundStyle(Color.ink)
         Button("打开本机下载") { reader.tab = .shelf }.buttonStyle(PrimaryButtonStyle())

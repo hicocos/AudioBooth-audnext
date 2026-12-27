@@ -5,7 +5,6 @@ struct ListeningJournalScreen: View {
   @State private var query = ""
   @State private var selected: String?
   @State private var synced = false
-  @State private var removing: String?
   @State private var samples: [String: Int64] = [:]
   @State private var problem: String?
   @State private var loading = false
@@ -28,61 +27,12 @@ struct ListeningJournalScreen: View {
 
   var body: some View {
     let groups = matches
-    List {
-      Section {
-        VStack(alignment: .leading, spacing: 14) {
-          HStack {
-            Text("近 30 天").font(.headline)
-            Spacer()
-            Picker("足迹来源", selection: $synced) {
-              Text("本机").tag(false)
-              Text("已同步").tag(true)
-            }.pickerStyle(.segmented).frame(maxWidth: 180)
-          }
-          if synced, let problem {
-            StatusLine(problem) { Task { await load() } }
-          } else if synced && loading {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 160)
-          } else {
-            FootprintCalendar(amounts: amounts, selected: $selected)
-          }
-          Text(synced ? "已同步时长包含其他设备。下方仅列出本机收听的书籍。" : "按本机实际收听时间统计。拖动进度和快进不计入时长。")
-            .font(.caption).foregroundStyle(Color.muted)
-        }.padding(.vertical, 8)
-        if let selected {
-          Button("查看全部日期", systemImage: "xmark.circle") { self.selected = nil }
-            .accessibilityHint("取消 \(selected) 的筛选")
-        }
-        if let issue = reader.journal.problem { StatusLine(issue) }
-      }
-      if groups.isEmpty {
-        ContentUnavailableView("没有符合条件的本机记录", systemImage: "clock")
-      }
-      ForEach(groups.keys.sorted(by: >), id: \.self) { key in
-        Section {
-          ForEach(groups[key] ?? []) { entry in
-            HStack {
-              BookArtwork(cover: entry.cover, title: entry.title).frame(width: 52, height: 62)
-              VStack(alignment: .leading, spacing: 5) {
-                Text(entry.title).font(.headline).lineLimit(1)
-                if let chapter = entry.chapter { Text(chapter).font(.subheadline).lineLimit(1) }
-                Text("听了 \(ListeningTime.duration(entry.heard)) · \(ListeningTime.clock(entry.position.bookMs))")
-                  .foregroundStyle(Color.muted).font(.caption.monospacedDigit())
-              }
-              Spacer(minLength: 0)
-              JournalPlayButton(item: entry.item, title: entry.title, point: entry.position)
-            }.contextMenu {
-              if reader.online { NavigationLink("专辑详情", value: ReaderRoute.book(entry.item)) }
-            }
-          }
-        } header: {
-          HStack {
-            Text(key)
-            Spacer()
-            Button("清除当天记录", systemImage: "trash") { removing = key }
-              .labelStyle(.iconOnly).buttonStyle(.borderless)
-          }
-        }
+    let keys: [String] = groups.keys.sorted(by: >)
+    return List {
+      calendarSection
+      if keys.isEmpty { ContentUnavailableView("没有符合条件的本机记录", systemImage: "clock") }
+      ForEach(keys, id: \.self) { key in
+        historySection(key, entries: groups[key] ?? [])
       }
     }
     .scrollContentBackground(.hidden)
@@ -90,20 +40,62 @@ struct ListeningJournalScreen: View {
     .searchable(text: $query, prompt: "搜索本机书名或章节")
     .onAppear { reader.journal.prepare() }
     .task(id: synced) { if synced { await load() } }
-    .confirmationDialog(
-      "清除 \(removing ?? "") 的全部本机收听记录？",
-      isPresented: Binding(
-        get: { removing != nil },
-        set: { if !$0 { removing = nil } }
-      ),
-      titleVisibility: .visible,
-      presenting: removing
-    ) { key in
-      Button("清除当天记录", role: .destructive) {
-        do { try reader.journal.remove(day: key) } catch { reader.message = ReaderError.message(error) }
+  }
+
+  private var calendarSection: some View {
+    Section {
+      VStack(alignment: .leading, spacing: 14) {
+        HStack {
+          Text("近 30 天").font(.headline)
+          Spacer()
+          Picker("足迹来源", selection: $synced) {
+            Text("本机").tag(false)
+            Text("已同步").tag(true)
+          }.pickerStyle(.segmented).frame(maxWidth: 180)
+        }
+        if synced, let problem {
+          StatusLine(problem) { Task { await load() } }
+        } else if synced && loading {
+          ProgressView().frame(maxWidth: .infinity, minHeight: 160)
+        } else {
+          FootprintCalendar(amounts: amounts, selected: $selected)
+        }
+        Text(synced ? "已同步时长包含其他设备。下方仅列出本机收听的书籍。" : "按本机实际收听时间统计。拖动进度和快进不计入时长。")
+          .font(.caption).foregroundStyle(Color.muted)
+      }.padding(.vertical, 8)
+      if let selected {
+        Button("查看全部日期", systemImage: "xmark.circle") { self.selected = nil }
+          .accessibilityHint("取消 \(selected) 的筛选")
       }
-    } message: {
-      Text("不会影响续听位置、站点统计或待同步记录。")
+      if let issue = reader.journal.problem { StatusLine(issue) }
+    }
+  }
+
+  private func historySection(_ key: String, entries: [DayReading]) -> some View {
+    Section {
+      ForEach(entries) { entry in historyEntry(entry) }
+    } header: {
+      HStack {
+        Text(key)
+        Spacer()
+        JournalRemoveButton(day: key)
+      }
+    }
+  }
+
+  private func historyEntry(_ entry: DayReading) -> some View {
+    HStack {
+      BookArtwork(cover: entry.cover, title: entry.title).frame(width: 52, height: 62)
+      VStack(alignment: .leading, spacing: 5) {
+        Text(entry.title).font(.headline).lineLimit(1)
+        if let chapter = entry.chapter { Text(chapter).font(.subheadline).lineLimit(1) }
+        Text("听了 \(ListeningTime.duration(entry.heard)) · \(ListeningTime.clock(entry.position.bookMs))")
+          .foregroundStyle(Color.muted).font(.caption.monospacedDigit())
+      }
+      Spacer(minLength: 0)
+      JournalPlayButton(item: entry.item, title: entry.title, point: entry.position)
+    }.contextMenu {
+      if reader.online { NavigationLink("专辑详情", value: ReaderRoute.book(entry.item)) }
     }
   }
 
@@ -117,6 +109,24 @@ struct ListeningJournalScreen: View {
       guard !Task.isCancelled else { return }
       samples = Dictionary(result.series.map { ($0.label, $0.listenedMs) }, uniquingKeysWith: max)
     } catch { if !Task.isCancelled { problem = ReaderError.message(error) } }
+  }
+}
+
+private struct JournalRemoveButton: View {
+  @Environment(ReaderContext.self) private var reader
+  let day: String
+  @State private var removing = false
+
+  var body: some View {
+    Button("清除当天记录", systemImage: "trash") { removing = true }
+      .buttonStyle(.borderless).labelStyle(.iconOnly)
+      .confirmationDialog("清除 \(day) 的全部本机收听记录？", isPresented: $removing, titleVisibility: .visible) {
+        Button("清除当天记录", role: .destructive) {
+          do { try reader.journal.remove(day: day) } catch { reader.message = ReaderError.message(error) }
+        }
+      } message: {
+        Text("不会影响续听位置、站点统计或待同步记录。")
+      }
   }
 }
 

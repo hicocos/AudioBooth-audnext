@@ -13,6 +13,28 @@ struct AboutScreen: View {
         }.padding(.vertical, 12).frame(maxWidth: .infinity)
       }.listRowBackground(Color.clear)
 
+      UpdateSection()
+      Section("使用帮助") {
+        NavigationLink("锁屏、灵动岛与耳机") {
+          List {
+            Section("系统播放器") {
+              Text("开始播放后，可在锁屏或控制中心暂停、切换章节和调整进度。支持灵动岛的机型可长按顶部播放区域展开操作。")
+              Text("站点支持单集收藏时，Audnext 会向系统提供当前音轨的收藏操作。是否显示爱心取决于 iOS 和接入的设备。")
+              Text("如已开启锁屏隐私，系统只显示 Audnext，并隐藏封面和收藏操作。混音模式下其他播放器可能接管系统媒体控制。")
+            }
+            Section("中断与耳机") {
+              Text("耳机断开时会暂停。通话期间 iOS 可能暂停音频，通话结束后仅在系统允许时恢复。")
+            }
+          }.readerPage("系统媒体控制")
+        }
+        NavigationLink("网络和离线收听") {
+          List {
+            Text("站点默认使用 HTTPS。连接未加密的家庭 NAS 时，请手动填写可信局域网 IP 和端口。切换网络或应用进程结束后需要重新确认。")
+            Text("离线许可有效时可继续收听已下载的音频。联网后会检查权限，补传本机书签、进度和片头片尾设置。")
+            Text("选择「我的」中的「服务器与账号」可切换账号、删除本机记录或暂停局域网连接。")
+          }.readerPage("网络和离线收听")
+        }
+      }
       Section("数据与隐私") {
         Text("账号、书库、收藏、书签和收听进度由你连接的站点管理。播放和浏览时，站点会收到相应的访问请求。")
         Text(reader.site.origin.value).font(.footnote).foregroundStyle(Color.muted).textSelection(.enabled)

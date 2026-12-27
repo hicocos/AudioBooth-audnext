@@ -8,6 +8,7 @@ struct MiniPlayer: View {
     if let current = player.current {
       HStack(spacing: 4) {
         Button {
+          if !player.wantsPlayback && player.state == .paused && player.resumeChoice == nil { player.resume() }
           reader.playSequence += 1
           reader.tab = .player
         } label: {
@@ -22,6 +23,20 @@ struct MiniPlayer: View {
           }.contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(
+          DragGesture(minimumDistance: 24).onEnded { value in
+            if value.translation.height < -32 && abs(value.translation.width) < -value.translation.height {
+              reader.playSequence += 1
+              reader.tab = .player
+            }
+          }
+        )
+        .contextMenu {
+          Button("只打开播放器", systemImage: "chevron.up") {
+            reader.playSequence += 1
+            reader.tab = .player
+          }
+        }
         if player.resumeChoice != nil {
           Button("选择位置") {
             reader.playSequence += 1

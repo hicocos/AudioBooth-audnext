@@ -9,6 +9,7 @@ final class ReaderContext {
   let api: ReaderAPI
   let site: Site
   let library: ReaderLibrary
+  let lists: ReadingLists
   let player: ReaderPlayer
   let covers: CoverStore
   let progress: ProgressQueue
@@ -55,6 +56,7 @@ final class ReaderContext {
     progress = try ProgressQueue(api: api, files: files)
     sessions = try PlaybackSessions(api: api, files: files)
     downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+    lists = ReadingLists(api: api, files: files, downloads: downloads)
     skips = try SkipStore(api: api, files: files)
     journal = ListeningJournal(files: files)
     bookmarks = try BookmarkOutbox(api: api, files: files, downloads: downloads)
@@ -272,21 +274,5 @@ final class ReaderContext {
     endGrace()
     covers.clear()
     await library.close()
-  }
-}
-
-extension ReaderContext {
-  func enqueue(_ item: PlayRequest) {
-    guard active else { return }
-    if player.current == nil {
-      play(item)
-      return
-    }
-    guard item.id != player.current?.id && !player.queue.contains(where: { $0.id == item.id }) else {
-      message = "已在播放队列中。"
-      return
-    }
-    player.queue.append(item)
-    message = "已加入待播。"
   }
 }

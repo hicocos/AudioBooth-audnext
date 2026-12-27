@@ -98,7 +98,6 @@ struct BookActions: View {
   var body: some View {
     if reader.rules.webPlayback && book.availability == "available" {
       Button("播放", systemImage: "play.fill") { reader.play(PlayRequest(book.id, title: book.title)) }
-      Button("加入待播", systemImage: "text.badge.plus") { reader.enqueue(PlayRequest(book.id, title: book.title)) }
     }
     if let favorite = reader.library.favorites[book.id] ?? book.card?.favorite {
       Button(favorite ? "移出书架" : "加入书架", systemImage: favorite ? "books.vertical.fill" : "books.vertical") {

@@ -7,10 +7,11 @@ struct PlayerScreen: View {
   @Environment(\.readerMotion) private var animate
   @State private var panel: Panel?
   @State private var captured: Position?
-  @State private var selectedTrack: Track?
+  @State private var capturedMember: CollectionMember?
+  @State private var capturedTitle: String?
   @State private var feedback: FeedbackTopic?
   private enum Panel: String, Identifiable {
-    case speed, sleep, queue, bookmarks, chapters, skip, addBook, addTrack, history, feedback, share, jump
+    case speed, sleep, queue, bookmarks, chapters, skip, addTrack, history, feedback, share, jump
     var id: String { rawValue }
   }
 
@@ -81,15 +82,16 @@ struct PlayerScreen: View {
         if let book = player.book { ListeningHistorySheet(book: book) }
       case .skip:
         if let item = player.book?.id { SkipEditor(item: item) }
-      case .addBook:
-        if let item = player.book?.id { AddToCollection(members: [CollectionMember(item)]) }
       case .addTrack:
-        if let item = player.book?.id, let selectedTrack {
-          AddToCollection(members: [CollectionMember(item, track: selectedTrack.id)])
+        if let capturedMember {
+          AddToCollection(members: [capturedMember], capturedTitle: capturedTitle)
         }
       }
     }
-    .onChange(of: player.current?.id) { panel = nil }
+    .onChange(of: player.current?.id) {
+      // The presented sheet owns the member captured on the button tap.
+      if panel != .addTrack { panel = nil }
+    }
   }
 
   private var topBar: some View {
@@ -111,17 +113,25 @@ struct PlayerScreen: View {
       .font(.subheadline.weight(.semibold)).foregroundStyle(Color.muted)
       Spacer()
       Menu {
-        if player.timeline != nil {
-          Button("跳转到指定时间", systemImage: "clock") { showTimeJump() }
+        if reader.online && player.book != nil {
+          Button("本书收听明细", systemImage: "clock.arrow.circlepath") { panel = .history }
         }
+        if player.book != nil { Button("跳过片头片尾", systemImage: "forward.end") { panel = .skip } }
         if reader.online, let book = player.book {
-          if !reader.site.origin.isLocalHTTP { Button("分享书籍", systemImage: "square.and.arrow.up") { panel = .share } }
-          Button("收听记录", systemImage: "clock.arrow.circlepath") { panel = .history }
-          Button("加入书单", systemImage: "text.badge.plus") { panel = .addBook }
-          if reader.rules.collectionTracks == true, let track = player.track {
-            Button("本集加入书单", systemImage: "music.note.list") {
-              selectedTrack = track; panel = .addTrack
+          Button("加入书单", systemImage: "music.note.list") {
+            guard let current = player.book, current.id == book.id, current.mediaVersionId == book.mediaVersionId else {
+              return
             }
+            if reader.rules.collectionTracks == true {
+              guard let timeline = player.timeline else { return }
+              let track = timeline.track(at: min(player.positionMs, player.range.upperBound - 1))
+              capturedMember = CollectionMember(current.id, track: track.id)
+              capturedTitle = current.title + " · " + track.title
+            } else {
+              capturedMember = CollectionMember(current.id)
+              capturedTitle = current.title + " · 整本"
+            }
+            panel = .addTrack
           }
           let favorite = reader.library.favorites[book.id] ?? book.favorite
           Button(favorite ? "取消整书收藏" : "收藏整本书", systemImage: "books.vertical") {
@@ -139,7 +149,8 @@ struct PlayerScreen: View {
             Text(mode == .direct ? "原音直放" : mode == .remux ? "重封装" : "转码播放")
           }
         }
-        if player.book != nil { Button("跳过片头片尾", systemImage: "forward.end") { panel = .skip } }
+        if !player.queue.isEmpty { Button("接下来播放", systemImage: "list.number") { panel = .queue } }
+        NavigationLink(value: ReaderRoute.preferences) { Label("播放设置", systemImage: "slider.horizontal.3") }
         Divider()
         Button(player.offline == nil ? "停止并释放名额" : "停止播放", systemImage: "stop.fill", role: .destructive) {
           player.stop()
@@ -221,17 +232,22 @@ struct PlayerScreen: View {
           captured = nil; panel = .bookmarks
         }
         .disabled(player.book == nil)
-        tool("待播", icon: "text.line.first.and.arrowtriangle.forward") { panel = .queue }
+        if !player.queue.isEmpty { tool("连播", icon: "list.number") { panel = .queue } }
       }
       if let timeline = player.timeline {
-        Button {
-          captured = timeline.position(at: player.positionMs)
-          panel = .bookmarks
-        } label: {
-          Label("在 \(ListeningTime.clock(player.positionMs)) 添加书签", systemImage: "plus")
-            .font(.caption.weight(.medium)).monospacedDigit()
-            .padding(.vertical, 9).padding(.horizontal, 16)
-            .background(Color.foam, in: Capsule())
+        HStack(spacing: 12) {
+          Button {
+            captured = timeline.position(at: player.positionMs)
+            panel = .bookmarks
+          } label: {
+            Label("在 \(ListeningTime.clock(player.positionMs)) 添加书签", systemImage: "plus")
+              .font(.caption.weight(.medium)).monospacedDigit()
+              .padding(.vertical, 9).padding(.horizontal, 16)
+              .background(Color.foam, in: Capsule())
+          }
+          if reader.online && !reader.site.origin.isLocalHTTP {
+            SymbolButton("分享当前进度", "square.and.arrow.up") { panel = .share }
+          }
         }
       }
     }

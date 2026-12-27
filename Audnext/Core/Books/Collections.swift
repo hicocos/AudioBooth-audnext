@@ -27,7 +27,8 @@ struct FavoriteTrack: Decodable, Identifiable, Sendable {
   let mediaVersionId: ReaderID
   var id: ReaderID { track.id }
   var selection: TrackSelection? {
-    guard playable, mediaVersionId == item.mediaVersionId else { return nil }
+    guard playable, mediaVersionId == item.mediaVersionId, track.ordinal > 0, track.durationMs > 0, track.offsetMs >= 0
+    else { return nil }
     return TrackSelection(version: mediaVersionId, track: track)
   }
 }
@@ -77,10 +78,11 @@ extension ReaderAPI {
     try await get("me/track-favorites/\(item)")
   }
 
-  func trackFavorites(item: ReaderID? = nil, cursor: String? = nil) async throws -> Page<FavoriteTrack> {
+  func trackFavorites(item: ReaderID? = nil, cursor: String? = nil, limit: Int = 24) async throws -> Page<FavoriteTrack>
+  {
     var query = [String: String]()
     query["item_id"] = item?.description
-    return try await page("me/track-favorites", query: query, cursor: cursor)
+    return try await page("me/track-favorites", query: query, cursor: cursor, limit: limit)
   }
 
   func setTrackFavorite(_ favorite: Bool, item: ReaderID, track: ReaderID) async throws {
@@ -99,13 +101,14 @@ extension ReaderAPI {
 
   /// Send just the changed entries. A partial or permission-filtered view
   /// must never replace the whole list.
+  @discardableResult
   func editCollection(
     _ collection: BookCollection?,
     title: String,
     tracks: Bool,
     removing: [CollectionMember] = [],
     adding: [CollectionMember] = []
-  ) async throws {
+  ) async throws -> CollectionReceipt {
     struct Change: Encodable {
       let expectedRevision: Int64
       let name: String
@@ -114,11 +117,6 @@ extension ReaderAPI {
       let baseItemIds: [ReaderID]?
       let itemIds: [ReaderID]?
     }
-    struct Receipt: Decodable {
-      let collectionId: ReaderID
-      let revision: Int64
-    }
-
     let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard (1...100).contains(name.count) else { throw ReaderError.explanation("书单名称需为 1 至 100 个字。") }
     guard tracks || (removing + adding).allSatisfy({ $0.trackId == nil }) else {
@@ -133,12 +131,13 @@ extension ReaderAPI {
       baseItemIds: tracks ? nil : removing.map(\.itemId),
       itemIds: tracks ? nil : adding.map(\.itemId)
     )
-    let result: Receipt = try await idempotent(
+    let result: CollectionReceipt = try await idempotent(
       Request(.put, "me/collections/\(id)", body: Wire.encode(update), key: ReaderID())
     )
     guard result.collectionId == id, result.revision >= update.expectedRevision else {
       throw ReaderError.invalidResponse
     }
+    return result
   }
 
   func deleteCollection(_ collection: BookCollection, tracks: Bool) async throws {

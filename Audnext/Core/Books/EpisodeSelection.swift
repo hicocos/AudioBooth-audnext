@@ -25,3 +25,17 @@ extension Timeline {
     return Set(selected.map { tracks[$0].id })
   }
 }
+
+extension Timeline {
+  /// Numeric input denotes ordinals. A title such as "天涯 1" remains a
+  /// text search. Filtering does not mutate the selection outside its result.
+  func matchingTracks(_ text: String) -> [Track] {
+    let word = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if word.isEmpty { return tracks }
+    if word.allSatisfy({ $0.isNumber || $0.isWhitespace || ",，、-–—".contains($0) }) {
+      guard let ids = try? trackIds(from: word) else { return [] }
+      return tracks.filter { ids.contains($0.id) }
+    }
+    return tracks.filter { $0.title.localizedStandardContains(word) }
+  }
+}

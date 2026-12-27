@@ -27,7 +27,8 @@ struct DownloadsScreen: View {
     List {
       if !reader.online {
         Section {
-          StatusLine("当前离线，可播放许可有效的本机副本。") { Task { await reader.refresh() } }
+          StatusLine("当前离线，可播放许可有效的本机副本。") { Task { await reader.resumeNetwork() } }
+          NavigationLink("离线书单", value: ReaderRoute.lists)
         }
       }
       if downloads.needsWiFi && reader.online {

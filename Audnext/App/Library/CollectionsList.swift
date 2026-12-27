@@ -10,22 +10,26 @@ struct CollectionsList: View {
   var body: some View {
     ScrollView {
       LazyVStack(spacing: 10) {
-        Button {
-          creating = true
-        } label: {
-          Label("新建书单", systemImage: "plus")
-            .font(.subheadline.bold())
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .background(Color.foam, in: RoundedRectangle(cornerRadius: 14))
+        if reader.online {
+          Button {
+            creating = true
+          } label: {
+            Label("新建书单", systemImage: "plus")
+              .font(.subheadline.bold())
+              .frame(maxWidth: .infinity, minHeight: 46)
+              .background(Color.foam, in: RoundedRectangle(cornerRadius: 14))
+          }
+          .padding(.vertical, 8)
+        } else {
+          Text("离线书单只显示已下载且许可有效的内容。").font(.caption).foregroundStyle(Color.muted)
         }
-        .padding(.vertical, 8)
         if let problem { StatusLine(problem) { Task { await load() } } }
         if loading && lists.isEmpty { ProgressView().padding(.top, 40) }
         if !loading && problem == nil && lists.isEmpty {
           ContentUnavailableView(
             "还没有书单",
             systemImage: "text.badge.plus",
-            description: Text("新建书单后，可以从专辑详情添加喜欢的内容。")
+            description: Text(reader.online ? "新建书单后，可以从专辑详情添加喜欢的内容。" : "联网打开书单并下载书籍后即可离线收听。")
           )
         }
         ForEach(lists) { list in
@@ -55,7 +59,7 @@ struct CollectionsList: View {
       }
       .padding(.horizontal, 20)
     }
-    .task(id: reader.library.collectionsChanged) { await load() }
+    .task(id: "\(reader.library.collectionsChanged)-\(reader.online)") { await load() }
     .refreshable { await load() }
     .sheet(isPresented: $creating) { AddToCollection(members: []) }
   }
@@ -64,7 +68,7 @@ struct CollectionsList: View {
     loading = true
     defer { loading = false }
     do {
-      lists = try await reader.api.collections(tracks: reader.rules.collectionTracks == true)
+      lists = try await reader.lists.load(online: reader.online, tracks: reader.rules.collectionTracks == true)
       problem = nil
     } catch { if !Task.isCancelled { problem = ReaderError.message(error) } }
   }
@@ -74,6 +78,7 @@ struct AddToCollection: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.dismiss) private var dismiss
   let members: [CollectionMember]
+  var capturedTitle: String?
   @State private var name = ""
   @State private var lists: [BookCollection] = []
   @State private var problem: String?
@@ -85,6 +90,7 @@ struct AddToCollection: View {
         if let problem {
           StatusLine(problem) { Task { await load() } }.listRowInsets(EdgeInsets())
         }
+        if let capturedTitle { Label(capturedTitle, systemImage: "music.note").font(.subheadline) }
         Section("新建书单") {
           TextField("书单名称", text: $name)
           Button {
@@ -129,12 +135,7 @@ struct AddToCollection: View {
   }
 
   private func additions(to list: BookCollection?) -> [CollectionMember] {
-    var existing = Set<CollectionMember>()
-    for entry in list?.items ?? [] {
-      existing.insert(entry.id)
-      if let track = entry.track { existing.insert(CollectionMember(entry.itemId, track: track.id)) }
-    }
-    return members.filter { existing.insert($0).inserted }
+    list?.missing(members) ?? members
   }
 
   private func add(to list: BookCollection?) async {
@@ -142,24 +143,26 @@ struct AddToCollection: View {
     busy = true
     defer { busy = false }
     do {
-      try await reader.api.editCollection(
+      let count = try await reader.api.appendToCollection(
         list,
         title: list?.title ?? name,
         tracks: reader.rules.collectionTracks == true,
-        adding: additions(to: list)
+        members: members
       )
       reader.library.collectionsChanged += 1
-      reader.message = members.isEmpty ? "书单已创建。" : "已加入书单。"
+      reader.message = members.isEmpty ? "书单已创建。" : count == 0 ? "已在这份书单中。" : "已加入书单，共 \(count) 项。"
+      _ = try? await reader.lists.load(online: reader.online, tracks: reader.rules.collectionTracks == true)
       dismiss()
     } catch {
-      if (error as? ReaderError)?.code == "REVISION_MISMATCH" { await load() }
+      reader.library.collectionsChanged += 1
+      await load()
       problem = ReaderError.message(error)
     }
   }
 
   private func load() async {
     do {
-      lists = try await reader.api.collections(tracks: reader.rules.collectionTracks == true)
+      lists = try await reader.lists.load(online: reader.online, tracks: reader.rules.collectionTracks == true)
       problem = nil
     } catch { problem = ReaderError.message(error) }
   }

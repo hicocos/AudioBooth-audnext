@@ -255,3 +255,64 @@ private func authorizedBook(_ edition: Edition) throws -> OfflineBook {
   #expect(await stub.all().count == 2)
   await player.shutDown()
 }
+
+@Test func editionAwareReadingLists() throws {
+  let edition = Edition()
+  var copy = try authorizedBook(edition)
+  let timeline = copy.manifest.timeline
+  let old = ReaderID()
+  let early = CollectionEntry(
+    itemId: edition.item,
+    title: "海岸",
+    sourceTrackId: old,
+    track: timeline.tracks[0],
+    mediaVersionId: edition.version,
+    trackCurrent: true,
+    preview: nil
+  )
+  let later = CollectionEntry(
+    itemId: edition.item,
+    title: "海岸",
+    sourceTrackId: edition.second,
+    track: timeline.tracks[1],
+    mediaVersionId: edition.version,
+    trackCurrent: true,
+    preview: nil
+  )
+  let whole = CollectionEntry(
+    itemId: edition.item,
+    title: "海岸",
+    sourceTrackId: nil,
+    track: nil,
+    mediaVersionId: nil,
+    trackCurrent: nil,
+    preview: nil
+  )
+  let missing = CollectionEntry(
+    itemId: ReaderID(),
+    title: "已失效",
+    sourceTrackId: ReaderID(),
+    track: nil,
+    mediaVersionId: ReaderID(),
+    trackCurrent: false,
+    preview: nil
+  )
+  let list = BookCollection(collectionId: ReaderID(), revision: 9, name: "睡前", items: [later, whole, early, missing])
+  #expect(list.ordered.map(\.id) == [early.id, later.id, whole.id, missing.id])
+  #expect(list.groups.count == 3)
+  #expect(list.missing([early.id, CollectionMember(edition.item, track: edition.first), whole.id, later.id]).isEmpty)
+  let order = LocalListOrder(list)
+  let encoded = try Wire.encode(order)
+  #expect(!String(decoding: encoded, as: UTF8.self).contains("海岸"))
+  let rebuilt = try Wire.decode(LocalListOrder.self, from: encoded)
+  let ready = try #require(rebuilt.licensed([copy]))
+  #expect(ready.items.count == 3 && ready.items[0].id.trackId == old)
+  #expect(ready.items[0].selection?.track.id == edition.first)
+  #expect(rebuilt.licensed([]) == nil)
+  copy.status = .revoked
+  #expect(rebuilt.licensed([copy]) == nil)
+  #expect(timeline.matchingTracks("1-2").count == 2)
+  #expect(timeline.matchingTracks("2").map(\.id) == [edition.second])
+  #expect(timeline.matchingTracks("下").map(\.id) == [edition.second])
+  #expect(timeline.matchingTracks("2-1").isEmpty)
+}

@@ -127,7 +127,7 @@ struct PlaybackQueueSheet: View {
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    @Bindable var player = reader.player
+    let player = reader.player
     NavigationStack {
       List {
         if let current = player.current {
@@ -138,7 +138,7 @@ struct PlaybackQueueSheet: View {
         }
         Section {
           if player.queue.isEmpty {
-            Text("长按书库里的书目即可加入待播。").foregroundStyle(Color.muted)
+            Text("当前连播已到最后一项。").foregroundStyle(Color.muted)
           }
           ForEach(player.queue) { entry in
             Button {
@@ -157,23 +157,17 @@ struct PlaybackQueueSheet: View {
               }
             }
           }
-          .onDelete { player.queue.remove(atOffsets: $0) }
-          .onMove { source, destination in player.queue.move(fromOffsets: source, toOffset: destination) }
         } header: {
           HStack {
             Text("接下来 · \(player.queue.count) 项")
             Spacer()
-            if !player.queue.isEmpty {
-              Button("清空") { player.queue.removeAll() }
-            }
           }
         }
       }
-      .navigationTitle("播放队列")
+      .navigationTitle("当前连播")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
-        ToolbarItem(placement: .topBarTrailing) { EditButton().disabled(player.queue.isEmpty) }
       }
     }
     .presentationDetents([.medium, .large])
