@@ -15,20 +15,35 @@ extension ReaderPlayer {
     }
   }
 
+  var resumeRequiresStream: Bool {
+    guard let choice = resumeChoice, let id = current?.download, let copy = downloads?.books[id],
+      copy.selection != nil
+    else { return false }
+    return !copy.includes(copy.manifest.timeline.track(at: choice.remote.bookMs))
+  }
+
   func chooseResume(_ choice: OfflineResumeChoice, useLocal: Bool) {
     guard resumeChoice == choice, let current, current.itemId == choice.item else { return }
+    if !useLocal && resumeRequiresStream {
+      guard networkAvailable else { notice = ReaderError.network.errorDescription; return }
+      // Start from the site's latest confirmed cursor, even if it moved
+      // while the choice was on screen.
+      play(PlayRequest(current.itemId, title: current.title, stream: preference))
+      return
+    }
     play(current, then: queue, precededBy: preceding, decision: .init(choice: choice, useLocal: useLocal))
   }
 
   func openDownloaded(
     _ version: ReaderID,
     entry: PlayRequest,
-    decision: OfflineResumeChoice.Decision? = nil
+    decision: OfflineResumeChoice.Decision? = nil,
+    expand: Bool = false
   ) async throws {
     guard let downloads, let copy = downloads.books[version], copy.book.id == entry.itemId else {
       throw ReaderError.unavailable
     }
-    guard copy.covers(entry) else { throw ReaderError.missingTrack }
+    guard copy.covers(entry) || (expand && copy.selection != nil) else { throw ReaderError.missingTrack }
     let requested = try entry.start(in: copy.manifest.timeline).map(copy.manifest.timeline.position(at:))
     let saved: OfflineStart
     do {
@@ -45,7 +60,13 @@ extension ReaderPlayer {
     }
     try Task.checkCancellation()
     guard saved.book.id == current?.itemId else { throw ReaderError.mediaChanged }
-    current = entry.onDevice(version)
+    if expand, let live = downloads.books[version], live.selection != nil {
+      let list = try live.selectedQueue(entry.resuming(saved.position), local: nil)
+      current = list.current
+      replaceFollowing(list.following, after: list.current, precededBy: list.preceding ?? [])
+    } else {
+      current = entry.onDevice(version)
+    }
     offline = saved
     book = saved.book
     let layout = try saved.book.checkedTimeline()

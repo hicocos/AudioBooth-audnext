@@ -92,6 +92,23 @@ extension OfflineBook {
     status = .ready
   }
 
+  /// Map an implicit resume to a completed file, keeping the original book
+  /// clock. The final millisecond of a single episode is the end marker.
+  func selectedResume(_ point: Position?) throws -> Position {
+    guard let selection, let first = selection.ready.min() else { throw ReaderError.missingTrack }
+    let layout = manifest.timeline
+    if let point, layout.contains(point), point.bookMs < layout.durationMs {
+      let track = layout.track(at: point.bookMs)
+      if includes(track) {
+        if point.bookMs + 1 < track.endMs { return point }
+        if let next = selection.ready.filter({ $0 > track.ordinal }).min() {
+          return layout.position(at: layout.tracks[next - 1].offsetMs)
+        }
+      }
+    }
+    return layout.position(at: layout.tracks[first - 1].offsetMs)
+  }
+
   /// A local chapter, history entry or bookmark can start in the middle of
   /// a file. Never substitute another track for an explicit position.
   func selectedQueue(_ request: PlayRequest, local: LocalResume?) throws -> SavedPlaybackQueue {
@@ -100,24 +117,21 @@ extension OfflineBook {
       request.selection == nil
     else { throw ReaderError.unavailable }
     let layout = manifest.timeline
-    let point = request.position ?? local?.position
-    var cursor: Position?
-    if let point, layout.contains(point), point.bookMs < layout.durationMs, includes(layout.track(at: point.bookMs)) {
-      let track = layout.track(at: point.bookMs)
-      if request.position != nil || point.bookMs + 1 < track.endMs {
-        cursor = point
-      } else if let next = selection.ready.filter({ $0 > track.ordinal }).min() {
-        cursor = layout.position(at: layout.tracks[next - 1].offsetMs)
-      }
-    } else if request.position != nil {
-      throw ReaderError.missingTrack
+    let cursor: Position
+    if let point = request.position {
+      guard layout.contains(point), point.bookMs < layout.durationMs, includes(layout.track(at: point.bookMs))
+      else { throw ReaderError.missingTrack }
+      cursor = point
+    } else {
+      cursor = try selectedResume(local?.position)
     }
     let entries = layout.tracks.compactMap { track -> PlayRequest? in
       guard selection.ready.contains(track.ordinal) else { return nil }
       return PlayRequest(book.id, title: book.title, selection: TrackSelection(version: id, track: track), download: id)
     }
-    let index = entries.firstIndex { $0.selection?.track.id == cursor?.trackId } ?? 0
-    guard entries.indices.contains(index) else { throw ReaderError.missingTrack }
+    guard let index = entries.firstIndex(where: { $0.selection?.track.id == cursor.trackId }) else {
+      throw ReaderError.missingTrack
+    }
     return SavedPlaybackQueue(
       entries[index],
       following: Array(entries.dropFirst(index + 1)),

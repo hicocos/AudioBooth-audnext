@@ -632,6 +632,9 @@ final class Downloads {
     let local = positions[version]
     let localOnly = local?.localOnly == true && requested == nil
     var position = requested ?? local?.position ?? copy.sync?.startPosition ?? layout.position(at: 0)
+    if requested == nil, copy.selection != nil {
+      position = try copy.selectedResume(local?.position)
+    }
     var maySync = !localOnly
     guard decision == nil || connected else { throw ReaderError.network }
     if connected {
@@ -655,10 +658,14 @@ final class Downloads {
           if requested == nil {
             let point = remote.position ?? layout.position(at: 0)
             guard layout.contains(point) else { throw ReaderError.server(409, "RESUME_POSITION_REQUIRED") }
-            if localOnly, let local {
+            // A sparse download can lack the track another device is
+            // playing. Never silently replace that progress with track one.
+            let missing =
+              copy.selection != nil && remote.position != nil && !copy.includes(layout.track(at: point.bookMs))
+            if localOnly || missing {
               position = try resolvePosition(
                 for: copy.book.id,
-                local: local.position,
+                local: position,
                 remote: remote,
                 point: point,
                 decision: decision
@@ -666,7 +673,7 @@ final class Downloads {
               maySync = true
               expectedRevision = remote.revision
             } else if remote.position != nil || remote.revision > 0 {
-              position = point
+              position = copy.selection != nil ? try copy.selectedResume(point) : point
             }
           }
           if let lease = copy.sync,
@@ -679,6 +686,7 @@ final class Downloads {
         } else if !canSync(copy) {
           maySync = false
         }
+        guard copy.includes(layout.track(at: position.bookMs)) else { throw ReaderError.missingTrack }
         if maySync, !canSync(copy) {
           try? await prepareSync(version, at: position)
           copy = books[version] ?? copy
@@ -820,6 +828,10 @@ extension Downloads {
     if let expected = entry.download ?? entry.selection?.version ?? entry.position?.mediaVersionId {
       guard let copy = books[expected], copy.book.id == entry.itemId, copy.valid else { return nil }
       if entry.selection != nil || entry.download == nil { return copy.covers(entry) ? copy : nil }
+      if let point = entry.position {
+        let layout = copy.manifest.timeline
+        guard layout.contains(point), copy.includes(layout.track(at: point.bookMs)) else { return nil }
+      }
       return copy
     }
     // Without a known edition, never guess between multiple local versions.

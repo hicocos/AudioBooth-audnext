@@ -250,23 +250,15 @@ final class ReaderPlayer {
     precededBy earlier: [PlayRequest] = [],
     decision: OfflineResumeChoice.Decision? = nil
   ) {
-    // An explicit local play on a partial edition becomes an ordered
-    // selection. Ordinary streaming and existing lists keep their scope.
-    if let version = entry.download, entry.selection == nil, following == nil, decision == nil,
-      let downloads, downloads.allowed, let copy = downloads.books[version], copy.selection != nil
+    // Resolve the implicit cursor only after checking the site's progress.
+    // A direct tap on the same local selection must not reload a stale
+    // checkpoint, cancel a timer or replace an edited queue.
+    let expand = entry.selection == nil && entry.download != nil && (following == nil || decision != nil)
+    if expand, entry.position == nil, let version = entry.download, current?.download == version,
+      current?.itemId == entry.itemId, current?.selection != nil, offline?.version == version,
+      downloads?.books[version]?.selection != nil
     {
-      do {
-        let list = try copy.selectedQueue(entry, local: downloads.positions[version])
-        let start = PlayRequest(
-          entry.itemId,
-          title: copy.book.title,
-          selection: list.current.selection,
-          position: list.current.position,
-          download: version,
-          fromDirectory: entry.position != nil && entry.startsChapter
-        )
-        play(start, then: list.following, precededBy: list.preceding ?? [])
-      } catch { notice = ReaderError.message(error) }
+      resume()
       return
     }
     // Reopening the current book can resume its list. Choosing a new list
@@ -315,13 +307,13 @@ final class ReaderPlayer {
     replace(releasing: old) { player in
       let operation = player.generation
       defer { if player.generation == operation { player.opening = false } }
-      try await player.open(entry, decision: decision)
+      try await player.open(entry, decision: decision, expand: expand)
     }
   }
 
-  private func open(_ entry: PlayRequest, decision: OfflineResumeChoice.Decision?) async throws {
+  private func open(_ entry: PlayRequest, decision: OfflineResumeChoice.Decision?, expand: Bool) async throws {
     if let version = entry.download {
-      try await openDownloaded(version, entry: entry, decision: decision)
+      try await openDownloaded(version, entry: entry, decision: decision, expand: expand)
       return
     }
     if !networkAvailable, switchOnDisconnect, let copy = downloads?.localMatch(entry) {

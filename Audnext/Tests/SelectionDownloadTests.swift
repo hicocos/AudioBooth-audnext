@@ -308,3 +308,146 @@ import Testing
   #expect(await stub.all().count == 1)
   await manager.shutdown()
 }
+
+@Test @MainActor func sparsePlaybackAsksBeforeSwitchingDevicesAndNeverRewindsOnASecondTap() async throws {
+  let edition = Edition()
+  var source = try authorizedBook(edition)
+  source.selection = try DownloadSelection([2], ready: [2], manifest: source.manifest)
+  source.downloaded = 1
+  source.sync = try edition.grant()
+  let copy = source
+  let layout = copy.manifest.timeline
+  let local = layout.position(at: 84_614)
+  let remote = layout.position(at: 34_000)
+  let file = copy.manifest.files[1]
+  let stub = Stub { request, _ in
+    let path = request.url?.path ?? ""
+    if path.hasSuffix("/download") { return Response(200, data: try Wire.encode(copy.manifest)) }
+    if path.hasSuffix("/\(copy.book.id)") { return Response(200, data: try Wire.encode(copy.book)) }
+    if path.hasSuffix("/progress") {
+      return Response(200, data: try Wire.encode(ReadingProgress(itemId: copy.book.id, revision: 7, position: remote)))
+    }
+    if path.hasSuffix("/sync/batches") { return try Edition.receipt(#require(request.httpBody)) }
+    if path == file.url { return Response(206, data: Data([2]), etag: file.etag, contentRange: "bytes 0-0/1") }
+    return Response(404)
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  try files.save(copy, as: copy.file)
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  let downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+  try await downloads.audio.transfer(copy.manifest, api: api, selection: copy.selection) { _ in }
+  try downloads.savePosition(local, synced: false)
+  let output = OutputStub()
+  let player = ReaderPlayer(api: api, sessions: sessions, progress: progress, output: output, downloads: downloads)
+  let entry = PlayRequest(copy.book.id, title: "海岸", download: copy.id)
+  player.play(entry)
+  await player.operation?.value
+  let choice = try #require(player.resumeChoice)
+  #expect(choice.local == local && choice.remote == remote && player.resumeRequiresStream)
+  #expect(!player.hasSession && progress.pending == 0 && output.loads == 0)
+  player.chooseResume(choice, useLocal: true)
+  await player.operation?.value
+  #expect(player.range == 60_000...150_000 && player.current?.selection?.track.id == edition.second)
+  #expect(player.positionMs == 84_614 && player.state == .playing && output.loads == 1)
+  player.setSleep(chapters: 1)
+  let timer = player.sleep
+  output.tick(27_251)
+  let requests = await stub.all().count
+  player.play(entry)
+  await player.operation?.value
+  #expect(player.positionMs == 87_251 && output.loads == 1)
+  #expect(player.sleep == timer && player.state == .playing)
+  #expect(await stub.all().count == requests)
+  #expect(downloads.localMatch(entry.resuming(remote)) == nil)
+  await player.shutDown()
+  await downloads.shutdown()
+}
+
+@Test func nonAdjacentOfflineEntriesRetainOriginalBookTimeAndEditionAwareLists() async throws {
+  let edition = Edition()
+  let tracks = (1...5).map {
+    Track(trackId: ReaderID(), ordinal: $0, offsetMs: Int64($0 - 1) * 30_000, durationMs: 30_000, label: nil)
+  }
+  let layout = try Timeline(
+    mediaVersionId: edition.version,
+    durationMs: 150_000,
+    tracks: tracks,
+    chapters: [
+      Chapter(chapterId: ReaderID(), title: "起点", startMs: 0, endMs: 30_000),
+      Chapter(chapterId: ReaderID(), title: "上半", startMs: 30_000, endMs: 41_000),
+      Chapter(chapterId: ReaderID(), title: "下半", startMs: 41_000, endMs: 60_000),
+      Chapter(chapterId: ReaderID(), title: "中场", startMs: 60_000, endMs: 90_000),
+      Chapter(chapterId: ReaderID(), title: "终点", startMs: 90_000, endMs: 150_000),
+    ]
+  )
+  let text = String(decoding: edition.detail, as: UTF8.self)
+    .replacingOccurrences(of: edition.layout, with: String(decoding: try Wire.encode(layout), as: UTF8.self))
+    .replacingOccurrences(of: #""download":false"#, with: #""download":true"#)
+  let book: BookDetail = try Wire.decode(from: Data(text.utf8))
+  let files = tracks.map { track in
+    let id = ReaderID()
+    let digest = Wire.digest(Data([UInt8(track.ordinal)]))
+    return DownloadFile(
+      resourceId: id,
+      trackIds: [track.id],
+      url: "/api/v1/media/\(edition.version)/downloads/\(id)",
+      contentType: "audio/wav",
+      lengthBytes: 1,
+      etag: "\"\(digest)\"",
+      sha256: digest
+    )
+  }
+  let manifest = DownloadManifest(
+    itemId: book.id,
+    mediaVersionId: edition.version,
+    timeline: layout,
+    offlineValidUntil: Date().addingTimeInterval(3600),
+    files: files
+  )
+  var copy = OfflineBook(book: book, manifest: manifest, checkedAt: Date(), status: .ready, downloaded: 3, total: 5)
+  copy.selection = try DownloadSelection([2, 4, 5], ready: [2, 4, 5], manifest: manifest)
+  try copy.validate(device: Fixture.device)
+  let start = PlayRequest(book.id, title: book.title, download: copy.id)
+  let queue = try copy.selectedQueue(start.resuming(layout.position(at: 45_321)), local: nil)
+  #expect(queue.current.position?.trackMs == 15_321)
+  #expect(queue.following.compactMap { $0.selection?.track.ordinal } == [4, 5])
+  let marker = LocalResume(position: layout.position(at: 59_999), updatedAt: Date(), localOnly: true)
+  let resumed = try copy.selectedQueue(start, local: marker)
+  #expect(resumed.current.position == layout.position(at: 90_000))
+  #expect(resumed.preceding?.first?.selection?.track.ordinal == 2)
+  #expect(throws: ReaderError.missingTrack) {
+    try copy.selectedQueue(start.resuming(layout.position(at: 60_000)), local: nil)
+  }
+  let members = tracks.reversed().map {
+    CollectionEntry(
+      itemId: book.id,
+      title: book.title,
+      sourceTrackId: ReaderID(),
+      track: $0,
+      mediaVersionId: copy.id,
+      trackCurrent: true,
+      preview: nil
+    )
+  }
+  let all = CollectionEntry(
+    itemId: book.id,
+    title: book.title,
+    sourceTrackId: nil,
+    track: nil,
+    mediaVersionId: nil,
+    trackCurrent: nil,
+    preview: nil
+  )
+  let list = BookCollection(collectionId: ReaderID(), revision: 1, name: "海岸", items: [all] + members)
+  let licensed = try #require(LocalListOrder(list).licensed([copy]))
+  let plan = try await CollectionPlayback.prepare(licensed, offline: true)
+  #expect(plan.requests.compactMap { $0.selection?.track.ordinal } == [2, 4, 5])
+  #expect(plan.requests.allSatisfy { $0.download == edition.version })
+  copy.status = .revoked
+  #expect(LocalListOrder(list).licensed([copy]) == nil)
+}

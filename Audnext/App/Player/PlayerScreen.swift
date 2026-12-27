@@ -299,11 +299,19 @@ struct PlayerScreen: View {
       }
       if let choice = player.resumeChoice {
         VStack(alignment: .leading, spacing: 12) {
-          Text("这次离线收听只保存在本机。选择从哪里继续，之后的收听会从所选位置同步。")
-            .font(.subheadline).foregroundStyle(Color.muted)
-          resumeButton("本机记录", at: choice.local) { player.chooseResume(choice, useLocal: true) }
+          Text(
+            player.resumeRequiresStream
+              ? "站点续听的这一集还没下载。可以从本机选集继续，也可以在线播放站点的最新进度。"
+              : "本机和站点的续听位置不同。选择本次从哪里继续。"
+          )
+          .font(.subheadline).foregroundStyle(Color.muted)
+          resumeButton(player.resumeRequiresStream ? "本机选集" : "本机记录", at: choice.local) {
+            player.chooseResume(choice, useLocal: true)
+          }
           Divider()
-          resumeButton("站点记录", at: choice.remote) { player.chooseResume(choice, useLocal: false) }
+          resumeButton(player.resumeRequiresStream ? "在线播放" : "站点记录", at: choice.remote) {
+            player.chooseResume(choice, useLocal: false)
+          }.disabled(!reader.online)
         }
         .readerCard(inset: 16)
       } else {
