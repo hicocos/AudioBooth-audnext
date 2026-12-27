@@ -271,7 +271,7 @@ private struct DownloadRow: View {
             .font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
         }
       }
-      if let issue = downloads.problems[copy.id] {
+      if let issue = downloads.problems[copy.id] ?? copy.repairDescription {
         Text(issue).font(.caption).foregroundStyle(Color.rust)
       }
       if copy.selection != nil && (canAdd || (playable && active) || canContinue) {

@@ -142,7 +142,7 @@ final class ReaderPlayer {
     self.hearts = PlaybackFavorites(api: api)
     self.output = output
     self.downloads = downloads
-    downloads?.promoted = { [weak self] version, ordinal in
+    downloads?.availabilityChanged = { [weak self] version, ordinal in
       self?.refreshDownloadedQueue(version, added: ordinal)
     }
     hearts.changed = { [weak self] message in

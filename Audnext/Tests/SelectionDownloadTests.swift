@@ -469,13 +469,13 @@ private func fiveFileDownload() throws -> OfflineBook {
   #expect(LocalListOrder(list).licensed([copy]) == nil)
 }
 
-@Test(arguments: ["continuous", "explicit", "edited", "restored"])
+@Test(arguments: ["continuous", "explicit", "edited", "restored", "corrupt"])
 @MainActor func playCompletedFilesWhileTheRemainingDownloadIsInFlight(mode: String) async throws {
   let edition = Edition()
   let copy = try authorizedBook(edition)
   let gate = AsyncStream<Void>.makeStream()
   defer { gate.continuation.finish() }
-  let stub = Stub { request, _ in
+  let stub = Stub { request, count in
     let path = request.url?.path ?? ""
     if request.httpMethod == "DELETE" { return Response(204) }
     if path.hasSuffix("/download") { return Response(200, data: try Wire.encode(copy.manifest)) }
@@ -490,7 +490,7 @@ private func fiveFileDownload() throws -> OfflineBook {
     if index == 1 { for await _ in gate.stream { break } }
     return Response(
       206,
-      data: Data([UInt8(index + 1)]),
+      data: Data([mode == "corrupt" && index == 1 && count == 1 ? 0 : UInt8(index + 1)]),
       etag: copy.manifest.files[index].etag,
       contentRange: "bytes 0-0/1"
     )
@@ -531,7 +531,7 @@ private func fiveFileDownload() throws -> OfflineBook {
     let anchor = try #require(player.queueAnchor)
     #expect(try player.enqueue([alternative], placement: .end, at: anchor) == 1)
   }
-  let automatic = mode == "continuous" || mode == "restored"
+  let automatic = mode != "explicit" && mode != "edited"
   let saved = try #require(try SavedPlaybackQueue.read(from: files))
   #expect(saved.growingDownload == (automatic ? copy.id : nil))
   #expect(saved.current.position?.bookMs == 12_345)
@@ -540,6 +540,23 @@ private func fiveFileDownload() throws -> OfflineBook {
   for _ in 0..<500 {
     if downloads.active == nil { break }
     try await Task.sleep(for: .milliseconds(5))
+  }
+  if mode == "corrupt" {
+    let interrupted = try #require(downloads.books[copy.id])
+    try #require(interrupted.status == .damaged && interrupted.valid && interrupted.downloaded == 1)
+    #expect(interrupted.damagedTracks == [2] && interrupted.selection?.ready == [1])
+    #expect(player.queue.isEmpty && player.state == .playing)
+    await #expect(throws: ReaderError.missingTrack) {
+      try await downloads.file(copy.id, track: copy.manifest.timeline.tracks[1])
+    }
+    downloads.resume(copy.id)
+    for _ in 0..<500 {
+      if downloads.active == nil { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(await stub.count(copy.manifest.files[0].url) == 1)
+    #expect(await stub.count(copy.manifest.files[1].url) == 2)
+    #expect(downloads.books[copy.id]?.damagedTracks == nil)
   }
   #expect(downloads.books[copy.id]?.status == .ready && downloads.books[copy.id]?.selection == nil)
   if mode == "restored" {
@@ -576,7 +593,7 @@ private func fiveFileDownload() throws -> OfflineBook {
     return
   }
   #expect(player.current?.selection?.track.ordinal == 1 && player.positionMs == 12_345 && output.loads == 1)
-  if mode == "continuous" {
+  if mode == "continuous" || mode == "corrupt" {
     #expect(player.queue.first?.selection?.track.id == edition.second)
     player.setSleep(chapters: 2)
     let timer = player.sleep
@@ -698,4 +715,92 @@ private func fiveFileDownload() throws -> OfflineBook {
   copy.selection?.ready = []
   #expect(!copy.needsAttention && !copy.needsCheck() && !copy.valid)
   #expect(copy.label == "已暂停")
+}
+
+@Test(arguments: ["finish", "cancel", "revoke"])
+@MainActor func damagedTracksAreIsolatedWithoutChangingTheEditionOrItsLicense(action: String) async throws {
+  var source = try fiveFileDownload()
+  try source.choose(nil)
+  source.finishTransfer()
+  let copy = source
+  let stub = Stub { request, _ in
+    let index = try #require(copy.manifest.files.firstIndex { $0.url == request.url?.path })
+    let file = copy.manifest.files[index]
+    return Response(206, data: Data([UInt8(index + 1)]), etag: file.etag, contentRange: "bytes 0-0/1")
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  try files.save(copy, as: copy.file)
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  let downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+  let originalExpiry = try #require(downloads.books[copy.id]?.expires)
+  let tracks = copy.manifest.timeline.tracks
+  try await downloads.audio.transfer(copy.manifest, api: api) { _ in }
+  let first = try await downloads.file(copy.id, track: tracks[0])
+  let third = try await downloads.file(copy.id, track: tracks[2])
+  try FileManager.default.removeItem(at: first)
+  try Data([42]).write(to: third, options: .atomic)
+  downloads.connectivity(false, permitsDownloads: true)
+  progress.connected = false
+  let deniedData = String(decoding: try Wire.encode(copy.book), as: UTF8.self)
+    .replacingOccurrences(of: #""download":true"#, with: #""download":false"#)
+  let denied: BookDetail = try Wire.decode(from: Data(deniedData.utf8))
+  var finished = 0
+  do {
+    try await downloads.inspect(copy.id) { done, count in
+      #expect(count == 5)
+      finished = done
+      if done == 1 {
+        if action == "cancel" { throw CancellationError() }
+        if action == "revoke" { downloads.observePermissions(denied) }
+      }
+    }
+    Issue.record("Missing audio must be reported")
+  } catch is CancellationError {
+    #expect(action == "cancel")
+  } catch {
+    #expect((error as? ReaderError) == (action == "revoke" ? .downloadDenied : .damagedAudio))
+  }
+  #expect(finished == (action == "finish" ? 5 : 1))
+  let snapshot = try DownloadInventory(files: files, identity: api.identity)
+  let checked = try #require(snapshot.books[copy.id])
+  #expect(!snapshot.damaged)
+  if action == "revoke" {
+    #expect(!checked.valid && checked.status == .revoked)
+    #expect(throws: ReaderError.downloadDenied) { try checked.authorize() }
+  } else {
+    #expect(checked.valid && checked.needsAttention && checked.status == .damaged)
+    #expect(checked.damagedTracks == (action == "finish" ? [1, 3] : [1]))
+    #expect(checked.manifest.timeline == copy.manifest.timeline && checked.expires == originalExpiry)
+    let allowed = try await downloads.file(copy.id, track: tracks[3])
+    #expect(try Data(contentsOf: allowed) == Data([4]))
+    if action == "cancel" {
+      await #expect(throws: ReaderError.damagedAudio) { try await downloads.file(copy.id, track: tracks[2]) }
+    }
+    let entry = PlayRequest(copy.book.id, title: copy.book.title, download: copy.id)
+    let queue = try downloads.queueEntries(for: entry)
+    #expect(queue.compactMap { $0.selection?.track.ordinal } == [2, 4, 5])
+    let partial = try #require(downloads.books[copy.id])
+    #expect(partial.downloaded == 3 && partial.targetBytes == 5 && partial.damagedTracks == [1, 3])
+    #expect(partial.repairDescription?.contains("1、3") == true)
+    var blocked = partial
+    blocked.checkedAt = Date().addingTimeInterval(-31 * 86_400)
+    #expect(!blocked.valid)
+    #expect(throws: ReaderError.offlineExpired) { try blocked.authorize() }
+    blocked = partial
+    blocked.damagedTracks = nil
+    #expect(!blocked.valid)
+    #expect(throws: ReaderError.damagedAudio) { try blocked.authorize() }
+    blocked.damagedTracks = [4]
+    #expect(throws: ReaderError.invalidResponse) { try blocked.validate(device: api.identity.deviceId) }
+    var restored = partial
+    restored.finishTransfer()
+    #expect(restored.valid && restored.damagedTracks == nil && restored.selection == nil)
+  }
+  #expect(await stub.all().count == 5)
+  await downloads.shutdown()
 }

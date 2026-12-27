@@ -6,7 +6,7 @@ import Observation
 @MainActor @Observable
 final class Downloads {
   var journal: ListeningJournal?
-  @ObservationIgnored var promoted: (@MainActor (ReaderID, Int) -> Void)?
+  @ObservationIgnored var availabilityChanged: (@MainActor (ReaderID, Int?) -> Void)?
   let api: ReaderAPI
   let files: DeviceFiles
   let audio: AudioFiles
@@ -142,6 +142,7 @@ final class Downloads {
     if var copy = books[version] {
       guard copy.book.id == book.id, copy.manifest.timeline == book.timeline else { throw ReaderError.mediaChanged }
       if copy.selection != nil {
+        guard copy.status != .damaged else { throw ReaderError.damagedAudio }
         guard copy.status == .ready || copy.status == .incomplete else { try copy.authorize(); return }
         try copy.choose(tracks)
         try store(copy)
@@ -344,7 +345,7 @@ final class Downloads {
           live.downloaded = max(live.downloaded, try DownloadSelection.size(ready, in: live.manifest))
         }
         books[live.id] = live
-        promoted?(live.id, sample.track)
+        availabilityChanged?(live.id, sample.track)
         if wasReady {
           try store(live)
         } else {
@@ -356,6 +357,9 @@ final class Downloads {
   }
 
   private func transfer(_ version: ReaderID) async {
+    // A partial batch may have stopped after a later file was verified.
+    // Flush the tail once, including after a successful repair.
+    defer { if !shuttingDown { availabilityChanged?(version, nil) } }
     do {
       try Task.checkCancellation()
       do { try await releasePrevious() } catch {
@@ -385,12 +389,21 @@ final class Downloads {
         // An interrupted expansion leaves existing, fully verified tracks
         // playable. A .part file never becomes an eligible track.
         if var saved = books[version], saved.status == .incomplete || saved.status == .damaged {
-          if let selection = saved.selection {
+          if (error as? ReaderError) == .damagedAudio, let sample = meter.last, !sample.verified,
+            let plan = saved.selection, plan.requested.contains(sample.track), !plan.ready.contains(sample.track),
+            let good = try? DownloadSelection.size(plan.ready, in: saved.manifest)
+          {
+            // A bad final hash discards the .part file. Do not count those
+            // bytes or lock the other verified episodes in the same batch.
+            saved.status = .damaged
+            saved.damagedTracks = (saved.damagedTracks ?? []).union([sample.track])
+            saved.downloaded = good
+          } else if let selection = saved.selection {
             if let minimum = try? DownloadSelection.size(selection.ready, in: saved.manifest) {
               saved.downloaded = max(minimum, meter.last?.bytes ?? saved.downloaded)
             }
           } else if let sample = meter.last {
-            saved.downloaded = sample.bytes
+            saved.downloaded = (error as? ReaderError) == .damagedAudio ? 0 : sample.bytes
           }
           books[version] = saved
         }
@@ -507,23 +520,38 @@ final class Downloads {
     }
   }
 
-  private func flag(_ error: Error, version: ReaderID) {
+  private func flag(_ error: Error, version: ReaderID, damagedTracks: Set<Int> = []) {
     guard var copy = books[version] else { return }
     if let failure = error as? ReaderError {
       switch failure {
       case .downloadDenied, .loginRequired, .server(403, _, _), .server(404, _, _), .server(410, _, _):
         copy.status = .revoked
       case .mediaChanged, .server(409, "MEDIA_VERSION_CHANGED", _): copy.status = .changed
-      case .damagedAudio: copy.status = .damaged
+      case .damagedAudio:
+        guard copy.status != .revoked, copy.status != .changed else { return }
+        if damagedTracks.isEmpty {
+          copy.status = .damaged
+        } else {
+          do {
+            try copy.isolateDamage(damagedTracks)
+          } catch {
+            // A changed or inconsistent inventory cannot prove any other
+            // track is ready. Keep the conservative, whole-album behavior.
+            copy.status = .damaged
+            copy.damagedTracks = nil
+          }
+        }
       default: break
       }
       if copy.status == .revoked || copy.status == .changed || copy.status == .damaged {
         invalidations[version] = ReaderID()
       }
     }
-    problems[version] = ReaderError.message(error)
+    problems[version] =
+      (error as? ReaderError) == .damagedAudio
+      ? copy.repairDescription ?? ReaderError.message(error) : ReaderError.message(error)
     books[version] = copy
-    try? store(copy)
+    do { try files.save(copy, as: copy.file) } catch { damaged = true }
   }
 
   /// Re-read the live record after suspension. A newer denial, replacement
@@ -562,7 +590,11 @@ final class Downloads {
       }
       if copy.status == .revoked || copy.status == .changed {
         let complete = copy.selection.map { $0.ready == $0.requested } ?? true
-        copy.status = complete && copy.downloaded == copy.targetBytes ? .ready : .incomplete
+        if copy.damagedTracks != nil {
+          copy.status = .damaged
+        } else {
+          copy.status = complete && copy.downloaded == copy.targetBytes ? .ready : .incomplete
+        }
       }
       try store(copy)
       problems[version] = nil
@@ -599,6 +631,16 @@ final class Downloads {
     try check()
     try report(0, count)
     var finished = 0
+    var failed = Set<Int>()
+    defer {
+      // Include every failure discovered before an explicit stop, while
+      // giving a concurrent denial or edition change priority.
+      if !failed.isEmpty, !shuttingDown, invalidations[version] == token,
+        books[version]?.selection == saved.selection
+      {
+        flag(ReaderError.damagedAudio, version: version, damagedTracks: failed)
+      }
+    }
     for (index, entry) in saved.manifest.files.enumerated() {
       if let plan = saved.selection, !plan.ready.contains(index + 1) { continue }
       try check()
@@ -606,14 +648,13 @@ final class Downloads {
         _ = try await audio.verifiedURL(entry, version: version, force: true)
       } catch ReaderError.damagedAudio {
         try check()
-        try report(finished, count)
-        flag(ReaderError.damagedAudio, version: version)
-        throw ReaderError.damagedAudio
+        failed.insert(index + 1)
       }
       try check()
       finished += 1
       try report(finished, count)
     }
+    if !failed.isEmpty || saved.damagedTracks != nil { throw ReaderError.damagedAudio }
   }
 
   private func canSync(_ copy: OfflineBook) -> Bool {
@@ -797,7 +838,9 @@ final class Downloads {
     } catch {
       // A damaged upcoming track cannot interrupt a different, verified
       // track. Verify it again if the reader actually reaches that file.
-      if !Task.isCancelled && !preloading && token == invalidations[version] { flag(error, version: version) }
+      if !Task.isCancelled && !preloading && token == invalidations[version] {
+        flag(error, version: version, damagedTracks: [track.ordinal])
+      }
       throw error
     }
   }

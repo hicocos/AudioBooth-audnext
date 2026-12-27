@@ -139,7 +139,8 @@ final class DownloadBatch {
         return
       } catch {
         handled += 1
-        issues.append(Issue(id: target.id, title: target.book.title, message: ReaderError.message(error)))
+        let detail = (error as? ReaderError) == .damagedAudio ? downloads.books[target.id]?.repairDescription : nil
+        issues.append(Issue(id: target.id, title: target.book.title, message: detail ?? ReaderError.message(error)))
         if let failure = error as? ReaderError,
           failure.retryDelay != nil || failure == .network || failure == .loginRequired
         {

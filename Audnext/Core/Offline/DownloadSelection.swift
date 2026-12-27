@@ -43,7 +43,8 @@ extension OfflineBook {
   }
   var hasLocalAudio: Bool {
     if status == .ready { return downloaded == targetBytes && targetBytes > 0 }
-    return status == .incomplete && selection?.ready.isEmpty == false
+    guard status == .incomplete || (status == .damaged && damagedTracks?.isEmpty == false) else { return false }
+    return selection?.ready.isEmpty == false
   }
 
   func includes(_ track: Track) -> Bool {
@@ -81,7 +82,30 @@ extension OfflineBook {
     status = .incomplete
   }
 
+  /// Only isolate failures for files that had already been promoted.
+  /// All other files still pass their normal license and hash checks.
+  mutating func isolateDamage(_ ordinals: Set<Int>) throws {
+    guard hasLocalAudio, !ordinals.isEmpty else { throw ReaderError.invalidResponse }
+    var plan =
+      try selection
+      ?? DownloadSelection(
+        Set(1...manifest.files.count),
+        ready: Set(1...manifest.files.count),
+        manifest: manifest
+      )
+    guard ordinals.isSubset(of: plan.ready) else { throw ReaderError.invalidResponse }
+    let bytes = try DownloadSelection.size(ordinals, in: manifest)
+    guard downloaded >= bytes else { throw ReaderError.invalidResponse }
+    plan.ready.subtract(ordinals)
+    downloaded -= bytes
+    selection = plan
+    damagedTracks = (damagedTracks ?? []).union(ordinals)
+    status = .damaged
+    transferId = nil
+  }
+
   mutating func finishTransfer() {
+    damagedTracks = nil
     transferId = nil
     downloaded = targetBytes
     if let parts = selection {
