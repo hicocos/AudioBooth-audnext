@@ -91,6 +91,7 @@ struct BookmarkIndexScreen: View {
     .scrollContentBackground(.hidden).readerPage("我的书签")
     .searchable(text: $query, prompt: "搜索书名、章节或笔记")
     .toolbar {
+      BookmarkExporter(results: waiting ? nil : found)
       Menu {
         Toggle("仅待同步", isOn: $pendingOnly)
         Picker("专辑", selection: $chosen) {

@@ -64,3 +64,55 @@ struct BookmarkSearch: Equatable, Sendable {
     return Output(albums: albums, pending: drafts, notes: saved)
   }
 }
+
+extension BookmarkSearch.Output {
+  /// Plain text contains only what readers can see in this filtered list.
+  /// Avoid account identifiers, internal keys, origin URLs and rich markup.
+  func notebook(includePending: Bool) async throws -> Data {
+    try Task.checkCancellation()
+    let drafts = includePending ? pending : []
+    guard !drafts.isEmpty || !notes.isEmpty else { throw ReaderError.explanation("没有可导出的书签。") }
+    var text = Data()
+    let ceiling = 16 * 1024 * 1024
+    func write(_ value: String) throws {
+      try Task.checkCancellation()
+      guard value.utf8.count <= ceiling - text.count else {
+        throw ReaderError.explanation("笔记较多，请按专辑或关键词分批导出。")
+      }
+      text.append(contentsOf: value.utf8)
+    }
+    func line(_ value: String) -> String {
+      value.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+    }
+    func entry(_ title: String, chapter: String?, point: Position, date: Date, note: String, pending: Bool) throws {
+      let time = ListeningTime.clock(point.bookMs) + String(format: ".%03lld", max(0, point.bookMs % 1000))
+      let section = chapter.map(line).flatMap { $0.isEmpty ? nil : $0 + " · " } ?? ""
+      let flag = pending ? " · 待同步" : ""
+      try write("\n《\(line(title))》\n\(section)\(time)\(flag)\n\(date.ISO8601Format())\n")
+      let content = note.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+      try write(content + "\n")
+    }
+    try write("Audnext · 我的书签\n已保存 \(notes.count) 条 · 待同步 \(drafts.count) 条\n")
+    for draft in drafts {
+      try entry(
+        draft.title,
+        chapter: draft.chapter,
+        point: draft.point,
+        date: draft.created,
+        note: draft.text,
+        pending: true
+      )
+    }
+    for row in notes {
+      try entry(
+        row.title,
+        chapter: row.chapter,
+        point: row.mark.position,
+        date: row.mark.updatedAt,
+        note: row.mark.note,
+        pending: false
+      )
+    }
+    return text
+  }
+}

@@ -13,12 +13,13 @@ struct CaptionScreen: View {
   @State private var removing = false
   @State private var problem: String?
   @State private var calibrating = false
+  @State private var bookmark: CaptionBookmark?
   @Environment(\.scenePhase) private var phase
   @State private var previousIdleSetting: Bool?
 
   private var awake: Bool {
     phase == .active && reader.active && reader.settings.captionAwake && document != nil
-      && reader.player.state == .playing && !calibrating && !importing && !busy && proposal == nil
+      && reader.player.state == .playing && !calibrating && !importing && !busy && proposal == nil && bookmark == nil
   }
 
   private func keepAwake(_ enabled: Bool) {
@@ -51,7 +52,7 @@ struct CaptionScreen: View {
           if busy {
             ProgressView().frame(maxHeight: .infinity)
           } else if let document, document.scope == scope {
-            CaptionViewer(document: document).id(scope)
+            CaptionViewer(document: document, addNote: { bookmark = $0 }).id(scope)
           } else {
             ContentUnavailableView {
               Label("选择本机字幕", systemImage: "captions.bubble")
@@ -92,6 +93,9 @@ struct CaptionScreen: View {
         guard case .success(let url) = result, let picking else { self.picking = nil; return }
         self.picking = nil
         Task { await inspect(url, expected: picking) }
+      }
+      .sheet(item: $bookmark) { captured in
+        BookmarkEditor(book: captured.book, draft: captured.draft) {}
       }
       .sheet(isPresented: $calibrating) {
         if let document {
@@ -205,6 +209,7 @@ private struct CaptionViewer: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.readerMotion) private var motion
   let document: CaptionFile
+  let addNote: (CaptionBookmark) -> Void
   @State private var following = true
   @State private var query = ""
   @State private var results: [CaptionLine]?
@@ -342,6 +347,16 @@ private struct CaptionViewer: View {
                 } catch { loopProblem = ReaderError.message(error) }
               }
             }
+          }
+        }
+        if reachable {
+          Button("为本句添加书签", systemImage: "bookmark") {
+            guard let book = reader.player.book else { return }
+            do {
+              let capture = try CaptionBookmark(line, document: document, book: book, range: reader.player.range)
+              loopProblem = nil
+              addNote(capture)
+            } catch { loopProblem = ReaderError.message(error) }
           }
         }
         Button("复制本句", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.text }

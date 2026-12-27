@@ -213,14 +213,7 @@ struct BookmarkSheet: View {
   }
 }
 
-private struct BookmarkDraft: Identifiable {
-  let id = ReaderID()
-  let original: Bookmark?
-  let position: Position
-  let note: String
-}
-
-private struct BookmarkEditor: View {
+struct BookmarkEditor: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.dismiss) private var dismiss
   let book: BookDetail
@@ -234,6 +227,8 @@ private struct BookmarkEditor: View {
   @State private var original: Bookmark?
   @State private var change: Change?
   @State private var text: String
+  @State private var discard = false
+  private var edited: Bool { !text.utf8.elementsEqual(draft.note.utf8) }
   @State private var busy = false
   @State private var problem: String?
 
@@ -249,11 +244,15 @@ private struct BookmarkEditor: View {
     NavigationStack {
       Form {
         Section {
+          Text(book.title).font(.headline).lineLimit(2)
           Label(ListeningTime.clock(original?.position.bookMs ?? draft.position.bookMs), systemImage: "bookmark")
             .font(.subheadline.monospacedDigit())
           TextField("写下此刻的想法", text: $text, axis: .vertical).lineLimit(3...9)
         } footer: {
-          Text("\(text.unicodeScalars.count) / 2048")
+          VStack(alignment: .leading, spacing: 4) {
+            Text("\(text.unicodeScalars.count) / 2048")
+            Text(reader.online ? "保存后，笔记会同步到当前站点。" : "新书签先保存在本机，联网后再同步。")
+          }
         }
         if let change { review(change) }
         if let problem { StatusLine(problem) }
@@ -262,7 +261,11 @@ private struct BookmarkEditor: View {
       .navigationTitle(original == nil ? "添加书签" : "编辑笔记")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) {
+          Button("取消") {
+            if edited { discard = true } else { dismiss() }
+          }.disabled(busy)
+        }
         ToolbarItem(placement: .confirmationAction) {
           Button("保存") { Task { await save() } }
             .disabled(
@@ -273,7 +276,11 @@ private struct BookmarkEditor: View {
       }
     }
     .presentationDetents([.medium, .large])
-    .interactiveDismissDisabled(busy)
+    .interactiveDismissDisabled(busy || edited)
+    .confirmationDialog("放弃未保存的笔记？", isPresented: $discard, titleVisibility: .visible) {
+      Button("放弃修改", role: .destructive) { dismiss() }
+      Button("继续编辑", role: .cancel) {}
+    }
   }
 
   @ViewBuilder

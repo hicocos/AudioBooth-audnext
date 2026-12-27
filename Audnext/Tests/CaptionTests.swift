@@ -94,3 +94,71 @@ import Testing
   #expect(captions.active(at: 7_000) == 1)
   #expect(captions.location(at: 19_000)?.nearby == 1)
 }
+
+@Test func bookmarksUseCalibratedCueStartAndRejectOtherEditionsOrSelections() throws {
+  let source = try authorizedBook(Edition())
+  let layout = source.manifest.timeline
+  let scope = CaptionScope(book: source.book.id, timeline: layout, singleAt: 67_000)
+  let cues = Data("[00:00.500]海风\n[00:12.400]远方的灯光".utf8)
+  var file = try CaptionParser.parse(cues, filename: "海岸.lrc", scope: scope)
+  file.shift = 375
+  let last = try #require(file.lines.last)
+  let draft = try CaptionBookmark(last, document: file, book: source.book, range: 60_000...150_000)
+  #expect(draft.draft.position == layout.position(at: 72_775))
+  #expect(draft.draft.note == "远方的灯光" && draft.draft.original == nil)
+  #expect(throws: ReaderError.self) { try CaptionBookmark(last, document: file, book: source.book, range: 0...60_000) }
+  let other = try authorizedBook(Edition())
+  #expect(throws: ReaderError.mediaChanged) {
+    try CaptionBookmark(last, document: file, book: other.book, range: 0...150_000)
+  }
+  file.shift = -650
+  let clipped = try CaptionBookmark(file.lines[0], document: file, book: source.book, range: 60_000...150_000)
+  #expect(clipped.draft.position.bookMs == 60_000 && draft.draft.position.bookMs == 72_775)
+  file.shift = -14_000
+  #expect(throws: ReaderError.self) {
+    try CaptionBookmark(file.lines[0], document: file, book: source.book, range: 60_000...150_000)
+  }
+}
+
+@Test func filteredNotebookContainsOnlyVisibleRowsAndExplicitDrafts() async throws {
+  let source = try authorizedBook(Edition())
+  let point = source.manifest.timeline.position(at: 65_043)
+  let note = Bookmark(
+    bookmarkId: ReaderID(),
+    itemId: source.book.id,
+    revision: 1,
+    position: point,
+    note: "远方的灯光\r\n第二行 🌅",
+    updatedAt: .now
+  )
+  let entry = IndexedNote(mark: note, title: "海岸\n一", chapter: "下集")
+  let other = Bookmark(
+    bookmarkId: ReaderID(),
+    itemId: source.book.id,
+    revision: 2,
+    position: point,
+    note: "未选择",
+    updatedAt: .now
+  )
+  let excluded = IndexedNote(mark: other, title: "海岸一", chapter: "下集")
+  let draft = PendingNote(id: ReaderID(), item: source.book.id, title: "海岸一", point: point, text: "待办远方", created: .now)
+  let search = BookmarkSearch(
+    text: "远方",
+    book: source.book.id,
+    byBook: true,
+    pendingOnly: false,
+    revision: 1,
+    drafts: [draft.id]
+  )
+  let output = try await search.results([source.book.id: [entry, excluded]], pending: [draft])
+  let text = String(decoding: try await output.notebook(includePending: false), as: UTF8.self)
+  #expect(text.contains("《海岸 一》") && text.contains("下集 · 01:05.043"))
+  #expect(text.contains("远方的灯光\n第二行 🌅") && !text.contains("未选择") && !text.contains("待办远方"))
+  let all = String(decoding: try await output.notebook(includePending: true), as: UTF8.self)
+  #expect(all.contains("待办远方") && all.contains("已保存 1 条 · 待同步 1 条"))
+  for value in [note.id, note.itemId, draft.id, point.mediaVersionId, point.trackId] {
+    #expect(!all.contains(value.description))
+  }
+  let empty = BookmarkSearch.Output(albums: [], pending: [draft], notes: [])
+  await #expect(throws: ReaderError.self) { try await empty.notebook(includePending: false) }
+}

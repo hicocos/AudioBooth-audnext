@@ -105,3 +105,34 @@ extension ReaderAPI {
     return result
   }
 }
+
+struct BookmarkDraft: Identifiable, Sendable {
+  let id = ReaderID()
+  let original: Bookmark?
+  let position: Position
+  let note: String
+}
+
+/// A cue is tied to the exact edition and the displayed calibration. The
+/// editor captures this immutable value even if playback continues.
+struct CaptionBookmark: Identifiable, Sendable {
+  let book: BookDetail
+  let draft: BookmarkDraft
+  var id: ReaderID { draft.id }
+
+  init(_ line: CaptionLine, document: CaptionFile, book: BookDetail, range: ClosedRange<Int64>) throws {
+    guard let layout = book.timeline, book.id == document.scope.book,
+      layout.mediaVersionId == document.scope.version, document.allows(document.shift)
+    else { throw ReaderError.mediaChanged }
+    let time = document.start(line)
+    guard time >= range.lowerBound, time < range.upperBound,
+      let index = document.active(at: time), document.lines[index] == line
+    else {
+      throw ReaderError.explanation("这句字幕不在当前收听范围内。")
+    }
+    let point = layout.position(at: time)
+    guard document.scope.track == nil || document.scope.track == point.trackId else { throw ReaderError.mediaChanged }
+    self.book = book
+    draft = BookmarkDraft(original: nil, position: point, note: line.text)
+  }
+}

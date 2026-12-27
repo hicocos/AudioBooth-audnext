@@ -7,6 +7,7 @@ struct PlayerScreen: View {
   @Environment(\.readerMotion) private var animate
   @State private var panel: Panel?
   @State private var captured: Position?
+  @State private var bookmarkBook: BookDetail?
   @State private var repeatTarget: RepeatScope?
   @State private var capturedMember: CollectionMember?
   @State private var capturedTitle: String?
@@ -94,7 +95,7 @@ struct PlayerScreen: View {
       case .chapters:
         if let book = player.book { ChapterSheet(book: book, position: 0) }
       case .bookmarks:
-        if let book = player.book { BookmarkSheet(book: book, capture: captured) }
+        if let bookmarkBook { BookmarkSheet(book: bookmarkBook, capture: captured) }
       case .history:
         if let book = player.book { ListeningHistorySheet(book: book) }
       case .skip:
@@ -107,7 +108,7 @@ struct PlayerScreen: View {
     }
     .onChange(of: player.current?.id) {
       // The presented sheet owns the member captured on the button tap.
-      if panel != .addTrack && panel != .captions { panel = nil }
+      if panel != .addTrack && panel != .captions && panel != .queue && panel != .bookmarks { panel = nil }
     }
   }
 
@@ -257,8 +258,7 @@ struct PlayerScreen: View {
             if reader.settings.quickBookmark {
               reader.addQuickBookmark()
             } else {
-              captured = timeline.position(at: player.displayedMs)
-              panel = .bookmarks
+              showBookmarks(at: timeline.position(at: player.displayedMs))
             }
           }.id(current.id)
         }
@@ -356,7 +356,7 @@ struct PlayerScreen: View {
         tool("音效", icon: "slider.vertical.3") { panel = .effects }
           .accessibilityValue(reader.settings.preset.title)
         tool("书签", icon: "bookmark") {
-          captured = nil; panel = .bookmarks
+          showBookmarks()
         }
         .disabled(player.book == nil)
         more
@@ -380,8 +380,7 @@ struct PlayerScreen: View {
             }.background(Color.foam, in: Capsule())
           } else {
             Button {
-              captured = timeline.position(at: player.displayedMs)
-              panel = .bookmarks
+              showBookmarks(at: timeline.position(at: player.displayedMs))
             } label: {
               Label("在 \(ListeningTime.clock(player.clockMs)) 添加书签", systemImage: "plus")
                 .font(.caption.weight(.medium)).monospacedDigit()
@@ -410,6 +409,14 @@ struct PlayerScreen: View {
       }
       .frame(minHeight: 44).contentShape(Rectangle())
     }
+  }
+
+  private func showBookmarks(at position: Position? = nil) {
+    guard let book = player.book else { return }
+    if let position, book.timeline?.contains(position) != true { return }
+    bookmarkBook = book
+    captured = position
+    panel = .bookmarks
   }
 
   private func showTimeJump() {
