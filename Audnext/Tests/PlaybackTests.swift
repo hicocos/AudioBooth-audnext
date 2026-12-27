@@ -150,6 +150,7 @@ func creationTimeoutUsesSameKeyAndBody(retryRateLimited: Bool) async throws {
   player.play(entries[0], then: [entries[1], last])
   await player.operation?.value
   #expect(audio.info?.durationMs == 60_000)
+  #expect(audio.info?.selection == entries[0].id && audio.info?.queueCount == 3 && audio.info?.queueIndex == 0)
   audio.tick(59_500)
   #expect(audio.upcoming != nil)
   audio.tick(60_000)
@@ -157,6 +158,10 @@ func creationTimeoutUsesSameKeyAndBody(retryRateLimited: Bool) async throws {
   #expect(player.current?.id == entries[1].id)
   #expect(audio.advances == 1)
   #expect(audio.info?.durationMs == 90_000)
+  #expect(audio.info?.selection == entries[1].id && audio.info?.queueIndex == 1 && audio.info?.queueCount == 3)
+  player.privateLockScreen = true
+  #expect(audio.info?.chapter == nil && audio.info?.title == "Audnext" && audio.info?.queueCount == 1)
+  player.privateLockScreen = false
   #expect(audio.info?.positionMs == 0)
   audio.control?(.seek(5200))
   await player.operation?.value

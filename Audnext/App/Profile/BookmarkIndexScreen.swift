@@ -38,7 +38,9 @@ struct BookmarkIndexScreen: View {
 
   var body: some View {
     let results = visible
-    let pending = reader.bookmarks.pending.filter { matches($0.item, title: $0.title, note: $0.text, chapter: nil) }
+    let pending = reader.bookmarks.pending.filter {
+      matches($0.item, title: $0.title, note: $0.text, chapter: $0.chapter)
+    }
     List {
       Section {
         Picker("排列", selection: $byBook) {

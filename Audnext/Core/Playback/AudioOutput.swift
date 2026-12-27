@@ -31,6 +31,8 @@ enum SystemControl: Sendable {
 
 struct PlayingInfo: Sendable {
   let item: ReaderID
+  let selection: CollectionMember
+  let hasNext: Bool
   let title: String
   let chapter: String?
   let author: String

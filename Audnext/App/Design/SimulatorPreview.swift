@@ -79,7 +79,7 @@ private struct PreviewTransport: Transport {
       "access_expires_at": "2099-01-01T00:00:00Z", "refresh_expires_at": "2099-01-02T00:00:00Z",
     ]
     let cookies =
-      "\(Credentials.accessName)=\(String(repeating:"a",count:43)); Path=/api/v1; Secure; HttpOnly, \(Credentials.refreshName)=\(String(repeating:"b",count:43)); Path=/api/v1/auth/refresh; Secure; HttpOnly"
+      "\(Credentials.accessName)=\(String(repeating:"a",count:43)); Path=/api/v1; Max-Age=300; Secure; HttpOnly; SameSite=Strict, \(Credentials.refreshName)=\(String(repeating:"b",count:43)); Path=/api/v1/auth/refresh; Max-Age=3600; Secure; HttpOnly; SameSite=Strict"
     login = Response(200, data: try JSONSerialization.data(withJSONObject: fields), cookies: cookies)
     let titles = ["海风来信", "时间的山谷", "月光航线", "岛屿漫游", "风停之前", "雾中灯塔", "远山来客", "沉睡的港口", "一路向南", "第七封信", "秋日札记", "星野手帖"]
     let authors = ["林野", "星河", "顾远", "夏至", "许白", "南舟"]

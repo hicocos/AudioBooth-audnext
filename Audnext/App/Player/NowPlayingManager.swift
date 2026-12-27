@@ -21,33 +21,48 @@ final class NowPlayingManager {
   func clear() {
     guard current != nil || !handlers.isEmpty else { return }
     current = nil
-    binding = ReaderID()
     artworkTask?.cancel()
+    artworkTask = nil
     artwork = nil
+    unbindCommands()
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+  }
+
+  private func unbindCommands() {
+    binding = ReaderID()
     for (command, handler) in handlers {
       command.removeTarget(handler)
       command.isEnabled = false
     }
     handlers.removeAll()
     bindFavorite(nil)
-    MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
   }
 
   func update(_ info: PlayingInfo) {
-    if current?.item != info.item || current?.cover != info.cover || current?.seekStep != info.seekStep {
-      clear()
+    // A queued remote seek belongs to the old episode's clock. Rebind
+    // controls on a scope change but leave the album image and download intact.
+    let changed = current?.selection != info.selection || current?.seekStep != info.seekStep
+    if changed {
+      unbindCommands()
       bindCommands(step: info.seekStep)
+    }
+    if changed || current?.hasNext != info.hasNext {
+      MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = info.hasNext
+    }
+    if current?.item != info.item || current?.cover != info.cover {
+      artworkTask?.cancel()
+      artwork = nil
       if let cover = info.cover {
         artworkTask = Task { [weak self] in
           guard let self, let image = try? await covers.image(cover, size: 480),
-            !Task.isCancelled, current?.item == info.item
+            !Task.isCancelled, current?.item == info.item, current?.cover == cover
           else { return }
           artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
           publish()
         }
       }
     }
-    if current?.favoriteTarget != info.favoriteTarget { bindFavorite(info.favoriteTarget) }
+    if changed || current?.favoriteTarget != info.favoriteTarget { bindFavorite(info.favoriteTarget) }
     if info.favoriteTarget != nil { MPRemoteCommandCenter.shared().likeCommand.isActive = info.favorite }
     current = info
     publish()

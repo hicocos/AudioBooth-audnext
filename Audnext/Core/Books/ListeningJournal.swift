@@ -88,19 +88,39 @@ final class ListeningJournal {
     do {
       for file in try files.names(ending: ".note-index.json") {
         guard let id = ReaderID(String(file.dropLast(".note-index.json".count))), notes[id] == nil else { continue }
-        notes[id] = try files.load(file)
+        do {
+          let entries: [IndexedNote] = try files.load(file) ?? []
+          guard entries.allSatisfy({ $0.mark.itemId == id }) else { throw ReaderError.storage }
+          notes[id] = entries
+        } catch { problem = ReaderError.message(error) }
       }
     } catch { problem = ReaderError.message(error) }
   }
 
-  func index(_ marks: [Bookmark], item: ReaderID, title: String, timeline: Timeline?, complete: Bool) {
+  func index(
+    _ marks: [Bookmark],
+    item: ReaderID,
+    title: String,
+    timeline: Timeline?,
+    complete: Bool,
+    fallbackChapter: String? = nil
+  ) {
     let name = item.description + ".note-index.json"
-    var list: [IndexedNote] = complete ? [] : (notes[item] ?? (try? files.load(name)) ?? [])
+    var list: [IndexedNote] = notes[item] ?? (try? files.load(name)) ?? []
+    if complete {
+      let ids = Set(marks.filter { $0.itemId == item }.map(\.id))
+      list.removeAll { !ids.contains($0.id) }
+    }
     var byId: [ReaderID: IndexedNote] = [:]
     for entry in list { byId[entry.id] = entry }
     for mark in marks where mark.itemId == item {
       if let saved = byId[mark.id], saved.mark.revision > mark.revision { continue }
-      let chapter = timeline?.contains(mark.position) == true ? timeline?.chapter(at: mark.position.bookMs)?.title : nil
+      let known = byId[mark.id]
+      let samePoint = known?.mark.position == mark.position
+      let chapter =
+        timeline?.contains(mark.position) == true
+        ? timeline?.chapter(at: mark.position.bookMs)?.title
+        : fallbackChapter ?? (samePoint ? known?.chapter : nil)
       byId[mark.id] = IndexedNote(mark: mark, title: title, chapter: chapter)
     }
     list = byId.values.sorted { $0.mark.updatedAt > $1.mark.updatedAt }

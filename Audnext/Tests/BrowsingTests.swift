@@ -220,3 +220,67 @@ private func samples(_ count: Int) -> [BookSummary] {
   #expect(await library.cache.preview(nil) == nil)
   await library.close()
 }
+
+@Test @MainActor func pendingChapterIsLocalOnlyAndLegacyDraftStillDecodes() async throws {
+  let edition = Edition()
+  let book: BookDetail = try Wire.decode(from: edition.detail)
+  let point = try book.checkedTimeline().position(at: 66000)
+  let stub = Stub { request, _ in
+    let data = try #require(request.httpBody)
+    let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(object["chapter"] == nil)
+    let response = Bookmark(
+      bookmarkId: ReaderID(),
+      itemId: edition.item,
+      revision: 1,
+      position: point,
+      note: "记下来",
+      updatedAt: Date()
+    )
+    return Response(201, data: try Wire.encode(response))
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer { try? FileManager.default.removeItem(at: files.folder) }
+  let downloads = try Downloads(
+    api: api,
+    files: files,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files)
+  )
+  downloads.connectivity(false, permitsDownloads: true)
+  let outbox = try BookmarkOutbox(api: api, files: files, downloads: downloads)
+  let sent = try await outbox.create(book: book, point: point, note: "记下来")
+  #expect(!sent)
+  let restarted = try BookmarkOutbox(api: api, files: files, downloads: downloads)
+  let draft = try #require(restarted.pending.first)
+  #expect(draft.chapter == "下集")
+  let old = PendingNote(
+    id: draft.id,
+    item: draft.item,
+    title: draft.title,
+    point: point,
+    text: draft.text,
+    created: draft.created
+  )
+  let legacy: PendingNote = try Wire.decode(from: Wire.encode(old))
+  #expect(legacy.chapter == nil)
+  let journal = ListeningJournal(files: files)
+  restarted.journal = journal
+  downloads.connectivity(true, permitsDownloads: true)
+  await restarted.retry(draft)
+  #expect(restarted.pending.isEmpty && journal.notes[book.id]?.first?.chapter == "下集")
+  let saved = try #require(journal.notes[book.id]?.first?.mark)
+  let older = Bookmark(
+    bookmarkId: saved.id,
+    itemId: book.id,
+    revision: 0,
+    position: point,
+    note: "旧的",
+    updatedAt: Date()
+  )
+  journal.index([older], item: book.id, title: book.title, timeline: nil, complete: true)
+  #expect(journal.notes[book.id]?.first?.mark.note == "记下来")
+  journal.index([], item: book.id, title: book.title, timeline: nil, complete: true)
+  #expect(journal.notes[book.id]?.isEmpty == true)
+}

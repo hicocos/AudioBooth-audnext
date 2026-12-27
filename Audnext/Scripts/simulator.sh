@@ -23,22 +23,31 @@ PY
 booted=false
 if xcrun simctl boot "$device"; then booted=true; fi
 cleanup() {
+  xcrun simctl status_bar "$device" clear || true
   if [[ "$booted" = true ]]; then xcrun simctl shutdown "$device" || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
 xcodebuild -quiet -workspace Audnext.xcworkspace -scheme Audnext \
-  -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \
-  -derivedDataPath "$work/DerivedData" CODE_SIGNING_ALLOWED=NO \
+  -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device,arch=arm64" \
+  -derivedDataPath "$work/DerivedData" CODE_SIGN_IDENTITY="-" \
   PRODUCT_BUNDLE_IDENTIFIER=com.audnext.preview \
   SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG AUDNEXT_SCREENSHOTS" build
 app="$work/DerivedData/Build/Products/Debug-iphonesimulator/Audnext.app"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
-for screen in login home discover search book player night effects profile; do
+xcrun simctl status_bar "$device" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
+for screen in home discover search book player night effects profile login; do
   SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$device" com.audnext.preview \
     -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
-  sleep 4
+  if [[ "$screen" == "home" ]]; then sleep 12; else sleep 5; fi
   xcrun simctl io "$device" screenshot "$out/$screen.png"
   xcrun simctl terminate "$device" com.audnext.preview
 done
+python3 - "$out" <<'PY'
+from pathlib import Path
+import sys,hashlib
+files = list(Path(sys.argv[1]).glob("*.png"))
+if len(files) != 9 or len({hashlib.sha256(f.read_bytes()).digest() for f in files}) != 9:
+    raise SystemExit("Unexpected duplicate or missing previews")
+PY

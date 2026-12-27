@@ -10,6 +10,7 @@ struct PendingNote: Identifiable, Codable, Equatable, Sendable {
   let point: Position
   let text: String
   let created: Date
+  var chapter: String? = nil
   var file: String { id.description + ".note.json" }
 }
 
@@ -48,7 +49,15 @@ final class BookmarkOutbox {
     guard (1...2048).contains(text.unicodeScalars.count), book.timeline?.contains(point) == true else {
       throw ReaderError.explanation("请确认书签位置和笔记内容。")
     }
-    let draft = PendingNote(id: ReaderID(), item: book.id, title: book.title, point: point, text: text, created: Date())
+    let draft = PendingNote(
+      id: ReaderID(),
+      item: book.id,
+      title: book.title,
+      point: point,
+      text: text,
+      created: Date(),
+      chapter: book.timeline?.chapter(at: point.bookMs)?.title
+    )
     try files.save(draft, as: draft.file)
     pending.insert(draft, at: 0)
     if downloads.connected { await submit(draft) }
@@ -124,7 +133,14 @@ final class BookmarkOutbox {
         throw ReaderError.invalidResponse
       }
       let timeline = downloads.books[saved.position.mediaVersionId]?.manifest.timeline
-      journal?.index([saved], item: draft.item, title: draft.title, timeline: timeline, complete: false)
+      journal?.index(
+        [saved],
+        item: draft.item,
+        title: draft.title,
+        timeline: timeline,
+        complete: false,
+        fallbackChapter: draft.chapter
+      )
       let existing = downloads.storedBookmarks(saved.position.mediaVersionId).filter { $0.id != saved.id }
       downloads.cacheBookmarks([saved] + existing, for: saved.position.mediaVersionId)
       try files.remove(draft.file)

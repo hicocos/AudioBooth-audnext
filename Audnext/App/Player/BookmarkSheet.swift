@@ -337,6 +337,7 @@ struct PendingNoteRow: View {
     VStack(alignment: .leading, spacing: 7) {
       Label(note.title + " · " + ListeningTime.clock(note.point.bookMs), systemImage: "bookmark")
         .font(.caption.bold()).foregroundStyle(Color.forest)
+      if let chapter = note.chapter, chapter != note.text { Text(chapter).font(.caption).foregroundStyle(Color.muted) }
       Text(note.text).textSelection(.enabled)
       if let book, book.id == note.item, reader.rules.webPlayback, book.canPlay,
         book.timeline?.contains(note.point) == true
