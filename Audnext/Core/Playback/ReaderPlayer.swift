@@ -98,6 +98,8 @@ final class ReaderPlayer {
   @ObservationIgnored var hasRecorded = false
   @ObservationIgnored var opening = false
   @ObservationIgnored var pausedSeek: Position?
+  @ObservationIgnored var releasedRevision: Int64?
+  @ObservationIgnored var pausedRefresh = ReaderID()
   @ObservationIgnored var completionProbe: Task<Void, Never>?
   @ObservationIgnored var completionRevision: Int64?
   @ObservationIgnored var pausedSince: ContinuousClock.Instant?
@@ -241,6 +243,7 @@ final class ReaderPlayer {
     resumeAtChapter = false
     resumeChoice = nil
     pausedSeek = nil
+    releasedRevision = nil
     pausedSince = nil
     current = entry
     if let settings { speed = settings.customSpeed(for: entry.itemId) ?? settings.speed }
@@ -456,6 +459,12 @@ final class ReaderPlayer {
       waitForNetwork()
       return
     }
+    // Before a session exists, the displayed zero is a placeholder. Retrying
+    // that request must still ask the site for the reader's saved position.
+    if hasSession, let timeline, positionMs < range.upperBound {
+      settle()
+      pausedSeek = timeline.position(at: min(positionMs, range.upperBound - 1))
+    }
     let old = retire()
     state = .failed(ReaderError.message(error))
     wantsPlayback = false
@@ -489,14 +498,18 @@ final class ReaderPlayer {
   }
 
   func releasePausedSession() {
-    guard !wantsPlayback, activeLease != nil else { return }
+    guard !wantsPlayback, let lease = activeLease else { return }
+    releasedRevision = progress.branches[lease.branchId]?.base ?? lease.initialBaseRevision
+    if resumeAtChapter || (!hasRecorded && current?.position != nil), positionMs < range.upperBound {
+      pausedSeek = timeline?.position(at: positionMs)
+    }
     let old = retire()
     output.stop()
     replace(releasing: old) { _ in }
   }
 
   func resume() {
-    guard let current, !wantsPlayback else { return }
+    guard let current, !wantsPlayback, resumeChoice == nil else { return }
     releaseTimer?.cancel()
     interruptionResume = false
     let shouldRewind = pausedSince.map { $0.duration(to: .now) >= .seconds(30) } ?? false
@@ -515,14 +528,14 @@ final class ReaderPlayer {
       }
       if let pausedSeek {
         play(current.resuming(pausedSeek), then: queue, precededBy: preceding)
+      } else if case .failed = state {
+        play(current, then: queue, precededBy: preceding)
       } else if timeline != nil, positionMs >= range.upperBound, !queue.isEmpty {
         wantsPlayback = true
         advanceQueue()
       } else if current.selection != nil, let timeline, positionMs < range.upperBound {
         let start = shouldRewind ? rewindStart(positionMs) : positionMs
         play(current.resuming(timeline.position(at: start)), then: queue, precededBy: preceding)
-      } else if case .failed = state, let timeline, positionMs < range.upperBound {
-        play(current.resuming(timeline.position(at: positionMs)), then: queue, precededBy: preceding)
       } else {
         play(
           PlayRequest(
@@ -539,6 +552,7 @@ final class ReaderPlayer {
       return
     }
     guard localPlaybackAuthorized() else { return }
+    pausedSeek = nil
     wantsPlayback = true
     playEventNeeded = true
     let boundary = resumeAtChapter
@@ -742,12 +756,12 @@ final class ReaderPlayer {
     pausedSince = nil
     resumeAtChapter = false
     let target = max(range.lowerBound, min(ms, range.upperBound - 1))
+    if !wantsPlayback && state == .paused { pausedSeek = timeline.position(at: target) }
     if let loop, !(loop.start..<loop.end).contains(target) { self.loop = nil }
     if case .chapter(let end) = sleep, target >= end { cancelSleep() }
     guard hasSession else {
       if !wantsPlayback && !opening && state == .paused {
         positionMs = target
-        pausedSeek = timeline.position(at: target)
         saveQueue()
       } else {
         play(current.resuming(timeline.position(at: target)), then: queue, precededBy: preceding)

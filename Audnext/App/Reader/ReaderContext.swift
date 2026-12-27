@@ -227,6 +227,7 @@ final class ReaderContext {
     async let inbox: Void = refreshUnread()
     async let libraries: Void = library.reloadLibraries()
     async let cleanup: Void? = try? sessions.recover()
+    async let paused: Void = player.refreshPausedPosition()
     do {
       let value = try await account
       guard active else { return }
@@ -259,6 +260,7 @@ final class ReaderContext {
     await libraries
     await inbox
     _ = await cleanup
+    await paused
     await overview
   }
 

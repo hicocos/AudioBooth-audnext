@@ -126,6 +126,7 @@ struct SyncScreen: View {
       await reader.progress.flush(branch.id, immediate: true)
     }
     do { try await reader.sessions.recover() } catch { problem = ReaderError.message(error) }
+    await reader.player.refreshPausedPosition()
     await load(false)
     working = false
   }

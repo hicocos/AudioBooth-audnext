@@ -20,7 +20,10 @@ private struct PlaybackRig {
     }
   }
 
-  init() throws {
+  init(
+    progressRead: (@Sendable (Edition) async throws -> ReadingProgress)? = nil,
+    firstOpenDenied: Bool = false
+  ) throws {
     let book = Edition()
     let chapterList = """
       "chapters":[
@@ -31,14 +34,18 @@ private struct PlaybackRig {
     @Sendable func withChapters(_ data: Data) -> Data {
       Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: #""chapters":[]"#, with: chapterList).utf8)
     }
-    let stub = Stub { request, _ in
+    let stub = Stub { request, count in
       let path = request.url?.path ?? ""
       if path.hasSuffix("/\(book.item)") { return Response(200, data: withChapters(book.detail)) }
       if path.hasSuffix("/skip-settings") { return Response(404) }
+      if path.hasSuffix("/progress"), let progressRead {
+        return Response(200, data: try Wire.encode(await progressRead(book)))
+      }
       if path.hasSuffix("/sessions") {
+        if firstOpenDenied && count == 1 { return Response(429) }
         struct Creation: Decodable { let startPosition: Position? }
         let start: Creation = try Wire.decode(from: #require(request.httpBody))
-        let ms = start.startPosition?.bookMs ?? 0
+        let ms = start.startPosition?.bookMs ?? (firstOpenDenied ? 62_000 : 0)
         return Response(201, data: withChapters(book.playback(at: ms, start: ms)))
       }
       if path.hasSuffix("/playback") {
@@ -446,5 +453,72 @@ private struct PlaybackRig {
   await player.operation?.value
   #expect(player.state == .idle)
   #expect(player.progress.pendingFinishes == (scenario == "whole" ? 1 : 0))
+  await player.shutDown()
+}
+
+@Test(arguments: [false, true]) @MainActor func openingRetryKeepsSitePositionOrExactBookmark(
+  explicit: Bool
+) async throws {
+  let rig = try PlaybackRig(firstOpenDenied: true)
+  defer { rig.clean() }
+  let player = rig.player
+  player.play(explicit ? rig.whole.resuming(rig.layout.position(at: 14_200)) : rig.whole)
+  await player.operation?.value
+  guard case .failed = player.state else {
+    Issue.record("Expected the first reservation to be rejected")
+    return
+  }
+  player.resume()
+  await player.operation?.value
+  #expect(player.state == .playing)
+  #expect(player.positionMs == (explicit ? 14_200 : 62_000))
+  await player.shutDown()
+}
+
+@Test(arguments: ["newer", "otherVersion", "oldRevision", "whileSeeking", "unsent", "explicit", "timer"])
+@MainActor func pausedDisplayRefreshValidatesBothSidesOfTheRequest(scenario: String) async throws {
+  let started = AsyncStream<Void>.makeStream()
+  let release = AsyncStream<Void>.makeStream()
+  let rig = try PlaybackRig(progressRead: { edition in
+    started.continuation.yield()
+    if scenario == "whileSeeking" { for await _ in release.stream { break } }
+    let resource = scenario == "otherVersion" ? Edition() : edition
+    let point: Position = try Wire.decode(from: Data(resource.point(66_125).utf8))
+    return ReadingProgress(itemId: edition.item, revision: scenario == "oldRevision" ? 6 : 18, position: point)
+  })
+  defer { rig.clean() }
+  let player = rig.player
+  player.play(rig.whole)
+  await player.operation?.value
+  rig.output.tick(1_500)
+  if scenario == "unsent" { player.progress.connected = false }
+  player.pause()
+  if scenario == "explicit" { player.seek(22_200) }
+  if scenario == "timer" { player.setSleep(chapters: 1) }
+  player.releasePausedSession()
+  await player.operation?.value
+  await player.progress.flush(rig.edition.branch)
+  player.progress.connected = true
+  let task = Task {
+    defer { started.continuation.finish() }
+    await player.refreshPausedPosition()
+  }
+  if scenario == "whileSeeking" {
+    for await _ in started.stream { break }
+    player.seek(1_500)
+    release.continuation.yield()
+  }
+  await task.value
+  let read = await rig.requests.count("/api/v1/items/\(rig.edition.item)/progress")
+  #expect(read == (["unsent", "explicit", "timer"].contains(scenario) ? 0 : 1))
+  #expect(player.state == .paused && !player.hasSession && !player.wantsPlayback)
+  let expected: Int64 = scenario == "newer" ? 66_125 : (scenario == "explicit" ? 22_200 : 1_500)
+  #expect(player.positionMs == expected && player.clockMs == expected)
+  if scenario == "newer" { #expect(player.chapter?.title == "三") }
+  if scenario == "explicit" {
+    player.resume()
+    await player.operation?.value
+    #expect(player.positionMs == 22_200 && player.state == .playing)
+  }
   await player.shutDown()
 }

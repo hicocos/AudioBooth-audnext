@@ -1,6 +1,39 @@
 import Foundation
 
 extension ReaderPlayer {
+  /// A long pause releases the playback slot. Refresh the inactive display
+  /// without opening a new session or writing an event. A seek or a later
+  /// response always wins over this read, including a seek to the same point.
+  func refreshPausedPosition() async {
+    guard let entry = current, entry.position == nil, entry.selection == nil, entry.download == nil,
+      let layout = timeline, let minimum = releasedRevision, positionMs < layout.durationMs
+    else { return }
+    let previous = positionMs
+    let operation = generation
+    let previousSave = progress.lastSaved
+    func eligible() -> Bool {
+      state == .paused && !hasSession && !opening && !wantsPlayback && !interruptionResume
+        && !waitingForConnection && !resumeAtChapter && sleep == nil && pausedSeek == nil
+        && generation == operation && current == entry && positionMs == previous
+        && timeline?.mediaVersionId == layout.mediaVersionId && progress.lastSaved == previousSave
+        && networkAvailable && progress.connected && !Task.isCancelled
+        && !progress.branches.values.contains {
+          $0.lease.itemId == entry.itemId && ($0.pending || progress.unsaved.contains($0.id))
+        }
+    }
+    guard eligible() else { return }
+    let token = ReaderID()
+    pausedRefresh = token
+    guard let remote = try? await api.progress(entry.itemId), pausedRefresh == token, eligible(),
+      remote.revision >= minimum, let point = remote.position, layout.contains(point)
+    else { return }
+    releasedRevision = remote.revision
+    if previous != point.bookMs {
+      positionMs = point.bookMs
+      notice = "已同步其他设备的续听位置 · \(ListeningTime.clock(point.bookMs))"
+    }
+  }
+
   func watchCompletion(_ item: ReaderID, cached: Int64? = nil) {
     guard settings?.markCompleted == true, current?.selection == nil else { return }
     // An unknown baseline can only update revision zero, never undo an
