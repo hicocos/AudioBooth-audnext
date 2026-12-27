@@ -136,3 +136,51 @@ import Testing
   let drafts = try await query("起航", drafts: true).results(notes, pending: [unfinished])
   #expect(drafts.notes.isEmpty && drafts.pending == [unfinished])
 }
+
+@Test func recentHistoryHidesOnlyOneConfirmedRevision() async throws {
+  let book = Edition()
+  let timeline: Timeline = try Wire.decode(from: Data(book.layout.utf8))
+  let stub = Stub { request, _ in
+    #expect(request.httpMethod == "DELETE")
+    #expect(request.url?.path == "/api/v1/me/recent/\(book.item)" && request.httpBody == nil)
+    #expect(request.value(forHTTPHeaderField: "Origin") == Fixture.origin.value)
+    let query = URLComponents(url: try #require(request.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+    #expect(Set(query.map { "\($0.name)=\($0.value ?? "")" }) == ["shelf=in_progress", "revision=44"])
+    return Response(204)
+  }
+  let api = try Fixture.client(stub)
+  for revision: Int64 in [-1, 44] {
+    let value = ContinuingBook(
+      itemId: book.item,
+      title: "海岸",
+      position: timeline.position(at: 3_000),
+      revision: revision,
+      preview: nil
+    )
+    if revision < 0 {
+      await #expect(throws: ReaderError.invalidResponse) { try await api.hideRecent(value) }
+    } else {
+      try await api.hideRecent(value)
+    }
+  }
+  #expect(await stub.all().count == 1)
+  let now = Date()
+  let before = DayReading(
+    item: book.item,
+    title: "海岸",
+    cover: nil,
+    position: timeline.position(at: 1_510),
+    chapter: "起点",
+    heard: 500,
+    date: now
+  )
+  var after = before
+  after.date = now.addingTimeInterval(86_400)
+  after.position = timeline.position(at: 65_900)
+  after.chapter = "下集"
+  let days = ["2026-11-01": [before], "2026-11-02": [after]]
+  let visible = try await ListeningJournal.latest(days, query: "下集")
+  #expect(visible.count == 1 && visible.first?.position == after.position)
+  #expect(try await ListeningJournal.latest(days, query: "起点").isEmpty)
+  #expect(try await ListeningJournal.latest(days, query: "").count == 1)
+}

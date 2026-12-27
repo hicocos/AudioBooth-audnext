@@ -48,6 +48,14 @@ extension ReaderAPI {
     return try await page("me/continue", query: query, cursor: cursor)
   }
 
+  func hideRecent(_ entry: ContinuingBook) async throws {
+    guard !entry.id.isEmpty, (0...9_007_199_254_740_991).contains(entry.revision) else {
+      throw ReaderError.invalidResponse
+    }
+    let query = ["shelf": "in_progress", "revision": String(entry.revision)]
+    try await perform(Request(.delete, "me/recent/\(entry.id)", query: query, status: 204))
+  }
+
   func books(
     _ filter: CatalogFilter,
     cursor: String? = nil,

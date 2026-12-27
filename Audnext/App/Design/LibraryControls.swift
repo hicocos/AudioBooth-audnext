@@ -87,6 +87,8 @@ struct PageFooter<Item: Decodable & Identifiable & Sendable>: View {
 
 struct ContinuingRow: View {
   @Environment(ReaderContext.self) private var reader
+  @State private var removing: ContinuingBook?
+  @State private var busy = false
   let book: ContinuingBook
 
   var body: some View {
@@ -100,6 +102,32 @@ struct ContinuingRow: View {
       duration: book.preview?.durationMs,
       playable: playable
     )
+    .contextMenu {
+      if reader.online {
+        Button("从最近在听移除", systemImage: "eye.slash") { removing = book }.disabled(busy)
+      }
+    }
+    .confirmationDialog(
+      "从最近在听移除？",
+      isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+      titleVisibility: .visible,
+      presenting: removing
+    ) { entry in
+      Button("移除", role: .destructive) { Task { await remove(entry) } }
+    } message: { entry in
+      Text("只从账号的最近在听列表移除《\(entry.title)》。续听位置、书签、统计和本机记录都会保留。")
+    }
+  }
+
+  private func remove(_ entry: ContinuingBook) async {
+    guard !busy, reader.active, reader.online else { return }
+    busy = true
+    defer { busy = false }
+    do {
+      try await reader.api.hideRecent(entry)
+      reader.message = "已从最近在听移除。"
+    } catch { reader.message = ReaderError.message(error) }
+    if reader.active { await reader.library.reloadHome(force: true) }
   }
 }
 

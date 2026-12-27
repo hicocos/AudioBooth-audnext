@@ -21,7 +21,7 @@ struct ProfileScreen: View {
         VStack(spacing: 0) {
           row("本机下载", icon: "arrow.down.circle", route: .downloads, value: "\(reader.downloads.books.count) 本")
           Divider()
-          row("收听历史", icon: "clock.arrow.circlepath", route: .localHistory)
+          row("收听历史", icon: "clock.arrow.circlepath", route: .history)
           Divider()
           row("我的书签", icon: "bookmark", route: .marks)
           Divider()

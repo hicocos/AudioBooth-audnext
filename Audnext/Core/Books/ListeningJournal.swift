@@ -22,7 +22,10 @@ struct IndexedNote: Codable, Identifiable, Sendable {
 @MainActor @Observable
 final class ListeningJournal {
   private let files: DeviceFiles
-  private(set) var days: [String: [DayReading]] = [:]
+  private(set) var historyRevision = 0
+  private(set) var days: [String: [DayReading]] = [:] {
+    didSet { historyRevision &+= 1 }
+  }
   private(set) var notesRevision = 0
   private(set) var notes: [ReaderID: [IndexedNote]] = [:] {
     didSet { notesRevision &+= 1 }
@@ -65,6 +68,23 @@ final class ListeningJournal {
   func loadToday(_ date: Date = Date()) {
     let key = Self.key(date)
     if days[key] == nil && !removedDays.contains(key) { days[key] = entries(key) }
+  }
+
+  /// The local history tab shows the most recent position per edition.
+  /// Daily listening totals stay in the calendar and are not rewritten.
+  nonisolated static func latest(_ days: [String: [DayReading]], query: String) async throws -> [DayReading] {
+    let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    var entries: [ReaderID: DayReading] = [:]
+    for rows in days.values {
+      try Task.checkCancellation()
+      for row in rows where row.heard > 0 {
+        if let prior = entries[row.id], prior.date >= row.date { continue }
+        entries[row.id] = row
+      }
+    }
+    return entries.values.filter {
+      text.isEmpty || $0.title.localizedStandardContains(text) || $0.chapter?.localizedStandardContains(text) == true
+    }.sorted { $0.date > $1.date }
   }
 
   /// Only finalized listening intervals contribute time. A seek can update
