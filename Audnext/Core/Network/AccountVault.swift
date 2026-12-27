@@ -165,6 +165,21 @@ struct AccountVault: Sendable {
     }
   }
 
+  /// A successful password reset invalidates all of this account's
+  /// sessions on the server. Keep registrations and offline data.
+  func passwordReset(at origin: Origin, username: String) throws {
+    try Self.lock.withLock {
+      var ledger = try read()
+      let stale = ledger.profiles.filter { $0.site == origin.value && $0.username.utf8.elementsEqual(username.utf8) }
+      guard !stale.isEmpty else { return }
+      for profile in stale {
+        if ledger.selected == profile.id { ledger.selected = nil }
+        ledger.sessions[profile.id] = nil
+      }
+      try write(ledger)
+    }
+  }
+
   func leave(_ id: String, retainLogin: Bool = false, removeProfile: Bool = false) throws {
     try Self.lock.withLock {
       var ledger = try read()

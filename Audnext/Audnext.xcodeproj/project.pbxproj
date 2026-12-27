@@ -79,6 +79,7 @@
 		7E5083BCA9E83E4D704D0848 /* BookmarkIndexScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5EF22F855F3AFA199802028 /* BookmarkIndexScreen.swift */; };
 		7F97A6101070EFFE0D72889977C00B39 /* Downloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9656F3FAC5801F09C6A9A4C3CDE7F6F /* Downloads.swift */; };
 		8241ADB3D4E56E775920A098 /* AvatarAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5D56399AA3DED1E632D20DD /* AvatarAPI.swift */; };
+		84DB853FDFB2299EF921A37D /* Renewal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0857E1F3DA1377F2C4B6E1FB /* Renewal.swift */; };
 		869B6280C45C41D10A481F5A /* ManualSeek.swift in Sources */ = {isa = PBXBuildFile; fileRef = 830DEE2D1F029ED896DA0935 /* ManualSeek.swift */; };
 		8923E0C1D96A0EE6D8BCBCE760E3D6D3 /* PlayerControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5DED329695A411ABC9FAE501D4A242E /* PlayerControls.swift */; };
 		893BCC060FF74F789FCB7018C97EFE98 /* ChapterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80E89A8490B5DE580DDF66BFA8022678 /* ChapterSheet.swift */; };
@@ -91,6 +92,8 @@
 		99BBDB11D2ADBF0176030526 /* RepeatPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B168E5393C22FA08BDB159D /* RepeatPanel.swift */; };
 		9AD6F054EA95BDB3EA9BF9E0 /* EffectsPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A53740D4D8CCAA916352F5B /* EffectsPanel.swift */; };
 		9E5173E7BF19912214110A8E /* AccountSecurityScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37AD6E998006A8FB7E6A3718 /* AccountSecurityScreen.swift */; };
+		9FA7E7FB08B1FE5AE545250F /* RenewalScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0069DC4F909AFECAAD327B2D /* RenewalScreen.swift */; };
+		A078F0BB670991311637FCA8 /* PasswordRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6741DA605E258AF14A4630B0 /* PasswordRecovery.swift */; };
 		A089CD680D5660623919A3EDC9481878 /* ReaderLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DCCFA0E8C6B53CCE643A3060E51763C /* ReaderLibrary.swift */; };
 		A0BAAE7EA4112DB0C37706017DB7B973 /* BookmarkOutbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F32AF3FE497D5A620A07C42C5A9DA76 /* BookmarkOutbox.swift */; };
 		A43DD0D8B3C528FBEB25FE66431BE108 /* LocalPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7FC86FE8E009442E53ACC74C609A8E3 /* LocalPlayback.swift */; };
@@ -125,6 +128,7 @@
 		DFA79600518D258056D48FE6 /* RestoringScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8572DFC5C3802A6E4429EBF5 /* RestoringScreen.swift */; };
 		E08EB956A3281263F6A50CCD /* LibraryCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0B57A4ADF5AAAA35892DD3B /* LibraryCache.swift */; };
 		E14E72388F40CE82B3F03EA7 /* ListeningJournalScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 992BEB5F8BC9900A6EADB46B /* ListeningJournalScreen.swift */; };
+		E256C2AF936009C8AFA559B1 /* PasswordRecoveryScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34E2237E7E8CF272FFE9B5B2 /* PasswordRecoveryScreen.swift */; };
 		E25A88DEA92C4553C53C35814DD6C4B8 /* MiniPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D0F39018A01B0999405532640E31CC /* MiniPlayer.swift */; };
 		E5EF846275B934F04A9A9D68 /* RegistrationScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE1104B943E12B753CF8BE4A /* RegistrationScreen.swift */; };
 		E778CBFD7605CDB16BACE85C /* SleepPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6402FC418D14034688629857 /* SleepPanel.swift */; };
@@ -134,6 +138,7 @@
 		EC69F19D077DDD70C79676056B2F0C97 /* SignInScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C064132F754078F814BD4F69538D8E9 /* SignInScreen.swift */; };
 		ED41D35B18ACBD5DB61D2B66 /* TelegramReminders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81608C4C861910F88EAA1A87 /* TelegramReminders.swift */; };
 		EDE435BC5B57F5F1B25A9F53EFD049B9 /* OfflineBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25ADC0F91E1F4E0CE6A50935D0A6498E /* OfflineBook.swift */; };
+		EE24B7A8F69ADBAEE7B9A9EA /* MembershipOffers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A22C111990B38AFA61745CEC /* MembershipOffers.swift */; };
 		EFBA6EF5746617B40CCB28FE /* EmailScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16631CFB3D3F3414CF0CC0AD /* EmailScreen.swift */; };
 		F025E1D314686FA62D22792B /* NetworkState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84A1EE83AE316D0BDB224BF0 /* NetworkState.swift */; };
 		F129482564E36213CE40671F /* ConnectionCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30D77236C07A6C0648E34F8D /* ConnectionCheck.swift */; };
@@ -152,9 +157,11 @@
 
 /* Begin PBXFileReference section */
 		0034E0861C7CCE8FAD25741A225C0660 /* AudnextApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudnextApp.swift; sourceTree = "<group>"; };
+		0069DC4F909AFECAAD327B2D /* RenewalScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RenewalScreen.swift; sourceTree = "<group>"; };
 		016B2761E9375221CDCB5168A69B7CC3 /* BookArtwork.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BookArtwork.swift; sourceTree = "<group>"; };
 		0687F2E151ABD5096A684C648A1DAE99 /* PageStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PageStore.swift; sourceTree = "<group>"; };
 		077B45AB2AE44473C4F90FC3 /* CollectionAlbumPicker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CollectionAlbumPicker.swift; sourceTree = "<group>"; };
+		0857E1F3DA1377F2C4B6E1FB /* Renewal.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Renewal.swift; sourceTree = "<group>"; };
 		08D53D5F19394B41324FCC23 /* UpdateScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UpdateScreen.swift; sourceTree = "<group>"; };
 		092948D52E518635C597F0533A84B095 /* BookmarkSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BookmarkSheet.swift; sourceTree = "<group>"; };
 		0B5BD248A96CC39654201DC52DBBFD8D /* SkipEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SkipEditor.swift; sourceTree = "<group>"; };
@@ -181,6 +188,7 @@
 		30D77236C07A6C0648E34F8D /* ConnectionCheck.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConnectionCheck.swift; sourceTree = "<group>"; };
 		31A31978D18EA03060C605EDA58AF50E /* Transport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Transport.swift; sourceTree = "<group>"; };
 		336705BC89B6C7359F926681 /* LocalNetwork.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocalNetwork.swift; sourceTree = "<group>"; };
+		34E2237E7E8CF272FFE9B5B2 /* PasswordRecoveryScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PasswordRecoveryScreen.swift; sourceTree = "<group>"; };
 		3574F68CA75A3891DAF1802966C74472 /* DeviceFiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceFiles.swift; sourceTree = "<group>"; };
 		3584B64F7B2ECE205F699AB6 /* AccountSecurity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccountSecurity.swift; sourceTree = "<group>"; };
 		35F6994F5CA85A226AEAA4AA3CD78DFA /* Bookmarks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Bookmarks.swift; sourceTree = "<group>"; };
@@ -211,6 +219,7 @@
 		621CF4A4AF81FCBF2D8043C63647D346 /* ProgressBranch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProgressBranch.swift; sourceTree = "<group>"; };
 		6402FC418D14034688629857 /* SleepPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SleepPanel.swift; sourceTree = "<group>"; };
 		671226192E741D906D83D6758D01730D /* CatalogAPI.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CatalogAPI.swift; sourceTree = "<group>"; };
+		6741DA605E258AF14A4630B0 /* PasswordRecovery.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PasswordRecovery.swift; sourceTree = "<group>"; };
 		67F6F3120BB9E44DB03052EDB5D94A99 /* ReaderAPI.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReaderAPI.swift; sourceTree = "<group>"; };
 		6920D1538B7EBD4DE749277104663247 /* ReaderError.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReaderError.swift; sourceTree = "<group>"; };
 		6C3A20FD537C66FA4B4C0546326A1559 /* Local.xcconfig.example */ = {isa = PBXFileReference; includeInIndex = 1; path = Local.xcconfig.example; sourceTree = "<group>"; };
@@ -253,6 +262,7 @@
 		992BEB5F8BC9900A6EADB46B /* ListeningJournalScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ListeningJournalScreen.swift; sourceTree = "<group>"; };
 		9AB550EC886835BB3CC7049544134343 /* AudioFiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioFiles.swift; sourceTree = "<group>"; };
 		A2211BBA2004163290A8B25545D40725 /* CollectionsList.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CollectionsList.swift; sourceTree = "<group>"; };
+		A22C111990B38AFA61745CEC /* MembershipOffers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MembershipOffers.swift; sourceTree = "<group>"; };
 		A48281B35EBAF58C7A87359E /* ConnectionCheckScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConnectionCheckScreen.swift; sourceTree = "<group>"; };
 		A5DED329695A411ABC9FAE501D4A242E /* PlayerControls.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlayerControls.swift; sourceTree = "<group>"; };
 		A770BEB11D55709039C3C3958B58E0C2 /* PlayerMedia.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlayerMedia.swift; sourceTree = "<group>"; };
@@ -410,6 +420,7 @@
 				CDA2700B2E0AE390FEEF049E /* Membership.swift */,
 				734CF2AD517A0311D579EE1B /* BookmarkSearch.swift */,
 				81608C4C861910F88EAA1A87 /* TelegramReminders.swift */,
+				0857E1F3DA1377F2C4B6E1FB /* Renewal.swift */,
 			);
 			name = Books;
 			path = Books;
@@ -449,6 +460,7 @@
 				4BF4E0624199C1DEDC9A57BD /* MembershipScreen.swift */,
 				C1AB743414A7EA66AB9A83CC /* ReadingHistoryScreen.swift */,
 				E1E9157352BF1080FA1D2BCA /* TelegramReminderScreen.swift */,
+				A22C111990B38AFA61745CEC /* MembershipOffers.swift */,
 			);
 			name = Profile;
 			path = Profile;
@@ -464,6 +476,8 @@
 				BE1104B943E12B753CF8BE4A /* RegistrationScreen.swift */,
 				8572DFC5C3802A6E4429EBF5 /* RestoringScreen.swift */,
 				EB821D2B3419E299AD86A8E8 /* SiteCode.swift */,
+				34E2237E7E8CF272FFE9B5B2 /* PasswordRecoveryScreen.swift */,
+				0069DC4F909AFECAAD327B2D /* RenewalScreen.swift */,
 			);
 			name = Account;
 			path = Account;
@@ -635,6 +649,7 @@
 				72A72D95CFF516FC34C76B1C /* AppUpdates.swift */,
 				DC5E55BD361D1660DDDC2548 /* Registration.swift */,
 				30D77236C07A6C0648E34F8D /* ConnectionCheck.swift */,
+				6741DA605E258AF14A4630B0 /* PasswordRecovery.swift */,
 			);
 			name = Network;
 			path = Network;
@@ -850,6 +865,11 @@
 				ED41D35B18ACBD5DB61D2B66 /* TelegramReminders.swift in Sources */,
 				869B6280C45C41D10A481F5A /* ManualSeek.swift in Sources */,
 				D49FCF762385BACC1BF23DD1 /* DownloadSelection.swift in Sources */,
+				A078F0BB670991311637FCA8 /* PasswordRecovery.swift in Sources */,
+				84DB853FDFB2299EF921A37D /* Renewal.swift in Sources */,
+				E256C2AF936009C8AFA559B1 /* PasswordRecoveryScreen.swift in Sources */,
+				9FA7E7FB08B1FE5AE545250F /* RenewalScreen.swift in Sources */,
+				EE24B7A8F69ADBAEE7B9A9EA /* MembershipOffers.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

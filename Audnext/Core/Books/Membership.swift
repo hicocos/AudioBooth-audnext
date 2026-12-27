@@ -38,6 +38,7 @@ struct MembershipWallet: Decodable, Sendable {
     let kind: String
     let delta: Int64
     let balanceAfter: Int64
+    let membershipExpiresAt: Date?
     let days: Int?
     let createdAt: Date
     let reason: String?
@@ -99,13 +100,15 @@ struct MembershipWallet: Decodable, Sendable {
   }
 
   func price(days: Int) -> Int64? {
-    guard valid, enabled, membershipStatus != .permanent else { return nil }
+    guard valid, enabled, membershipStatus == .active || membershipStatus == .grace,
+      (1...3650).contains(days)
+    else { return nil }
     let discount: Int
     switch days {
     case 7: discount = rewards.weekDiscount
     case 30: discount = rewards.monthDiscount
     case 365: discount = rewards.yearDiscount
-    default: return nil
+    default: discount = 0
     }
     return (pointsPerDay * Int64(days) * Int64(100 - discount) + 99) / 100
   }
@@ -116,6 +119,18 @@ struct MembershipOrder: Codable, Sendable, Identifiable, Equatable {
   let days: Int
   let maxPoints: Int64
 
+  static func parseDays(_ text: String) -> Int? {
+    let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !value.isEmpty, value.utf8.count <= 24 else { return nil }
+    var number = 0
+    for character in value {
+      guard character.isNumber, let digit = character.wholeNumberValue, (0...9).contains(digit) else { return nil }
+      number = number * 10 + digit
+      guard number <= 3650 else { return nil }
+    }
+    return number > 0 ? number : nil
+  }
+
   init?(_ days: Int, wallet: MembershipWallet) {
     guard let cost = wallet.price(days: days), wallet.balance >= cost else { return nil }
     id = ReaderID()
@@ -124,7 +139,7 @@ struct MembershipOrder: Codable, Sendable, Identifiable, Equatable {
   }
 
   var valid: Bool {
-    !id.isEmpty && [7, 30, 365].contains(days) && (1...9_007_199_254_740_991).contains(maxPoints)
+    !id.isEmpty && (1...3650).contains(days) && (1...Int64(days) * 2_147_483_647).contains(maxPoints)
   }
 }
 

@@ -14,6 +14,10 @@ struct SignInScreen: View {
   @State private var challenge: LoginChallenge?
   @State private var confirmDevice = false
   @State private var registering = false
+  @State private var recovering = false
+  @State private var renewing = false
+  @State private var accountNotice: String?
+  @State private var noticeAccount: String?
   @State private var scanning = false
   @State private var created: String?
   @State private var newDevice = false
@@ -61,6 +65,7 @@ struct SignInScreen: View {
       if site == nil { address = selected; username = model.suggestedUser }
     }
     .onChange(of: username) {
+      if username != noticeAccount { accountNotice = nil }
       needsCode = false
       code = ""
       newDevice = false
@@ -85,6 +90,20 @@ struct SignInScreen: View {
           code = ""
           created = name
           focused = .password
+        }
+      }
+    }
+    .sheet(isPresented: $recovering) {
+      if let site {
+        PasswordRecoveryScreen(site: site, existing: username) { name in
+          accountUpdated(name, message: "密码已重设，请用新密码登录。")
+        }
+      }
+    }
+    .sheet(isPresented: $renewing) {
+      if let site {
+        RenewalScreen(site: site, username: username, password: password) { name, note in
+          accountUpdated(name, message: note + "请重新登录。")
         }
       }
     }
@@ -204,6 +223,10 @@ struct SignInScreen: View {
     if !rules.webPlayback {
       StatusLine("当前站点未开放同源播放。登录后可以浏览书库和管理收藏。")
     }
+    if let accountNotice {
+      Label(accountNotice, systemImage: "checkmark.circle")
+        .font(.subheadline).foregroundStyle(Color.forest)
+    }
     input("账号", icon: "person") {
       TextField("请输入用户名", text: $username)
         .textContentType(.username)
@@ -259,6 +282,15 @@ struct SignInScreen: View {
     }
     .buttonStyle(PrimaryButtonStyle())
     .disabled(username.isEmpty || password.isEmpty || needsCode && code.isEmpty)
+    HStack(spacing: 15) {
+      Button("找回密码") {
+        focused = nil; showPassword = false; password = ""; recovering = true
+      }.frame(minHeight: 44)
+      Spacer()
+      Button("账号续期") {
+        focused = nil; showPassword = false; renewing = true
+      }.frame(minHeight: 44)
+    }.font(.subheadline.weight(.medium))
     if rules.canRegister && !needsCode {
       Button("注册读者账号") {
         focused = nil; registering = true
@@ -266,7 +298,23 @@ struct SignInScreen: View {
     }
   }
 
+  private func accountUpdated(_ name: String, message: String) {
+    username = name
+    noticeAccount = name
+    accountNotice = message
+    password = ""
+    code = ""
+    needsCode = false
+    newDevice = false
+    created = nil
+    model.problem = nil
+    model.refreshProfiles()
+    focused = .password
+  }
+
   private func switchSite() {
+    accountNotice = nil
+    noticeAccount = nil
     created = nil
     rules = nil
     site = nil
@@ -313,6 +361,7 @@ struct SignInScreen: View {
     checking = true
     focused = nil
     showPassword = false
+    accountNotice = nil
     model.problem = nil
     defer { checking = false }
     do {

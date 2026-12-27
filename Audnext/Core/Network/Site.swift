@@ -34,13 +34,14 @@ struct SiteRules: Codable, Sendable {
 }
 
 enum VerificationScene: String, Sendable {
-  case login, avatar, join, checkin
+  case login, avatar, join, checkin, recover
   case registrationCode = "registration_code"
 }
 
 struct VerificationRules: Codable, Sendable {
   struct Scenes: Codable, Sendable {
     let login: Challenge?
+    var recover: Challenge? = nil
     var avatar: Challenge? = nil
     var checkin: Challenge? = nil
     var join: Challenge? = nil
@@ -49,6 +50,7 @@ struct VerificationRules: Codable, Sendable {
     subscript(_ scene: VerificationScene) -> Challenge? {
       switch scene {
       case .login: login
+      case .recover: recover
       case .avatar: avatar
       case .checkin: checkin
       case .join: join

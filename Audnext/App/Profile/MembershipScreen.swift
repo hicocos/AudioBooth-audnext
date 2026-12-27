@@ -4,6 +4,7 @@ struct MembershipScreen: View {
   @Environment(ReaderContext.self) private var reader
   @State private var wallet: MembershipWallet?
   @State private var busy = false
+  @State private var renewing = false
   @State private var problem: String?
   @State private var quote: MembershipOrder?
   @State private var pending: MembershipOrder?
@@ -23,7 +24,14 @@ struct MembershipScreen: View {
           }
         }
         if wallet.enabled, let progress = wallet.progress { rewards(wallet, progress) }
-        if wallet.enabled && pending == nil && wallet.membershipStatus != .permanent { offers(wallet) }
+        if wallet.membershipStatus != .permanent && pending == nil {
+          Section {
+            Button("兑换续期码", systemImage: "ticket") { renewing = true }
+          }
+          if wallet.price(days: 1) != nil {
+            MembershipOffers(wallet: wallet) { order in quote = order }
+          }
+        }
         if !wallet.items.isEmpty {
           Section("近期积分记录") {
             ForEach(wallet.items) { row in
@@ -62,7 +70,15 @@ struct MembershipScreen: View {
     ) { order in
       Button("确认续期 \(order.days) 天") { Task { await renew(order) } }
     } message: { order in
-      Text("将从当前账号扣除最多 \(order.maxPoints) 积分，延长 \(order.days) 天会员有效期。")
+      Text("将从「\(reader.library.account?.username ?? "当前账号")」扣除最多 \(order.maxPoints) 积分，延长 \(order.days) 天会员有效期。")
+    }
+    .sheet(isPresented: $renewing) {
+      RenewalScreen(site: reader.site, username: reader.library.account?.username ?? "当前读者", api: reader.api) {
+        _,
+        note in
+        reader.message = note
+        Task { await load() }
+      }
     }
     .sheet(item: $challenge) { value in
       VerificationSheet(challenge: value) { result in
@@ -116,24 +132,6 @@ struct MembershipScreen: View {
       Text("今日任务 · " + progress.day)
     } footer: {
       Text("按北京时间和已同步的收听时长计算。站点任务与本机每日目标分开统计。")
-    }
-  }
-
-  private func offers(_ value: MembershipWallet) -> some View {
-    Section {
-      ForEach([7, 30, 365], id: \.self) { days in
-        if let amount = value.price(days: days) {
-          Button {
-            quote = MembershipOrder(days, wallet: value)
-          } label: {
-            LabeledContent("续期 \(days) 天", value: "\(amount) 积分")
-          }.disabled(value.balance < amount)
-        }
-      }
-    } header: {
-      Text("积分续期")
-    } footer: {
-      Text("每天 \(value.pointsPerDay) 积分，以上价格已计入站点折扣。余额不足的选项无法选择。")
     }
   }
 

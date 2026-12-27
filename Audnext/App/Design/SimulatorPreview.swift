@@ -142,6 +142,8 @@ struct SimulatorPreview: View {
     case "membership": NavigationStack { MembershipScreen() }
     case "connection": NavigationStack { ConnectionCheckScreen(item: reader.library.home?.recentlyAdded.first?.id) }
     case "marks": NavigationStack { BookmarkIndexScreen() }
+    case "renewal": RenewalScreen(site: reader.site, username: "reader") { _, _ in }
+    case "recovery": PasswordRecoveryScreen(site: reader.site, existing: "reader") { _ in }
     case "downloads": NavigationStack { DownloadsScreen() }
     case "choose-download":
       if let book = reader.player.book, let timeline = book.timeline {

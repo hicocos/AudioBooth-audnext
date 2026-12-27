@@ -8,6 +8,7 @@ struct SecurityEvent: Decodable, Identifiable, Sendable {
 
   var label: String {
     switch action {
+    case "renewal_code_redeemed": "兑换续期码"
     case "signed_in": "登录成功"
     case "signed_out": "退出登录"
     case "password_changed": "修改密码"

@@ -3,7 +3,7 @@ import Testing
 
 @testable import AudnextCore
 
-private func sampleWallet(
+func sampleWallet(
   hearing: Int64 = 300_000,
   points: Int64 = 500,
   sale: Int = 5,
@@ -35,7 +35,14 @@ private func bill(_ order: MembershipOrder, delta: Int64 = -20) -> String {
   #expect(current.price(days: 7) == 20)
   #expect(current.price(days: 30) == 83)
   #expect(current.price(days: 365) == 986)
-  #expect(current.price(days: 366) == nil)
+  #expect(current.price(days: 366) == 1098)
+  #expect(current.price(days: 3650) == 10950)
+  #expect(current.price(days: 1) == 3)
+  #expect(current.price(days: 3651) == nil && current.price(days: 0) == nil)
+  #expect(MembershipOrder.parseDays(" ３６５０ ") == 3650)
+  #expect(MembershipOrder.parseDays("3.5") == nil && MembershipOrder.parseDays("-4") == nil)
+  #expect(MembershipOrder.parseDays("12天") == nil)
+  #expect(MembershipOrder.parseDays("10000000000000000000000") == nil)
   #expect(MembershipOrder(365, wallet: current) == nil)
   let forever: MembershipWallet = try Wire.decode(from: sampleWallet(status: "permanent"))
   #expect(forever.price(days: 7) == nil)
