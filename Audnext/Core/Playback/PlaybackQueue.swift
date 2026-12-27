@@ -9,11 +9,14 @@ struct SavedPlaybackQueue: Codable, Equatable, Sendable {
   let following: [PlayRequest]
   // Older on-device queues contain only the current and following items.
   let preceding: [PlayRequest]?
+  fileprivate var snapshotId: ReaderID?
+  fileprivate var count: Int { (preceding?.count ?? 0) + 1 + following.count }
 
   init(_ current: PlayRequest, following: [PlayRequest], cursor: Position?, preceding: [PlayRequest] = []) {
     let point: Position? = cursor.flatMap { position in
       guard let selection = current.selection, selection.version == position.mediaVersionId,
-        selection.track.id == position.trackId, position.trackMs >= 0, position.trackMs < selection.track.durationMs
+        selection.track.id == position.trackId, position.trackMs >= 0, position.trackMs < selection.track.durationMs,
+        position.bookMs >= position.trackMs, position.bookMs - position.trackMs == selection.track.offsetMs
       else { return nil }
       return position
     }
@@ -26,6 +29,33 @@ struct SavedPlaybackQueue: Codable, Equatable, Sendable {
     )
     self.preceding = preceding.isEmpty ? nil : preceding
     self.following = following
+  }
+
+  /// A large, unchanged sequence is immutable on disk. A new list gets
+  /// a new snapshot ID, so a crash between two writes cannot mix queues.
+  fileprivate struct Cursor: Codable {
+    static let file = "listening-cursor.json"
+    let snapshotId: ReaderID
+    let index: Int
+    let entry: PlayRequest
+  }
+
+  fileprivate func applying(_ cursor: Cursor) -> Self {
+    guard snapshotId == cursor.snapshotId, (0..<count).contains(cursor.index) else { return self }
+    let entries = (preceding ?? []) + [current.inSequence] + following
+    let selected = entries[cursor.index]
+    guard selected.id == cursor.entry.id, selected.selection == cursor.entry.selection,
+      cursor.entry.download == nil || cursor.entry.download == selected.download
+        || cursor.entry.download == selected.selection?.version
+    else { return self }
+    var restored = Self(
+      cursor.entry,
+      following: Array(entries.dropFirst(cursor.index + 1)),
+      cursor: cursor.entry.position,
+      preceding: Array(entries.prefix(cursor.index))
+    )
+    restored.snapshotId = snapshotId
+    return restored
   }
 }
 
@@ -65,7 +95,11 @@ extension ReaderPlayer {
         (saved.preceding ?? []).allSatisfy({ !$0.itemId.isEmpty && seen.insert($0.id).inserted }),
         saved.following.allSatisfy({ !$0.itemId.isEmpty && seen.insert($0.id).inserted })
       else { throw ReaderError.storage }
-      savedQueue = saved
+      if saved.snapshotId != nil, let cursor: SavedPlaybackQueue.Cursor = try? files.load(SavedPlaybackQueue.Cursor.file) {
+        savedQueue = saved.applying(cursor)
+      } else {
+        savedQueue = saved
+      }
     } catch {
       notice = "上次的连播记录无法读取，仍可从书架继续播放。"
     }
@@ -93,10 +127,22 @@ extension ReaderPlayer {
   }
 
   private func persist(_ saved: SavedPlaybackQueue) {
-    guard let files = queueFiles, savedQueue != saved else { return }
+    guard let files = queueFiles else { return }
+    var updated = saved
     do {
-      try files.save(saved, as: SavedPlaybackQueue.file)
-      savedQueue = saved
+      if let previous = savedQueue, previous.snapshotId == sequenceID, previous.count == saved.count {
+        let index = saved.preceding?.count ?? 0
+        guard previous.current != saved.current || index != (previous.preceding?.count ?? 0) else { return }
+        let cursor = SavedPlaybackQueue.Cursor(snapshotId: sequenceID, index: index, entry: saved.current)
+        try files.save(cursor, as: SavedPlaybackQueue.Cursor.file)
+        updated.snapshotId = sequenceID
+      } else {
+        guard savedQueue != saved else { return }
+        if saved.count >= 64 { updated.snapshotId = sequenceID }
+        try files.save(updated, as: SavedPlaybackQueue.file)
+        try? files.remove(SavedPlaybackQueue.Cursor.file)
+      }
+      savedQueue = updated
     } catch { notice = ReaderError.message(error) }
   }
 
@@ -124,6 +170,7 @@ extension ReaderPlayer {
 
   func forgetQueue() {
     savedQueue = nil
+    try? queueFiles?.remove(SavedPlaybackQueue.Cursor.file)
     do { try queueFiles?.remove(SavedPlaybackQueue.file) } catch { notice = ReaderError.message(error) }
   }
 }

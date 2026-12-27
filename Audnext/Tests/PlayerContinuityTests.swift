@@ -159,3 +159,42 @@ private struct PlaybackRig {
   #expect(rig.output.limit == 25_000)
   await player.shutDown()
 }
+
+@Test @MainActor func thousandEntryQueueStoresOnlyTheCursorAndRejectsStalePositions() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  let entries = rig.episodes
+  let rest = (3...1_000).map { PlayRequest(ReaderID(), title: "第 \($0) 本") }
+  let list = rig.files.folder.appendingPathComponent(SavedPlaybackQueue.file)
+  let point = rig.files.folder.appendingPathComponent("listening-cursor.json")
+  player.play(entries[0], then: [entries[1]] + rest)
+  await player.operation?.value
+  let initial = try Data(contentsOf: list)
+  for index in 1...12 { player.seek(1_110 * Int64(index)) }
+  player.next()
+  await player.operation?.value
+  rig.output.tick(17_123)
+  player.pause()
+  let cursor = try Data(contentsOf: point)
+  #expect(cursor.count < 1024 && initial.count > 64_000)
+  #expect(try Data(contentsOf: list) == initial)
+  let cold = ReaderPlayer(api: player.api, sessions: player.sessions, progress: player.progress, output: OutputStub())
+  cold.restoreQueue(from: rig.files)
+  #expect(cold.savedQueue?.current.position == rig.layout.position(at: 77_123))
+  #expect(cold.savedQueue?.preceding == [entries[0]] && cold.savedQueue?.following == rest)
+  player.play(entries[0], then: [entries[1]] + rest.reversed())
+  await player.operation?.value
+  #expect(try Data(contentsOf: list) != initial)
+  try cursor.write(to: point)
+  cold.restoreQueue(from: rig.files)
+  #expect(cold.savedQueue?.current.id == entries[0].id)
+  #expect(cold.savedQueue?.following.last == rest.first)
+  try Data("partial".utf8).write(to: point)
+  cold.restoreQueue(from: rig.files)
+  #expect(cold.savedQueue?.current.id == entries[0].id && cold.savedQueue?.following.count == 999)
+  player.stop()
+  await player.shutDown()
+  #expect(!FileManager.default.fileExists(atPath: point.path))
+  #expect(!FileManager.default.fileExists(atPath: list.path))
+}
