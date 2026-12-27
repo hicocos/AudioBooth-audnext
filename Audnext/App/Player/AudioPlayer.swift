@@ -112,7 +112,7 @@ final class AudioPlayer: AudioOutput {
     }
     currentId = nil
     effects?.reset()
-    pause()
+    halt()
     detachItem()
     item.cancelPendingSeeks()
     currentId = id
@@ -176,7 +176,6 @@ final class AudioPlayer: AudioOutput {
     nextEffects = nil
     boosted = false
     reported = nil
-    reportProcessing()
     startMs = 0
     preparing = true
     positioning = false
@@ -238,8 +237,10 @@ final class AudioPlayer: AudioOutput {
     }
     activation?.cancel()
     activation = Task { [weak self, mixing] in
+      guard !Task.isCancelled else { return }
       let active = await AudioSession.activate(mix: mixing)
       guard let self, !Task.isCancelled, id == currentId, wantsPlayback else { return }
+      activation = nil
       if !active {
         control?(.audioUnavailable)
         return
@@ -256,9 +257,21 @@ final class AudioPlayer: AudioOutput {
   }
 
   func pause() {
+    halt(releaseAudio: true)
+  }
+
+  // A user pause hands the audio session back to iOS (including for
+  // offline files). An in-place seek or track change keeps a live session.
+  private func halt(releaseAudio: Bool = false) {
+    let activating = activation != nil
     activation?.cancel()
+    activation = nil
     wantsPlayback = false
     player.pause()
+    if activating || (releaseAudio && sessionActive) {
+      sessionActive = false
+      AudioSession.deactivate()
+    }
   }
 
   func clear() {
@@ -270,7 +283,7 @@ final class AudioPlayer: AudioOutput {
     boosted = false
     reported = nil
     localFile = false
-    pause()
+    halt()
     preparing = false
     positioning = false
     upcoming = nil
@@ -346,6 +359,7 @@ private extension AudioPlayer {
       let issue: AudioFailure = status == 401 ? .credentials : Self.failure(item.error as NSError?)
       event?(id, .failed(issue))
     } else if item.status == .readyToPlay, preparing, !positioning {
+      reportProcessing()
       positioning = true
       guard startMs > 0 else {
         preparing = false

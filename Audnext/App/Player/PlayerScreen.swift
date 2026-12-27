@@ -83,7 +83,7 @@ struct PlayerScreen: View {
       case .sleep: SleepPanel()
       case .queue: PlaybackQueueSheet()
       case .chapters:
-        if let book = player.book { ChapterSheet(book: book, position: player.positionMs) }
+        if let book = player.book { ChapterSheet(book: book, position: 0) }
       case .bookmarks:
         if let book = player.book { BookmarkSheet(book: book, capture: captured) }
       case .history:
@@ -290,7 +290,7 @@ struct PlayerScreen: View {
             captured = timeline.position(at: player.positionMs)
             panel = .bookmarks
           } label: {
-            Label("在 \(ListeningTime.clock(player.positionMs)) 添加书签", systemImage: "plus")
+            Label("在 \(ListeningTime.clock(player.clockMs)) 添加书签", systemImage: "plus")
               .font(.caption.weight(.medium)).monospacedDigit()
               .padding(.vertical, 9).padding(.horizontal, 16)
               .background(Color.foam, in: Capsule())

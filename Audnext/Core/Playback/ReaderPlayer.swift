@@ -20,15 +20,26 @@ final class ReaderPlayer {
   var hasSession: Bool { activeLease != nil || offline != nil }
 
   var book: BookDetail?
-  var current: PlayRequest?
+  var current: PlayRequest? { didSet { updateClock(force: true) } }
   var queue: [PlayRequest] = [] {
     didSet { saveQueue() }
   }
   var savedQueue: SavedPlaybackQueue?
   @ObservationIgnored var queueFiles: DeviceFiles?
-  var state: PlayerState = .idle
+  var state: PlayerState = .idle {
+    didSet { if state != .playing && oldValue == .playing { updateClock(force: true) } }
+  }
   var resumeChoice: OfflineResumeChoice?
-  var positionMs: Int64 = 0
+  /// The scrubber, caption tracking and saved positions use the precise
+  /// media clock. Labels and directory rows observe slower, independent
+  /// values so a time callback does not rebuild the entire navigation tree.
+  var positionMs: Int64 = 0 {
+    didSet { updateClock(force: state != .playing || positionMs < oldValue) }
+  }
+  private(set) var clockMs: Int64 = 0
+  private(set) var chapter: Chapter?
+  private(set) var track: Track?
+  private(set) var nextPosition: Int64?
   var processing: ProcessingState = .inactive
   var speed: Double = 1
   var preference: PlaybackPreference = .automatic
@@ -38,7 +49,7 @@ final class ReaderPlayer {
   var sleep: SleepPlan? { didSet { if oldValue != sleep { updatePlaybackBoundary() } } }
   var loop: ListeningLoop? { didSet { if oldValue != loop { updatePlaybackBoundary() } } }
   var finishChapter = false
-  var resumeAtChapter = false
+  var resumeAtChapter = false { didSet { if resumeAtChapter != oldValue { updateClock(force: true) } } }
   var wantsPlayback = false
   var waitingForConnection = false
   var networkAvailable = true { didSet { if networkAvailable != oldValue { publish() } } }
@@ -46,7 +57,7 @@ final class ReaderPlayer {
   var switchOnDisconnect = true
   var notice: String?
   var mode: Playback.Mode?
-  var timeline: Timeline?
+  var timeline: Timeline? { didSet { updateClock(force: true) } }
   var activeLease: PlaybackLease?
   var interruptionResume = false
   var privateLockScreen = false { didSet { publish() } }
@@ -107,22 +118,27 @@ final class ReaderPlayer {
     }
     return positionMs
   }
-  var chapter: Chapter? { timeline?.chapter(at: displayedMs) }
-  var track: Track? { timeline?.track(at: displayedMs) }
   var durationMs: Int64 { timeline?.durationMs ?? 0 }
   var range: ClosedRange<Int64> {
-    if let track = current?.selection?.track, timeline != nil {
-      return track.offsetMs...(track.offsetMs + track.durationMs)
+    if let timeline, let selection = current?.selection, let track = try? selection.checked(in: timeline) {
+      return track.offsetMs...track.endMs
     }
     return 0...durationMs
   }
 
   var canNext: Bool { nextPosition != nil || !queue.isEmpty }
-  var nextPosition: Int64? {
-    guard current?.selection == nil, let next = timeline?.next(after: displayedMs), next < range.upperBound else {
-      return nil
+
+  private func updateClock(force: Bool) {
+    let time = displayedMs
+    let section = timeline?.chapter(at: time)
+    let audio = timeline?.track(at: time)
+    let next = current?.selection == nil ? timeline?.next(after: time) : nil
+    if force || positionMs / 1_000 != clockMs / 1_000 || section?.id != chapter?.id || audio?.id != track?.id {
+      if clockMs != positionMs { clockMs = positionMs }
     }
-    return next
+    if section != chapter { chapter = section }
+    if audio != track { track = audio }
+    if next != nextPosition { nextPosition = next }
   }
 
   func handle(_ command: SystemControl) {

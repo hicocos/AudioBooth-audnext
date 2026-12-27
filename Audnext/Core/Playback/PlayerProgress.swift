@@ -123,7 +123,7 @@ extension ReaderPlayer {
     guard let timeline, ms >= positionMs, wantsPlayback else { return }
     guard localPlaybackAuthorized() else { return }
     let previous = positionMs
-    let oldChapter = timeline.chapter(at: previous)
+    let oldChapter = chapter
     let target = min(range.upperBound, ms)
     if case .chapter(let end) = sleep, target >= end {
       positionMs = end

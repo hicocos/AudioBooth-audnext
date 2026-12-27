@@ -11,6 +11,7 @@ final class NowPlayingManager {
   private let covers: CoverStore
   private var handlers: [(MPRemoteCommand, Any)] = []
   private var current: PlayingInfo?
+  private var clock = NowPlayingClock()
   private var artwork: MPMediaItemArtwork?
   private var artworkTask: Task<Void, Never>?
   private var binding = ReaderID()
@@ -21,6 +22,7 @@ final class NowPlayingManager {
   func clear() {
     guard current != nil || !handlers.isEmpty else { return }
     current = nil
+    clock = NowPlayingClock()
     artworkTask?.cancel()
     artworkTask = nil
     artwork = nil
@@ -59,15 +61,20 @@ final class NowPlayingManager {
           guard let self, let image = try? await covers.image(cover, size: 480),
             !Task.isCancelled, current?.item == info.item, current?.cover == cover
           else { return }
-          artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+          // MediaPlayer may request this image on a non-main queue.
+          artwork = MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
           publish()
         }
       }
     }
     if changed || current?.favoriteTarget != info.favoriteTarget { bindFavorite(info.favoriteTarget) }
-    if info.favoriteTarget != nil { MPRemoteCommandCenter.shared().likeCommand.isActive = info.favorite }
+    if info.favoriteTarget != nil,
+      changed || current?.favoriteTarget != info.favoriteTarget || current?.favorite != info.favorite
+    {
+      MPRemoteCommandCenter.shared().likeCommand.isActive = info.favorite
+    }
     current = info
-    publish()
+    if clock.shouldUpdate(info) { publish() }
   }
 
   private func publish() {
@@ -139,7 +146,7 @@ final class NowPlayingManager {
     let token = binding
     let speed = center.changePlaybackRateCommand
     speed.isEnabled = true
-    speed.supportedPlaybackRates = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+    speed.supportedPlaybackRates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
     let rateHandler = speed.addTarget { @Sendable [weak self] event in
       guard let event = event as? MPChangePlaybackRateCommandEvent else { return .commandFailed }
       let rate = Double(event.playbackRate)

@@ -29,7 +29,7 @@ enum SystemControl: Sendable {
   case mediaServicesReset
 }
 
-struct PlayingInfo: Sendable {
+struct PlayingInfo: Sendable, Equatable {
   let item: ReaderID
   let sequenceID: ReaderID
   let selection: CollectionMember
@@ -38,7 +38,7 @@ struct PlayingInfo: Sendable {
   let chapter: String?
   let author: String
   let durationMs: Int64
-  let positionMs: Int64
+  var positionMs: Int64
   let speed: Double
   let seekStep: Int64
   let playing: Bool
@@ -47,6 +47,33 @@ struct PlayingInfo: Sendable {
   let favorite: Bool
   let queueIndex: Int
   let queueCount: Int
+}
+
+/// iOS advances elapsed playback time from its last anchor and rate.
+/// Republish immediately on a command, metadata change or clock drift.
+/// Periodic anchors bound drift without pushing artwork every second.
+struct NowPlayingClock {
+  private var last: PlayingInfo?
+  private var stamp: ContinuousClock.Instant = .now
+
+  mutating func shouldUpdate(_ info: PlayingInfo, at now: ContinuousClock.Instant = .now) -> Bool {
+    if var last {
+      let previous = last.positionMs
+      last.positionMs = info.positionMs
+      if last == info {
+        if !info.playing && previous == info.positionMs { return false }
+        let elapsed = stamp.duration(to: now).components
+        let milliseconds = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
+        let estimate = Double(previous) + milliseconds * info.speed
+        if info.playing, (0..<15_000).contains(milliseconds), abs(estimate - Double(info.positionMs)) < 500 {
+          return false
+        }
+      }
+    }
+    last = info
+    stamp = now
+    return true
+  }
 }
 
 /// Adapted from AudioBooth's AudioPlayer event boundary. The AVFoundation

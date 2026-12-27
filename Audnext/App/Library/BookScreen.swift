@@ -51,7 +51,12 @@ struct BookScreen: View {
               if let shared, shared.atMs != nil, !ignoredPosition {
                 sharedMoment(shared, book: book)
               }
-              controls(book)
+              AlbumControls(
+                book: book,
+                savedMs: savedMs,
+                local: localCopy?.id,
+                completed: completion?.completed == true
+              )
               if reader.online {
                 BookDownload(book: book)
               } else {
@@ -65,7 +70,7 @@ struct BookScreen: View {
               }
             }
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 8)
-            AlbumSections(book: book, position: currentMs, refresh: revision, selection: $tab, outer: proxy) {
+            AlbumSections(book: book, position: savedMs, refresh: revision, selection: $tab, outer: proxy) {
               sheet = .chapters
             }.id(book.mediaVersionId)
           } else if problem == nil {
@@ -172,6 +177,10 @@ struct BookScreen: View {
     if reader.player.book?.id == id, reader.player.timeline?.mediaVersionId == detail?.mediaVersionId {
       return reader.player.positionMs
     }
+    return savedMs
+  }
+
+  private var savedMs: Int64 {
     if let copy = localCopy, let saved = reader.downloads.positions[copy.id],
       copy.manifest.timeline.contains(saved.position)
     {
@@ -179,52 +188,6 @@ struct BookScreen: View {
     }
     if let position = progress?.position, detail?.timeline?.contains(position) == true { return position.bookMs }
     return 0
-  }
-
-  @ViewBuilder
-  private func controls(_ book: BookDetail) -> some View {
-    let favorite = reader.library.favorites[id] ?? book.favorite
-    let canPlay = book.canPlay && reader.rules.webPlayback
-    let resume = currentMs > 0 && currentMs < (book.durationMs ?? 0)
-    VStack(spacing: 12) {
-      HStack(spacing: 12) {
-        Button {
-          reader.play(PlayRequest(id, title: book.title, download: localCopy?.id))
-        } label: {
-          Label(resume ? "继续收听" : "开始收听", systemImage: "play.fill")
-        }
-        .buttonStyle(PrimaryButtonStyle()).disabled(!canPlay)
-        if reader.online {
-          Button {
-            Task {
-              do { try await reader.library.setFavorite(!favorite, item: id) } catch {
-                reader.message = ReaderError.message(error)
-              }
-            }
-          } label: {
-            VStack(spacing: 2) {
-              Image(systemName: favorite ? "books.vertical.fill" : "books.vertical")
-              Text(favorite ? "已收藏" : "收藏").font(.caption2)
-            }
-            .foregroundStyle(Color.forest)
-            .frame(width: 68, height: 52)
-            .background(Color.foam, in: RoundedRectangle(cornerRadius: 17))
-          }
-          .disabled(reader.library.changing.contains(CollectionMember(id)))
-          .accessibilityLabel(favorite ? "取消整书收藏" : "收藏整本书")
-        }
-      }
-      if !canPlay {
-        StatusLine(book.availability == "processing" ? "音频处理中，请稍后再试。" : "当前站点或账号未开放这本书的播放权限。")
-      } else if resume {
-        HStack {
-          ProgressView(value: ListeningTime.fraction(currentMs, of: book.durationMs))
-          Text("听到 \(ListeningTime.clock(currentMs))").font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
-        }
-      } else if completion?.completed == true {
-        Label("已听完", systemImage: "checkmark.circle").font(.caption).foregroundStyle(Color.forest)
-      }
-    }
   }
 
   private func load() async {
@@ -279,6 +242,63 @@ struct BookScreen: View {
     } catch {
       completion = try? await reader.api.completion(id)
       reader.message = ReaderError.message(error)
+    }
+  }
+}
+
+private struct AlbumControls: View {
+  @Environment(ReaderContext.self) private var reader
+  let book: BookDetail
+  let savedMs: Int64
+  let local: ReaderID?
+  let completed: Bool
+
+  var body: some View {
+    let id = book.id
+    let player = reader.player
+    let active = player.book?.id == id && player.timeline?.mediaVersionId == book.mediaVersionId
+    let currentMs = active ? player.clockMs : savedMs
+    let favorite = reader.library.favorites[id] ?? book.favorite
+    let canPlay = book.canPlay && reader.rules.webPlayback
+    let resume = currentMs > 0 && currentMs < (book.durationMs ?? 0)
+    VStack(spacing: 12) {
+      HStack(spacing: 12) {
+        Button {
+          reader.play(PlayRequest(id, title: book.title, download: local))
+        } label: {
+          Label(resume ? "继续收听" : "开始收听", systemImage: "play.fill")
+        }
+        .buttonStyle(PrimaryButtonStyle()).disabled(!canPlay)
+        if reader.online {
+          Button {
+            Task {
+              do { try await reader.library.setFavorite(!favorite, item: id) } catch {
+                reader.message = ReaderError.message(error)
+              }
+            }
+          } label: {
+            VStack(spacing: 2) {
+              Image(systemName: favorite ? "books.vertical.fill" : "books.vertical")
+              Text(favorite ? "已收藏" : "收藏").font(.caption2)
+            }
+            .foregroundStyle(Color.forest)
+            .frame(width: 68, height: 52)
+            .background(Color.foam, in: RoundedRectangle(cornerRadius: 17))
+          }
+          .disabled(reader.library.changing.contains(CollectionMember(id)))
+          .accessibilityLabel(favorite ? "取消整书收藏" : "收藏整本书")
+        }
+      }
+      if !canPlay {
+        StatusLine(book.availability == "processing" ? "音频处理中，请稍后再试。" : "当前站点或账号未开放这本书的播放权限。")
+      } else if resume {
+        HStack {
+          ProgressView(value: ListeningTime.fraction(currentMs, of: book.durationMs))
+          Text("听到 \(ListeningTime.clock(currentMs))").font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+        }
+      } else if completed {
+        Label("已听完", systemImage: "checkmark.circle").font(.caption).foregroundStyle(Color.forest)
+      }
     }
   }
 }

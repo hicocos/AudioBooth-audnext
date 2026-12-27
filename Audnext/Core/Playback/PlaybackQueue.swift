@@ -95,7 +95,9 @@ extension ReaderPlayer {
         (saved.preceding ?? []).allSatisfy({ !$0.itemId.isEmpty && seen.insert($0.id).inserted }),
         saved.following.allSatisfy({ !$0.itemId.isEmpty && seen.insert($0.id).inserted })
       else { throw ReaderError.storage }
-      if saved.snapshotId != nil, let cursor: SavedPlaybackQueue.Cursor = try? files.load(SavedPlaybackQueue.Cursor.file) {
+      if saved.snapshotId != nil,
+        let cursor: SavedPlaybackQueue.Cursor = try? files.load(SavedPlaybackQueue.Cursor.file)
+      {
         savedQueue = saved.applying(cursor)
       } else {
         savedQueue = saved

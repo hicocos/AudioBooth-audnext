@@ -56,8 +56,13 @@ struct MiniPlayer: View {
       .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 10)
       .background(.regularMaterial)
       .overlay(alignment: .top) {
-        ProgressView(value: ListeningTime.fraction(player.positionMs, of: player.durationMs))
-          .scaleEffect(x: 1, y: 0.55).accessibilityHidden(true)
+        ProgressView(
+          value: ListeningTime.fraction(
+            player.clockMs - player.range.lowerBound,
+            of: player.range.upperBound - player.range.lowerBound
+          )
+        )
+        .scaleEffect(x: 1, y: 0.55).accessibilityHidden(true)
       }
     }
   }

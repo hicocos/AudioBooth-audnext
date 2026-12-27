@@ -20,7 +20,7 @@ struct CaptionScreen: View {
     return CaptionScope(
       book: book.id,
       timeline: timeline,
-      singleAt: separate ? min(player.positionMs, player.range.upperBound - 1) : nil
+      singleAt: separate ? player.track?.offsetMs : nil
     )
   }
 
@@ -121,7 +121,7 @@ struct CaptionScreen: View {
   private var transport: some View {
     let player = reader.player
     return HStack {
-      Text(ListeningTime.clock(player.positionMs)).font(.subheadline.monospacedDigit())
+      Text(ListeningTime.clock(player.clockMs)).font(.subheadline.monospacedDigit())
       Spacer()
       SymbolButton("后退", "gobackward") { player.seek(player.positionMs - player.seekStep) }
       SymbolButton(player.wantsPlayback ? "暂停" : "播放", player.wantsPlayback ? "pause.fill" : "play.fill") {

@@ -57,8 +57,10 @@ private struct PlaybackRig {
     files = storage
     layout = try Wire.decode(from: withChapters(Data(book.layout.utf8)))
     player = try ReaderPlayer(
-      api: api, sessions: PlaybackSessions(api: api, files: storage),
-      progress: ProgressQueue(api: api, files: storage), output: output
+      api: api,
+      sessions: PlaybackSessions(api: api, files: storage),
+      progress: ProgressQueue(api: api, files: storage),
+      output: output
     )
     player.restoreQueue(from: storage)
   }
@@ -197,4 +199,42 @@ private struct PlaybackRig {
   await player.shutDown()
   #expect(!FileManager.default.fileExists(atPath: point.path))
   #expect(!FileManager.default.fileExists(atPath: list.path))
+}
+
+@Test @MainActor func systemTimeAdvancesWithoutReplacingUnchangedMetadata() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  player.play(rig.whole)
+  await player.operation?.value
+  player.setSpeed(1.5)
+  let now = ContinuousClock.now
+  var clock = NowPlayingClock()
+  var anchors = 0
+  for second in 0...14 {
+    rig.output.tick(Int64(second) * 1500)
+    let info = try #require(rig.output.info)
+    if clock.shouldUpdate(info, at: now.advanced(by: .seconds(second))) { anchors += 1 }
+  }
+  #expect(anchors == 1)
+  let later = now.advanced(by: .seconds(15))
+  func updated(after seconds: Int = 0) throws -> Bool {
+    let info = try #require(rig.output.info)
+    return clock.shouldUpdate(info, at: later.advanced(by: .seconds(seconds)))
+  }
+  rig.output.tick(22_500)
+  #expect(try updated())
+  rig.output.tick(22_562)
+  #expect(player.clockMs == 22_500 && player.positionMs == 22_562)
+  rig.output.tick(25_000)
+  #expect(player.chapter?.title == "二")
+  #expect(try updated())
+  player.pause()
+  #expect(try updated())
+  #expect(try !updated(after: 60))
+  player.seek(6_123)
+  #expect(try updated())
+  player.privateLockScreen = true
+  #expect(try updated())
+  await player.shutDown()
 }

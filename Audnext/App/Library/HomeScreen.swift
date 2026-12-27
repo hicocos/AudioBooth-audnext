@@ -153,7 +153,7 @@ private struct ResumeFeature: View {
   let book: HomeResume
 
   private var ms: Int64 {
-    book.isCurrent(reader.player) ? reader.player.positionMs : book.savedMs ?? 0
+    book.isCurrent(reader.player) ? reader.player.clockMs : book.savedMs ?? 0
   }
 
   var body: some View {

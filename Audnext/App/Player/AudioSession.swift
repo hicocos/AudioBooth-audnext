@@ -13,7 +13,12 @@ enum AudioSession {
       try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
       return
     }
-    try session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio, options: [])
+    do {
+      try session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio, options: [])
+    } catch {
+      // Some external routes cannot negotiate the long-form policy.
+      try session.setCategory(.playback, mode: .spokenAudio, options: [])
+    }
   }
 
   static func reset(mix: Bool) {
