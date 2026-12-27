@@ -113,10 +113,20 @@ struct PlayerScreen: View {
       }
       Spacer()
       HStack(spacing: 6) {
-        if player.state == .playing {
+        if player.state == .playing && player.sleep == nil {
           Image(systemName: "waveform").symbolEffect(.variableColor.iterative, options: .repeating, isActive: animate)
         }
-        Text(status).lineLimit(1)
+        if let plan = player.sleep {
+          Button {
+            panel = .sleep
+          } label: {
+            SleepLabel(plan: plan).lineLimit(1).minimumScaleFactor(0.78)
+              .padding(.horizontal, 12).frame(minHeight: 34)
+              .foregroundStyle(Color.forest).background(Color.foam, in: Capsule())
+          }
+        } else {
+          Text(status).lineLimit(1)
+        }
       }
       .font(.subheadline.weight(.semibold)).foregroundStyle(Color.muted)
       Spacer()

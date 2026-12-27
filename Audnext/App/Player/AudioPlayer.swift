@@ -212,6 +212,8 @@ final class AudioPlayer: AudioOutput {
     player.rate = quiet ? min(3.5, max(2, rate * 1.8)) : rate
   }
 
+  func setGain(_ gain: Float) { player.volume = max(0, min(1, gain)) }
+
   func mixWithOthers(_ enabled: Bool) {
     guard mixing != enabled else { return }
     mixing = enabled

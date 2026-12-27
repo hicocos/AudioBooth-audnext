@@ -18,7 +18,7 @@ struct AudnextApp: App {
           ReaderTabs()
             .environment(reader)
             .id(reader.api.identity.deviceKey)
-            .modifier(ReaderAppearance(settings: reader.settings))
+            .modifier(ReaderAppearance(settings: reader.settings, playerOpen: reader.tab == .player))
             .task {
               await reader.start()
               for await _ in reader.api.expiration {

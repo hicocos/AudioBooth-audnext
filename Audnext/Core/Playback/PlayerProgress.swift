@@ -33,6 +33,7 @@ extension ReaderPlayer {
   }
 
   func publish() {
+    updateSleepGain()
     guard let book, hasSession else { return }
     lastNowPlayingSecond = positionMs / 1000
     if supportsFavorites && networkAvailable, let timeline {
@@ -154,6 +155,7 @@ extension ReaderPlayer {
       self.loop = nil
     }
     positionMs = target
+    if sleep != nil { updateSleepGain() }
     save(meter?.sample(at: target) ?? [])
     if let stableAfter, target >= stableAfter {
       recoveryCount = 0

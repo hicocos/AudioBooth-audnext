@@ -101,6 +101,7 @@ extension EnvironmentValues {
 
 struct ReaderAppearance: ViewModifier {
   let settings: ReaderSettings
+  let playerOpen: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -111,7 +112,10 @@ struct ReaderAppearance: ViewModifier {
       .environment(\.readerMotion, !settings.reduceMotion && !reduceMotion)
       .tint(accent)
       .accentColor(accent)
-      .preferredColorScheme(settings.theme == "dark" ? .dark : settings.theme == "light" ? .light : nil)
+      .preferredColorScheme(
+        (playerOpen && settings.nightPlayer) || settings.theme == "dark"
+          ? .dark : settings.theme == "light" ? .light : nil
+      )
   }
 }
 

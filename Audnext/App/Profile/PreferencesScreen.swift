@@ -25,6 +25,7 @@ struct PreferencesScreen: View {
           Text("玻璃").tag(true)
         }
         Toggle("减弱动效", isOn: $settings.reduceMotion)
+        Toggle("夜间播放器", isOn: $settings.nightPlayer)
         Toggle("进度条显示整书时间", isOn: $settings.showBookTime)
         Toggle("锁屏隐藏书名与封面", isOn: $settings.privateLockScreen)
           .onChange(of: settings.privateLockScreen) { _, enabled in reader.player.privateLockScreen = enabled }
@@ -54,14 +55,22 @@ struct PreferencesScreen: View {
           )
         )
         .onChange(of: settings.mixAudio) { _, flag in reader.player.output.mixWithOthers(flag) }
-        Toggle("定时到点播完本章再停", isOn: $settings.finishChapter)
-          .onChange(of: settings.finishChapter) { _, flag in reader.player.finishChapter = flag }
+        Toggle("选集和书单自动连播", isOn: $settings.automaticNext)
         Picker("快进与后退", selection: $settings.step) {
           ForEach([5, 10, 15, 30, 60], id: \.self) { seconds in
             Text("\(seconds) 秒").tag(Int64(seconds * 1000))
           }
         }
         .onChange(of: settings.step) { _, step in reader.player.seekStep = step }
+      }
+      Section {
+        Toggle("定时到点播完本章再停", isOn: $settings.finishChapter)
+          .onChange(of: settings.finishChapter) { _, flag in reader.player.finishChapter = flag }
+        SleepPreferences()
+      } header: {
+        Text("睡眠定时")
+      } footer: {
+        Text("淡出只影响 Audnext 的音量。睡前位置可在定时面板或收听足迹回听，关闭后清除。")
       }
       Section {
         Toggle("仅在 Wi-Fi 下下载", isOn: $settings.wifiOnly)

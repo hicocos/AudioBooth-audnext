@@ -13,6 +13,11 @@ final class ReaderPlayer {
   var sequenceOffset: Int { preceding.count }
   var hasSequence: Bool { !preceding.isEmpty || !queue.isEmpty }
   var journal: ListeningJournal?
+  var settings: ReaderSettings?
+  var bedtime: BedtimeRecord?
+  @ObservationIgnored var sleepOrigin: BedtimeRecord.Start?
+  @ObservationIgnored var sleepDeadline: ContinuousClock.Instant?
+  @ObservationIgnored var lastGain: Float = 1
   let output: any AudioOutput
   let downloads: Downloads?
   var offline: OfflineStart?
@@ -46,9 +51,16 @@ final class ReaderPlayer {
   private(set) var sessionPreference: PlaybackPreference = .automatic
   var skipStore: SkipStore?
   var skip: SkipSettings?
-  var sleep: SleepPlan? { didSet { if oldValue != sleep { updatePlaybackBoundary() } } }
+  var sleep: SleepPlan? {
+    didSet {
+      if oldValue != sleep {
+        updatePlaybackBoundary()
+        updateSleepGain()
+      }
+    }
+  }
   var loop: ListeningLoop? { didSet { if oldValue != loop { updatePlaybackBoundary() } } }
-  var finishChapter = false
+  var finishChapter = false { didSet { updateSleepGain() } }
   var resumeAtChapter = false { didSet { if resumeAtChapter != oldValue { updateClock(force: true) } } }
   var wantsPlayback = false
   var waitingForConnection = false
@@ -241,8 +253,8 @@ final class ReaderPlayer {
     reopenedLease = false
     forcedTrack = nil
     interruptionResume = false
-    if case .chapter = sleep { cancelSleep() }
-    if case .episodes = sleep { cancelSleep() }
+    if case .chapter = sleep { sleep = nil }
+    if case .episodes = sleep { sleep = nil }
     opening = true
     waitingForConnection = false
     replace(releasing: old) { player in
@@ -595,58 +607,6 @@ final class ReaderPlayer {
       do { try output.play(rate: rate) } catch { fail(error) }
     }
     publish()
-  }
-
-  func setSleep(minutes: Int) {
-    cancelSleep()
-    guard (1...720).contains(minutes) else { return }
-    let seconds = minutes * 60
-    sleep = .until(Date().addingTimeInterval(Double(seconds)))
-    sleepTask = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-      self?.timerExpired()
-    }
-  }
-
-  func timerExpired() {
-    guard case .until = sleep else { return }
-    loop = nil
-    if finishChapter, wantsPlayback, let chapter, positionMs < min(chapter.endMs, range.upperBound) {
-      cancelSleep()
-      sleep = .chapter(min(chapter.endMs, range.upperBound))
-      notice = "定时已到，本章结束后暂停。"
-    } else {
-      endSleep()
-    }
-  }
-
-  func setSleep(chapters count: Int) {
-    cancelSleep()
-    guard let timeline, count > 0 else { return }
-    loop = nil
-    if current?.selection != nil {
-      sleep = .episodes(min(count, 1 + queue.prefix { $0.selection != nil }.count))
-      return
-    }
-    let first = timeline.chapterIndex(at: positionMs) ?? timeline.sections.firstIndex { $0.startMs > positionMs }
-    guard let first else { return }
-    let index = first + min(count, timeline.sections.count - first) - 1
-    sleep = .chapter(min(range.upperBound, timeline.sections[index].endMs))
-  }
-
-  func cancelSleep() {
-    sleepTask?.cancel()
-    sleepTask = nil
-    sleep = nil
-  }
-
-  func endSleep() {
-    if case .chapter = sleep { resumeAtChapter = true }
-    if case .episodes = sleep { resumeAtChapter = true }
-    if resumeAtChapter { clearOutput() }
-    cancelSleep()
-    pause()
-    notice = "定时已结束，已暂停播放。"
   }
 
   /// Applies only at an actual boundary. Never adjust an explicit seek.

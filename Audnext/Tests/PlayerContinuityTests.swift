@@ -265,3 +265,96 @@ private struct PlaybackRig {
   #expect(continued.last.trackId == rig.edition.second && continued.last.trackMs == 1_000)
   await player.shutDown()
 }
+
+@Test @MainActor func sleepExtensionsPreserveTheOriginAndFadeOnlyThisPlayer() async throws {
+  let rig = try PlaybackRig()
+  let suite = ReaderID().description
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { rig.clean(); defaults.removePersistentDomain(forName: suite) }
+  let player = rig.player
+  let settings = ReaderSettings(scope: "sleep", store: defaults)
+  settings.fadeSeconds = 10
+  player.settings = settings
+  player.play(rig.whole)
+  await player.operation?.value
+  rig.output.tick(2_000)
+  player.setSleep(minutes: 8)
+  let start = try #require(player.sleepOrigin)
+  let before = try #require(player.sleepDeadline)
+  #expect(abs(player.sleepGain(now: before.advanced(by: .seconds(-3))) - 0.3) < 0.001)
+  player.extendSleep(minutes: 15)
+  let after = try #require(player.sleepDeadline)
+  #expect(before.duration(to: after) == .seconds(900))
+  #expect(player.sleepOrigin == start && settings.lastTimerMinutes == 8)
+  player.finishChapter = true
+  #expect(player.sleepGain(now: after.advanced(by: .seconds(-3))) == 1)
+  rig.output.tick(5_000)
+  player.timerExpired()
+  #expect(player.sleep == .chapter(25_000) && player.sleepOrigin == start)
+  player.setSpeed(2)
+  rig.output.tick(15_000)
+  #expect(abs(rig.output.gain - 0.5) < 0.001)
+  player.extendSleepByOne()
+  #expect(rig.output.gain == 1 && player.sleep == .chapter(60_000))
+  #expect(player.sleepOrigin == start)
+  rig.output.tick(58_000)
+  #expect(abs(rig.output.gain - 0.1) < 0.001)
+  rig.output.tick(60_000)
+  #expect(player.sleep == nil && player.state == .paused && rig.output.gain == 1)
+  #expect(player.bedtime?.start == start && player.bedtime?.stop == 60_000)
+  let afterRestart = ReaderPlayer(
+    api: player.api,
+    sessions: player.sessions,
+    progress: player.progress,
+    output: OutputStub()
+  )
+  afterRestart.settings = settings
+  afterRestart.loadBedtime(from: rig.files)
+  #expect(afterRestart.bedtime?.start.position.bookMs == 2_000)
+  settings.rememberBedtime = false
+  player.clearBedtime()
+  player.setSleep(minutes: 30)
+  #expect(player.sleepOrigin == nil)
+  player.cancelSleep()
+  #expect(try rig.files.load(BedtimeRecord.name) as BedtimeRecord? == nil)
+  await player.shutDown()
+}
+
+@Test @MainActor func disabledContinuousPlaybackPausesBeforeTheNextSelectedFile() async throws {
+  let rig = try PlaybackRig()
+  let suite = ReaderID().description
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { rig.clean(); defaults.removePersistentDomain(forName: suite) }
+  let player = rig.player
+  let settings = ReaderSettings(scope: "one", store: defaults)
+  settings.automaticNext = false
+  player.settings = settings
+  player.play(rig.episodes[0], then: [rig.episodes[1]])
+  await player.operation?.value
+  rig.output.tick(59_000)
+  #expect(rig.output.upcoming == nil)
+  rig.output.tick(60_000)
+  #expect(player.state == .paused && player.resumeAtChapter && rig.output.loads == 1)
+  #expect(player.savedQueue?.current.id == rig.episodes[1].id)
+  player.resume()
+  await player.operation?.value
+  #expect(player.state == .playing && player.current?.id == rig.episodes[1].id)
+  #expect(rig.output.mediaMs == 0)
+  await player.shutDown()
+}
+
+@Test func bedtimePositionsAreBoundToTheOriginalEdition() throws {
+  let track = Track(trackId: ReaderID(), ordinal: 1, offsetMs: 0, durationMs: 3_600_000, label: "章节")
+  let timeline = try Timeline(mediaVersionId: ReaderID(), durationMs: track.durationMs, tracks: [track])
+  let origin = BedtimeRecord.Start(
+    item: ReaderID(),
+    title: "故事",
+    position: timeline.position(at: 120_000),
+    createdAt: Date()
+  )
+  let point = try #require(BedtimeRecord(start: origin, item: origin.item, timeline: timeline, at: 1_020_000))
+  #expect(point.valid && point.earlier.map(\.bookMs) == [720_000, 420_000])
+  #expect(BedtimeRecord(start: origin, item: origin.item, timeline: timeline, at: 120_000) == nil)
+  let another = try #require(BedtimeRecord(start: origin, item: ReaderID(), timeline: timeline, at: 1_020_000))
+  #expect(another.valid && another.earlier.isEmpty && another.stop == nil)
+}

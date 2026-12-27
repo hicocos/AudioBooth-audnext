@@ -114,6 +114,8 @@ final class OutputStub: AudioOutput {
   var info: PlayingInfo?
   var upcoming: ReaderID?
   var advances = 0
+  var gain: Float = 1
+  func setGain(_ value: Float) { gain = value }
   var limit: Int64?
   func limitPlayback(to ms: Int64?) { limit = ms }
   var loads = 0

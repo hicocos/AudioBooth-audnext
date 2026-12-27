@@ -30,6 +30,9 @@ struct ListeningJournalScreen: View {
     let keys: [String] = groups.keys.sorted(by: >)
     return List {
       calendarSection
+      if query.isEmpty && selected == nil, reader.settings.rememberBedtime, let record = reader.player.bedtime {
+        Section { BedtimeHistory(record: record) }
+      }
       if keys.isEmpty { ContentUnavailableView("没有符合条件的本机记录", systemImage: "clock") }
       ForEach(keys, id: \.self) { key in
         historySection(key, entries: groups[key] ?? [])

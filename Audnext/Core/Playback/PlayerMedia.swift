@@ -278,7 +278,14 @@ extension ReaderPlayer {
       if case .episodes(let remaining) = sleep {
         guard remaining > 1, queue.first?.selection != nil else { endSleep(); return }
         sleep = .episodes(remaining - 1)
+      } else if !queue.isEmpty, settings?.automaticNext == false {
+        resumeAtChapter = true
+        clearOutput()
+        pause()
+        notice = "本项已播完，点播放可继续下一项。"
+        return
       }
+      if queue.isEmpty { finishBedtime() }
       advanceQueue()
       return
     }
@@ -324,6 +331,7 @@ extension ReaderPlayer {
     if let loop, next >= loop.end { return false }
     if case .chapter(let end) = sleep, end <= next { return false }
     if case .episodes(1) = sleep, next >= range.upperBound { return false }
+    if next >= range.upperBound, settings?.automaticNext == false { return false }
     if loop == nil, let skip, skip.introSeconds > 0 || skip.outroSeconds > 0,
       timeline.chapterIndex(at: next - 1) != timeline.chapterIndex(at: next)
     {

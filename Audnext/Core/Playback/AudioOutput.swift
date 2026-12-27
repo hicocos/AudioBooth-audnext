@@ -85,6 +85,7 @@ protocol AudioOutput: AnyObject {
   var mediaMs: Int64? { get }
   func fullyBuffered(through endMs: Int64) -> Bool
 
+  func setGain(_ gain: Float)
   func mixWithOthers(_ enabled: Bool)
   func setEffects(_ preset: SoundPreset, fast: Bool)
   func load(_ source: AudioSource, at ms: Int64, id: ReaderID) throws
@@ -102,6 +103,7 @@ protocol AudioOutput: AnyObject {
 
 extension AudioOutput {
   func fullyBuffered(through endMs: Int64) -> Bool { false }
+  func setGain(_ gain: Float) {}
   func mixWithOthers(_ enabled: Bool) {}
   func setEffects(_ preset: SoundPreset, fast: Bool) {}
   func seekInItem(to ms: Int64, id: ReaderID) -> Bool { false }

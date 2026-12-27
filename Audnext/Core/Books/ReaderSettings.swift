@@ -13,6 +13,36 @@ final class ReaderSettings {
     if single { captionVersions.insert(version.description, at: 0) }
   }
 
+  static let rewindOptions = [0, 3, 5, 10, 15, 30]
+  static let fadeOptions = [0, 10, 30, 60, 120]
+  static let captionSizes = [15, 17, 19, 21, 24, 28, 32]
+  static let goals = [0, 10, 15, 20, 30, 45, 60, 90, 120]
+  private var titleSpeeds: [String: Double] {
+    didSet { store.set(titleSpeeds, forKey: key + "titleSpeeds") }
+  }
+
+  func customSpeed(for item: ReaderID) -> Double? {
+    guard let value = titleSpeeds[item.description], (0.5...3).contains(value) else { return nil }
+    return value
+  }
+
+  func setCustomSpeed(_ value: Double?, for item: ReaderID) {
+    guard value == nil || (0.5...3).contains(value ?? 0) else { return }
+    titleSpeeds[item.description] = value
+  }
+
+  var rewindSeconds: Int { didSet { store.set(rewindSeconds, forKey: key + "rewindSeconds") } }
+  var lastTimerMinutes: Int { didSet { store.set(lastTimerMinutes, forKey: key + "lastTimerMinutes") } }
+  var fadeSeconds: Int { didSet { store.set(fadeSeconds, forKey: key + "fadeSeconds") } }
+  var rememberBedtime: Bool { didSet { store.set(rememberBedtime, forKey: key + "rememberBedtime") } }
+  var automaticNext: Bool { didSet { store.set(automaticNext, forKey: key + "automaticNext") } }
+  var coverGestures: Bool { didSet { store.set(coverGestures, forKey: key + "coverGestures") } }
+  var showRemaining: Bool { didSet { store.set(showRemaining, forKey: key + "showRemaining") } }
+  var nightPlayer: Bool { didSet { store.set(nightPlayer, forKey: key + "nightPlayer") } }
+  var captionAwake: Bool { didSet { store.set(captionAwake, forKey: key + "captionAwake") } }
+  var captionSize: Int { didSet { store.set(captionSize, forKey: key + "captionSize") } }
+  var dailyGoalMinutes: Int { didSet { store.set(dailyGoalMinutes, forKey: key + "dailyGoalMinutes") } }
+
   var shortcuts: [String] { didSet { store.set(shortcuts, forKey: key + "shortcuts") } }
   var library: ReaderID? { didSet { store.set(library?.description, forKey: key + "library") } }
   var browseSort: CatalogFilter.Sort { didSet { store.set(browseSort.rawValue, forKey: key + "browseSort") } }
@@ -38,6 +68,23 @@ final class ReaderSettings {
   init(scope: String, store: UserDefaults = .standard) {
     self.store = store
     key = scope + "."
+    titleSpeeds = store.dictionary(forKey: key + "titleSpeeds") as? [String: Double] ?? [:]
+    let rewind = store.integer(forKey: key + "rewindSeconds")
+    let timer = store.integer(forKey: key + "lastTimerMinutes")
+    let fade = store.integer(forKey: key + "fadeSeconds")
+    let size = store.integer(forKey: key + "captionSize")
+    let goal = store.integer(forKey: key + "dailyGoalMinutes")
+    rewindSeconds = Self.rewindOptions.contains(rewind) ? rewind : 0
+    lastTimerMinutes = (1...360).contains(timer) ? timer : 30
+    fadeSeconds = Self.fadeOptions.contains(fade) ? fade : 0
+    rememberBedtime = store.object(forKey: key + "rememberBedtime") as? Bool ?? true
+    automaticNext = store.object(forKey: key + "automaticNext") as? Bool ?? true
+    coverGestures = store.object(forKey: key + "coverGestures") as? Bool ?? true
+    showRemaining = store.object(forKey: key + "showRemaining") as? Bool ?? true
+    nightPlayer = store.object(forKey: key + "nightPlayer") as? Bool ?? false
+    captionAwake = store.object(forKey: key + "captionAwake") as? Bool ?? false
+    captionSize = Self.captionSizes.contains(size) ? size : 19
+    dailyGoalMinutes = Self.goals.contains(goal) ? goal : 0
     captionVersions = store.stringArray(forKey: key + "captionVersions") ?? []
     shortcuts = store.stringArray(forKey: key + "shortcuts") ?? ["favorites", "lists", "marks", "history"]
     library = store.string(forKey: key + "library").flatMap(ReaderID.init)

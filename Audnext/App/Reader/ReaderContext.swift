@@ -78,6 +78,8 @@ final class ReaderContext {
       if result == .conflict || result == .local { message = result?.message }
     }
     player.journal = journal
+    player.settings = settings
+    player.loadBedtime(from: files)
     bookmarks.journal = journal
     downloads.journal = journal
     library.dropArtwork = { [weak self] in self?.covers.clear() }

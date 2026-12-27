@@ -36,7 +36,7 @@ struct SimulatorPreview: View {
           } else {
             ReaderTabs()
           }
-        }.environment(reader).modifier(ReaderAppearance(settings: reader.settings))
+        }.environment(reader).modifier(ReaderAppearance(settings: reader.settings, playerOpen: reader.tab == .player))
       } else {
         Text(error ?? "正在读取示例书库…")
       }
