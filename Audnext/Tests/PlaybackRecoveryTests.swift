@@ -70,3 +70,71 @@ import Testing
   #expect(rig.output.playRates.last == 1.35)
   await player.shutDown()
 }
+
+@Test @MainActor func repeatedBufferReportsCannotKeepAFrozenOutputAlive() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  rig.output.startsImmediately = false
+  player.play(rig.whole)
+  await player.operation?.value
+  let id = try #require(rig.output.current)
+  let deadline = try #require(player.stallDeadline)
+  for _ in 0..<5 { player.receive(.buffering, id: id) }
+  #expect(player.stallDeadline == deadline)
+  #expect(player.checkStall(id, at: deadline.advanced(by: .seconds(-1))) == deadline)
+  player.networkAvailable = false
+  #expect(player.checkStall(id, at: deadline) == nil)
+  #expect(player.waitingForConnection && player.outputId == nil && player.wantsPlayback)
+  #expect(rig.output.pauses == 1)
+  player.pause()
+  player.networkAvailable = true
+  player.reconnect()
+  #expect(player.state == .paused && rig.output.current == nil)
+  await player.shutDown()
+}
+
+@Test @MainActor func stallDeadlineTracksMediaMovementAcrossDuplicateSystemEvents() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  player.play(rig.whole)
+  await player.operation?.value
+  let id = try #require(rig.output.current)
+  let first = try #require(player.stallDeadline)
+  rig.output.tick(360)
+  let advanced = try #require(player.stallDeadline)
+  #expect(advanced >= first)
+  rig.output.event?(id, .playing)
+  rig.output.event?(id, .buffering)
+  rig.output.event?(id, .playing)
+  #expect(player.stallDeadline == advanced)
+  player.seek(4_500)
+  #expect(player.checkStall(id, at: advanced.advanced(by: .seconds(30))) == nil)
+  #expect(player.state == .playing && rig.output.mediaMs == 4_500)
+  let next = try #require(rig.output.current)
+  player.pause()
+  #expect(player.stallDeadline == nil)
+  #expect(player.checkStall(next, at: advanced.advanced(by: .seconds(30))) == nil)
+  #expect(player.state == .paused && player.recoveryCount == 0)
+  await player.shutDown()
+}
+
+@Test @MainActor func stalledNotificationRecoversOnlyWhenMediaReallyAdvances() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  player.play(rig.whole)
+  await player.operation?.value
+  rig.output.tick(125)
+  let id = try #require(rig.output.current)
+  rig.output.event?(id, .buffering)
+  rig.output.tick(125)
+  #expect(player.state == .buffering)
+  rig.output.tick(500)
+  #expect(player.state == .playing && player.positionMs == 500)
+  player.pause()
+  rig.output.tick(800)
+  #expect(player.state == .paused && player.positionMs == 500)
+  await player.shutDown()
+}

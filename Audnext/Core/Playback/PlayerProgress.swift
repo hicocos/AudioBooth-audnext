@@ -60,7 +60,7 @@ extension ReaderPlayer {
     switch event {
     case .playing:
       guard wantsPlayback else { output.pause(); return }
-      stallTask?.cancel()
+      guard state != .playing || playEventNeeded else { return }
       state = .playing
       if playEventNeeded {
         record(.play)
@@ -69,15 +69,21 @@ extension ReaderPlayer {
       if meter == nil { meter = ListeningMeter(at: positionMs, speed: speed) }
       publish()
     case .buffering:
-      guard wantsPlayback else { return }
+      guard wantsPlayback, state != .buffering else { return }
       settle()
       state = .buffering
       publish()
       watchStall()
     case .processing(let availability): processing = availability
     case .time(let ms):
-      guard state == .playing, wantsPlayback else { return }
-      observeTime(min(range.upperBound, slice.bookTime(ms)))
+      guard wantsPlayback else { return }
+      let time = min(range.upperBound, slice.bookTime(ms))
+      guard time > positionMs else { return }
+      // A stall notification can arrive after the final KVO state change.
+      if state == .buffering { receive(.playing, id: id) }
+      guard state == .playing, outputId == id else { return }
+      if watchedOutput == id { stallDeadline = .now.advanced(by: .seconds(18)) }
+      observeTime(time)
     case .ended:
       // A periodic tick can restart an interval before AVFoundation posts
       // the item's end notification. During the new seek there is no valid

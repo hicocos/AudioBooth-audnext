@@ -85,7 +85,7 @@ extension ReaderPlayer {
     let id = ReaderID()
     guard output.seekInItem(to: target - slice.originMs, id: id) else { return false }
     outputId = id
-    stallTask?.cancel()
+    stopWatchingStall()
     if let access { scheduleAuthorization(access, id: id) }
     recoveryCount = 0
     state = wantsPlayback ? .buffering : .paused
@@ -150,14 +150,48 @@ extension ReaderPlayer {
     }
   }
 
+  // Some outputs repeatedly report waiting, or remain in the playing state
+  // with a frozen media clock. Only forward progress buys another interval.
+  // A single sleeping task per item avoids rescheduling a timer on every tick.
   func watchStall() {
-    stallTask?.cancel()
-    let id = outputId
+    guard wantsPlayback, let id = outputId, watchedOutput != id else { return }
+    stopWatchingStall()
+    watchedOutput = id
+    let first = ContinuousClock.now.advanced(by: .seconds(18))
+    stallDeadline = first
     stallTask = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(18)) } catch { return }
-      guard let self, outputId == id, wantsPlayback, state == .buffering else { return }
-      recover(.transport)
+      var deadline = first
+      while !Task.isCancelled {
+        do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+        guard !Task.isCancelled, let next = self?.checkStall(id, at: .now) else { return }
+        deadline = next
+      }
     }
+  }
+
+  func stopWatchingStall() {
+    stallTask?.cancel()
+    stallTask = nil
+    watchedOutput = nil
+    stallDeadline = nil
+  }
+
+  func checkStall(_ id: ReaderID, at now: ContinuousClock.Instant) -> ContinuousClock.Instant? {
+    guard let deadline = stallDeadline, watchedOutput == id, outputId == id, wantsPlayback,
+      state == .playing || state == .buffering
+    else { return nil }
+    guard now >= deadline else { return deadline }
+    // An iOS wake or a busy main thread can delay periodic callbacks.
+    // Inspect the engine before declaring a stall, including near EOF.
+    if let slice, let media = output.mediaMs, slice.bookTime(media) > positionMs {
+      receive(.time(media), id: id)
+      guard outputId == id, watchedOutput == id, wantsPlayback else { return nil }
+      let next = now.advanced(by: .seconds(18))
+      stallDeadline = next
+      return next
+    }
+    recover(.transport)
+    return nil
   }
 
   func suspendLocalNetwork() {
@@ -178,6 +212,7 @@ extension ReaderPlayer {
     settle()
     clearOutput()
     if wantsPlayback && canChangeSource && switchToLocalCopy() { return }
+    output.pause()
     waitingForConnection = true
     state = wantsPlayback ? .buffering : .paused
     publish()

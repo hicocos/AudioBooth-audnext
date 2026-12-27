@@ -158,7 +158,8 @@ final class OutputStub: AudioOutput {
     playRates.append(rate)
     if let current, startsImmediately { event?(current, .playing) }
   }
-  func pause() {}
+  var pauses = 0
+  func pause() { pauses += 1 }
   func clear() { limit = nil; current = nil; mediaMs = nil; upcoming = nil }
   func stop() { clear() }
   func update(_ info: PlayingInfo?) { self.info = info }

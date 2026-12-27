@@ -83,6 +83,8 @@ final class ReaderPlayer {
   @ObservationIgnored var releaseTimer: Task<Void, Never>?
   @ObservationIgnored var sleepTask: Task<Void, Never>?
   @ObservationIgnored var stallTask: Task<Void, Never>?
+  @ObservationIgnored var stallDeadline: ContinuousClock.Instant?
+  @ObservationIgnored var watchedOutput: ReaderID?
   @ObservationIgnored var authorizationTimer: Task<Void, Never>?
   @ObservationIgnored var playback: Playback?
   @ObservationIgnored var outputId: ReaderID?
@@ -372,7 +374,7 @@ final class ReaderPlayer {
     if advancedTarget { playback = nil }
     advancedTarget = false
     outputId = nil
-    stallTask?.cancel()
+    stopWatchingStall()
     authorizationTimer?.cancel()
     output.clear()
     access = nil
@@ -502,7 +504,7 @@ final class ReaderPlayer {
     output.pause()
     settle()
     state = .paused
-    stallTask?.cancel()
+    stopWatchingStall()
     if hasSession && hasRecorded {
       record(.pause)
       if let lease = syncLease { progress.schedule(lease.branchId) }
