@@ -15,28 +15,9 @@ struct SimulatorPreview: View {
       if mode == "login" {
         SignInScreen()
       } else if let reader {
-        Group {
-          if mode == "effects" {
-            EffectsPanel()
-          } else if mode == "repeat", let current = reader.player.current, let timeline = reader.player.timeline {
-            let scope = RepeatScope(
-              member: current.id,
-              sequence: reader.player.sequenceID,
-              version: timeline.mediaVersionId,
-              bounds: reader.player.range
-            )
-            RepeatPanel(scope: scope, chapter: reader.player.chapter, loop: nil)
-          } else if mode == "search" {
-            NavigationStack { SearchScreen() }
-          } else if ["book", "notes", "related", "intro"].contains(mode),
-            let id = reader.library.home?.recentlyAdded.first?.id
-          {
-            let tab: AlbumTab = mode == "notes" ? .bookmarks : mode == "related" ? .related : .chapters
-            NavigationStack { BookScreen(id: id, initialTab: tab) }
-          } else {
-            ReaderTabs()
-          }
-        }.environment(reader).modifier(ReaderAppearance(settings: reader.settings, playerOpen: reader.tab == .player))
+        sample(reader).environment(reader).modifier(
+          ReaderAppearance(settings: reader.settings, playerOpen: reader.tab == .player)
+        )
       } else {
         Text(error ?? "正在读取示例书库…")
       }
@@ -48,13 +29,20 @@ struct SimulatorPreview: View {
         let site = Site(origin: try Origin("https://reader.example.invalid"), store: PreviewStore(), transport: fixture)
         let api = ReaderAPI(site: site, tokens: try Credentials(fixture.login, origin: site.origin), remember: false)
         let rules = try await site.rules()
+        if mode == "downloads" || mode == "search" {
+          try fixture.saveDownloads(in: DeviceFiles(identity: api.identity))
+        }
         let view = try ReaderContext(api: api, site: site, rules: rules, network: model.network)
         view.settings.blueAccent = mode == "search" || mode == "night"
         view.settings.theme = mode == "night" ? "dark" : "light"
         view.library.account = try await api.account()
         view.unread = 2
         await view.library.reloadHome()
-        if ["player", "night", "effects", "repeat"].contains(mode) {
+        if mode == "sleep" || mode == "night" { view.settings.nightPlayer = true }
+        if mode == "sleep" { view.settings.theme = "dark" }
+        if ["player", "night", "effects", "repeat", "speed", "sleep", "captions", "chapters", "wide", "large"].contains(
+          mode
+        ) {
           view.tab = .player
           let detail = try await api.book(fixture.book)
           view.player.book = detail
@@ -62,12 +50,96 @@ struct SimulatorPreview: View {
           view.player.current = PlayRequest(detail.id, title: detail.title)
           view.player.positionMs = 1_172_000
           view.player.state = .paused
+          if ["night", "speed", "wide"].contains(mode) {
+            view.player.useAlbumSpeed(true)
+            view.player.setSpeed(1.25)
+          }
+          if ["night", "sleep"].contains(mode) {
+            view.settings.fadeSeconds = 30
+            view.player.setSleep(minutes: 25)
+          }
+        }
+        if ["journal", "profile", "captions"].contains(mode) {
+          try await fixtures(view, book: api.book(fixture.book))
         }
         if mode == "discover" { view.tab = .discover }
         if mode == "profile" { view.tab = .profile }
         reader = view
+        if mode == "wide" {
+          if let window = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+            window.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+          }
+        }
         if mode == "audio" { await SimulatorMediaCheck(covers: view.covers).run() }
       } catch { self.error = error.localizedDescription }
+    }
+  }
+
+  @ViewBuilder
+  private func sample(_ reader: ReaderContext) -> some View {
+    switch mode {
+    case "effects": EffectsPanel()
+    case "speed": SpeedPanel()
+    case "sleep": SleepPanel()
+    case "captions": CaptionScreen()
+    case "journal": NavigationStack { ListeningJournalScreen() }
+    case "preferences": NavigationStack { PreferencesScreen() }
+    case "downloads": NavigationStack { DownloadsScreen() }
+    case "chapters":
+      if let book = reader.player.book { ChapterSheet(book: book, position: reader.player.positionMs) }
+    case "repeat":
+      if let current = reader.player.current, let timeline = reader.player.timeline {
+        let scope = RepeatScope(
+          member: current.id,
+          sequence: reader.player.sequenceID,
+          version: timeline.mediaVersionId,
+          bounds: reader.player.range
+        )
+        RepeatPanel(scope: scope, chapter: reader.player.chapter, loop: nil)
+      }
+    case "search": NavigationStack { SearchScreen() }
+    case "book", "notes", "related", "intro":
+      if let id = reader.library.home?.recentlyAdded.first?.id {
+        let tab: AlbumTab = mode == "notes" ? .bookmarks : mode == "related" ? .related : .chapters
+        NavigationStack { BookScreen(id: id, initialTab: tab) }
+      }
+    case "large": ReaderTabs().dynamicTypeSize(.accessibility2)
+    case "large-home": ReaderTabs().dynamicTypeSize(.accessibility1)
+    default: ReaderTabs()
+    }
+  }
+
+  private func fixtures(_ reader: ReaderContext, book: BookDetail) async throws {
+    let timeline = try book.checkedTimeline()
+    if ["profile", "journal"].contains(mode) {
+      reader.settings.dailyGoalMinutes = 30
+      for count in 0..<30 where count % 5 != 3 {
+        let date = Calendar.current.date(byAdding: .day, value: -count, to: Date())!
+        let heard = count == 0 ? 1_172_000 : Int64((count * 17) % 58 + 3) * 60_000
+        let row = DayReading(
+          item: book.id,
+          title: book.title,
+          cover: book.cover,
+          position: timeline.position(at: heard),
+          chapter: timeline.chapter(at: heard)?.title,
+          heard: heard,
+          date: date
+        )
+        try reader.downloads.files.save([row], as: ListeningJournal.key(date) + ".journal.json")
+      }
+      await reader.journal.prepare()
+    }
+    if mode == "captions" {
+      let words = [
+        "渡轮的汽笛声渐渐远了。", "他在码头上站了很久，才拆开那封信。", "纸页上有海水的气息。", "他望向对岸，灯塔刚刚亮起。", "那是他记忆里最熟悉的一束光。", "远方的渔船次第归港。",
+        "风从身后吹过，捎来一阵笑声。", "是时候回家了。",
+      ]
+      let lines = words.enumerated().map { index, text in
+        let start = 1_155_000 + Int64(index) * 5_000
+        return CaptionLine(start: start, end: start + 5_000, text: text)
+      }
+      let scope = CaptionScope(book: book.id, timeline: timeline, singleAt: nil)
+      try await reader.captions.save(CaptionFile(scope: scope, filename: "海风来信.srt", lines: lines))
     }
   }
 }
@@ -81,6 +153,7 @@ private struct PreviewTransport: Transport {
   let login: Response
   let book: ReaderID
   let responses: [String: Data]
+  let samples: [BookSummary]
 
   @MainActor
   init(longIntroduction: Bool = false) throws {
@@ -200,6 +273,61 @@ private struct PreviewTransport: Transport {
     )
     index["items/\(lead.id)/bookmarks"] = try Wire.encode(["items": [note]])
     responses = index
+    samples = cards
+  }
+
+  func saveDownloads(in storage: DeviceFiles) throws {
+    for (i, card) in samples.prefix(4).enumerated() {
+      let version = card.mediaVersionId!
+      let track = Track(trackId: ReaderID(), ordinal: 1, offsetMs: 0, durationMs: 5_400_000, label: card.title)
+      let timeline = try Timeline(mediaVersionId: version, durationMs: 5_400_000, tracks: [track])
+      let detail = BookDetail(
+        itemId: card.id,
+        libraryId: nil,
+        bibliography: nil,
+        title: card.title,
+        availability: "available",
+        mediaVersionId: version,
+        durationMs: 5_400_000,
+        cover: card.cover,
+        authors: [],
+        narrators: [],
+        series: [],
+        tags: [],
+        description: nil,
+        favorite: false,
+        permissions: .init(play: true, download: true),
+        timeline: timeline
+      )
+      let fake = Wire.digest(Data("cover-only".utf8))
+      let file = ReaderID()
+      let bytes = Int64(82_000_000 + 12_056_000 * i)
+      let entry = DownloadFile(
+        resourceId: file,
+        trackIds: [track.id],
+        url: "/api/v1/media/\(version)/downloads/\(file)",
+        contentType: "audio/mpeg",
+        lengthBytes: bytes,
+        etag: "\"\(fake)\"",
+        sha256: fake
+      )
+      let grant = DownloadManifest(
+        itemId: card.id,
+        mediaVersionId: version,
+        timeline: timeline,
+        offlineValidUntil: Date().addingTimeInterval(86_400 * 10),
+        files: [entry]
+      )
+      let copy = OfflineBook(
+        book: detail,
+        manifest: grant,
+        checkedAt: Date().addingTimeInterval(Double(-i * 60)),
+        status: i == 1 ? .incomplete : .ready,
+        downloaded: i == 1 ? bytes * 3 / 5 : bytes,
+        total: bytes
+      )
+      try storage.save(copy, as: copy.file)
+    }
   }
 
   func send(_ request: URLRequest) async throws -> Response {

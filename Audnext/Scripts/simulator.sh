@@ -20,11 +20,30 @@ if not phones: raise SystemExit("iOS simulator runtime unavailable")
 print(phones[-1]["udid"])
 PY
 )"
+small="$(python3 - "$work/devices.json" <<'PY'
+import json,sys
+devices = json.load(open(sys.argv[1]))["devices"]
+choices = [(runtime,d["udid"]) for runtime,group in devices.items() if ".iOS-" in runtime for d in group
+           if d["name"].startswith("iPhone SE") and d["isAvailable"] and d["state"] == "Shutdown"]
+if choices:
+    older = [v for v in choices if ".iOS-18-" in v[0] or ".iOS-17-" in v[0]]
+    version,udid = sorted(older or choices)[-1]
+    print("Small screen runtime",version,file=sys.stderr)
+    print(udid)
+PY
+)"
 booted=false
+smallBooted=false
 if xcrun simctl boot "$device"; then booted=true; fi
 cleanup() {
-  xcrun simctl status_bar "$device" clear || true
-  if [[ "$booted" = true ]]; then xcrun simctl shutdown "$device" || true; fi
+  if [[ "$booted" = true ]]; then
+    xcrun simctl status_bar "$device" clear || true
+    xcrun simctl shutdown "$device" || true
+  fi
+  if [[ "$smallBooted" = true ]]; then
+    xcrun simctl status_bar "$small" clear || true
+    xcrun simctl shutdown "$small" || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -37,7 +56,7 @@ app="$work/DerivedData/Build/Products/Debug-iphonesimulator/Audnext.app"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 xcrun simctl status_bar "$device" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
-screens=(home discover search book notes related intro player night effects repeat profile login)
+screens=(home discover search book notes related intro player night effects repeat profile login speed sleep journal chapters captions preferences downloads large large-home wide)
 for screen in "${screens[@]}"; do
   SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$device" com.audnext.preview \
     -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
@@ -67,3 +86,23 @@ cat "$report"
 echo
 grep -qx 'PASS' "$report"
 xcrun simctl terminate "$device" com.audnext.preview
+
+if [[ -n "$small" ]]; then
+  if [[ "$booted" = true ]]; then
+    xcrun simctl status_bar "$device" clear
+    xcrun simctl shutdown "$device"
+    booted=false
+  fi
+  xcrun simctl boot "$small"
+  smallBooted=true
+  xcrun simctl bootstatus "$small" -b
+  xcrun simctl install "$small" "$app"
+  xcrun simctl status_bar "$small" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
+  for screen in home player sleep search journal login; do
+    SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$small" com.audnext.preview \
+      -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+    if [[ "$screen" == "home" ]]; then sleep 12; else sleep 5; fi
+    xcrun simctl io "$small" screenshot "$out/small-$screen.png"
+    xcrun simctl terminate "$small" com.audnext.preview
+  done
+fi
