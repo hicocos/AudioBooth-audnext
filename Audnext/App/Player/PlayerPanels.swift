@@ -13,10 +13,17 @@ struct SpeedPanel: View {
     NavigationStack {
       ScrollView {
         VStack(spacing: 18) {
-          Text((preview ?? current).formatted(.number.precision(.fractionLength(1...2))) + "×")
-            .font(.system(size: 42, weight: .semibold, design: .rounded))
-            .foregroundStyle(Color.forest)
-            .monospacedDigit()
+          HStack(spacing: 20) {
+            SymbolButton("减速 0.05 倍", "minus") { step(-1) }
+              .background(Color.foam, in: Circle()).disabled(current <= 0.5 || preview != nil)
+            Text((preview ?? current).formatted(.number.precision(.fractionLength(1...2))) + "×")
+              .font(.system(size: 42, weight: .semibold, design: .rounded))
+              .foregroundStyle(Color.forest)
+              .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+              .frame(minWidth: 120)
+            SymbolButton("加速 0.05 倍", "plus") { step(1) }
+              .background(Color.foam, in: Circle()).disabled(current >= 3 || preview != nil)
+          }
           Slider(value: Binding(get: { preview ?? current }, set: { preview = $0 }), in: 0.5...3, step: 0.05) {
             editing in
             if !editing, let preview { set(preview); self.preview = nil }
@@ -24,7 +31,7 @@ struct SpeedPanel: View {
           .accessibilityLabel("播放倍速")
           .accessibilityValue(current.formatted() + " 倍")
           .accessibilityAdjustableAction { direction in
-            set(min(3, max(0.5, current + (direction == .increment ? 0.05 : -0.05))))
+            step(direction == .increment ? 1 : -1)
           }
           LazyVGrid(columns: [GridItem(.adaptive(minimum: 66))], spacing: 10) {
             ForEach([0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3] as [Double], id: \.self) { value in
@@ -71,6 +78,10 @@ struct SpeedPanel: View {
       }
     }
     .presentationDetents([.height(430), .large])
+  }
+
+  private func step(_ delta: Double) {
+    set(min(3, max(0.5, ((current * 20).rounded() + delta) / 20)))
   }
 
   private func set(_ rate: Double) {

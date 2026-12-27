@@ -209,3 +209,26 @@ extension ListeningTime {
     return range.lowerBound + seconds * 1000 + fraction
   }
 }
+
+/// Snapshot the moment the skip editor opens. Truncate the introduction
+/// and round the remaining outro up so spoken words at the mark stay intact.
+struct SkipSample: Equatable, Sendable {
+  let chapter: Chapter
+  let elapsed: Int64
+  private var intro: Int { Int(elapsed / 1_000) }
+  private var outro: Int { Int((chapter.durationMs - elapsed + 999) / 1_000) }
+  var introSeconds: Int? { (1...180).contains(intro) ? intro : nil }
+  var outroSeconds: Int? { (1...180).contains(outro) ? outro : nil }
+
+  init?(timeline: Timeline, at ms: Int64) {
+    guard let chapter = timeline.chapter(at: ms),
+      chapter.startMs <= ms, ms < chapter.endMs
+    else { return nil }
+    self.chapter = chapter
+    elapsed = ms - chapter.startMs
+  }
+
+  func playsInFull(intro: Int, outro: Int) -> Bool {
+    Int64(intro + outro) * 1_000 >= chapter.durationMs
+  }
+}

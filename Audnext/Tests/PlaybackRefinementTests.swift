@@ -488,3 +488,22 @@ import Testing
   #expect(await stub.count(path) == 2)
   await player.shutDown()
 }
+
+@Test func introAndOutroUseCapturedChapterOffsetsAndRespectLimits() throws {
+  let book = Edition()
+  let layout: Timeline = try Wire.decode(from: Data(book.layout.utf8))
+  let capture = try #require(SkipSample(timeline: layout, at: 68_597))
+  #expect(capture.chapter == layout.sections[1])
+  #expect(capture.elapsed == 8597 && capture.introSeconds == 8 && capture.outroSeconds == 82)
+  #expect(capture.playsInFull(intro: 8, outro: 82))
+  #expect(!capture.playsInFull(intro: 8, outro: 81))
+  #expect(SkipSample(timeline: layout, at: 60_000)?.introSeconds == nil)
+  #expect(SkipSample(timeline: layout, at: 60_000)?.outroSeconds == 90)
+  #expect(SkipSample(timeline: layout, at: 150_000) == nil)
+  let track = Track(trackId: book.first, ordinal: 1, offsetMs: 0, durationMs: 480_000, label: nil)
+  let long = try Timeline(mediaVersionId: book.version, durationMs: track.durationMs, tracks: [track])
+  #expect(SkipSample(timeline: long, at: 180_700)?.introSeconds == 180)
+  #expect(SkipSample(timeline: long, at: 181_000)?.introSeconds == nil)
+  #expect(SkipSample(timeline: long, at: 299_999)?.outroSeconds == nil)
+  #expect(SkipSample(timeline: long, at: 300_000)?.outroSeconds == 180)
+}
