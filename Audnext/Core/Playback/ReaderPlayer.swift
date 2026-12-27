@@ -125,6 +125,18 @@ final class ReaderPlayer {
     }
     output.event = { [weak self] id, event in self?.receive(event, id: id) }
     output.control = { [weak self] command in self?.handle(command) }
+    progress.resolved = { [weak self] lease, result in
+      guard let self, result.branchMode == .historyOnly else { return }
+      // A second device can resolve the conflict while this player is
+      // running. Seal the old interval before adopting the chosen cursor.
+      if syncLease?.branchId == lease.branchId {
+        endPlayback(keepList: true)
+        notice = "续听位置已更新。再次播放将使用确认后的进度。"
+      }
+      do {
+        try self.downloads?.adoptResolution(result, for: lease)
+      } catch { notice = ReaderError.message(error) }
+    }
   }
 
   // At a sleep boundary the sync cursor points at the next millisecond.

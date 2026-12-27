@@ -242,9 +242,6 @@ private struct ResolveProgress: View {
     defer { busy = false }
     do {
       let result = try await reader.api.resolve(latest, choice: choice, at: point)
-      if result.branchMode == .historyOnly && reader.player.syncLease?.branchId == latest.branchId {
-        reader.player.stop()
-      }
       try reader.progress.apply(result, branch: latest.branchId)
       reader.library.changes += 1
       reader.message = "续听位置已更新。"

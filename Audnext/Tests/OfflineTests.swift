@@ -527,3 +527,76 @@ private func authorizedBook(_ edition: Edition) throws -> OfflineBook {
     try await RestorePlan.load(site: site, saved: login.saved, reachable: false, root: root)
   }
 }
+
+@Test(arguments: ["active", "laterLocalEdit", "differentLease", "differentVersion", "branch"])
+@MainActor func resolutionFromAnotherDeviceUpdatesOnlyItsOriginalOfflineCursor(scenario: String) async throws {
+  let edition = Edition()
+  let lease = try edition.grant()
+  var copy = try authorizedBook(edition)
+  copy.sync = lease
+  let layout = copy.manifest.timeline
+  let local = layout.position(at: 9_500)
+  let target = layout.position(at: 91_300)
+  let conflict = ReaderID()
+  var branch = ProgressBranch(lease: lease, title: copy.book.title, offline: true)
+  try branch.append(.pause, position: local, listenedMs: nil)
+  let (batch, body) = try branch.prepare(limit: 10)
+  let pending: Receipt = try Wire.decode(from: Edition.receipt(body, conflict: conflict).data)
+  try branch.accept(pending, submitted: batch, bytes: body)
+  if scenario == "differentLease" { copy.sync = nil }
+  let api = try Fixture.client(Stub { _, _ in throw ReaderError.network })
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  try files.save(branch, as: branch.file)
+  try files.save(copy, as: copy.file)
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  progress.connected = false
+  let downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+  downloads.connectivity(false, permitsDownloads: true)
+  try downloads.savePosition(local, synced: scenario != "laterLocalEdit")
+  let player = ReaderPlayer(
+    api: api,
+    sessions: sessions,
+    progress: progress,
+    output: OutputStub(),
+    downloads: downloads
+  )
+  player.restoreQueue(from: files)
+  if scenario == "active" || scenario == "branch" {
+    player.current = PlayRequest(edition.item, title: copy.book.title, download: copy.id)
+    player.offline = try await downloads.start(copy.id)
+    player.timeline = layout
+    player.book = copy.book
+    player.positionMs = 9_500
+    player.state = .playing
+    player.wantsPlayback = true
+    player.record(.play)
+  }
+  let remote = scenario == "differentVersion" ? try Edition().grant().startPosition : target
+  let resolution = Resolution(
+    conflictId: conflict,
+    state: .resolved,
+    nextBaseRevision: 15,
+    branchMode: scenario == "branch" ? .progress : .historyOnly,
+    choice: scenario == "branch" ? .branch : .current,
+    progress: ReadingProgress(itemId: edition.item, revision: 15, position: remote)
+  )
+  try progress.apply(resolution, branch: branch.id)
+  if scenario == "active" { #expect(!player.hasSession && !player.wantsPlayback && player.savedQueue != nil) }
+  if scenario == "branch" { #expect(player.hasSession && player.wantsPlayback) }
+  await player.shutDown()
+  let reopened = try Downloads(
+    api: api,
+    files: files,
+    sessions: sessions,
+    progress: ProgressQueue(api: api, files: files)
+  )
+  reopened.connectivity(false, permitsDownloads: true)
+  let next = try await reopened.start(copy.id)
+  #expect(next.position == (scenario == "active" ? target : local))
+  #expect(reopened.positions[copy.id]?.localOnly == (scenario == "laterLocalEdit"))
+  if scenario == "active" { #expect(next.sync == nil) }
+}

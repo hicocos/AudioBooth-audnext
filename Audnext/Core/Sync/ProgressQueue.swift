@@ -15,6 +15,7 @@ final class ProgressQueue {
   private(set) var lastSaved: Date?
   private(set) var completions: [ReaderID: Completion] = [:]
   @ObservationIgnored var completed: (@MainActor (Completion) -> Void)?
+  @ObservationIgnored var resolved: (@MainActor (PlaybackLease, Resolution) -> Void)?
   var pendingFinishes: Int { branches.values.filter { $0.completion != nil }.count }
   private var running: [ReaderID: Task<Void, Never>] = [:]
   @ObservationIgnored private var retries: [ReaderID: (task: Task<Void, Never>, serverRequested: Bool)] = [:]
@@ -167,6 +168,7 @@ final class ProgressQueue {
     guard var branch = branches[id], branch.conflict == resolution.conflictId else { return }
     try branch.resolve(resolution)
     try save(branch)
+    resolved?(branch.lease, resolution)
     schedule(id)
   }
 

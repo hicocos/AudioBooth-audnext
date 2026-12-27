@@ -506,6 +506,19 @@ final class Downloads {
     positions[copy.id] = value
   }
 
+  /// A resolved branch may still drain listening time, but must no longer
+  /// be the source of a stale resume position on the next offline launch.
+  func adoptResolution(_ result: Resolution, for lease: PlaybackLease) throws {
+    guard !shuttingDown, result.branchMode == .historyOnly, result.progress.itemId == lease.itemId,
+      let copy = books[lease.mediaVersionId], copy.sync?.branchId == lease.branchId,
+      positions[copy.id]?.localOnly != true
+    else { return }
+    let layout = copy.manifest.timeline
+    let point = result.progress.position ?? layout.position(at: 0)
+    guard layout.contains(point) else { return }
+    try savePosition(point, synced: true)
+  }
+
   func start(
     _ version: ReaderID,
     at requested: Position? = nil,

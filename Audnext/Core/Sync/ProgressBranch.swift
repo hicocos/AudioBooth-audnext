@@ -159,7 +159,8 @@ struct ProgressBranch: Codable, Sendable {
 
   mutating func resolve(_ resolution: Resolution) throws {
     guard conflict == resolution.conflictId, resolution.state == .resolved, resolution.nextBaseRevision >= 0,
-      resolution.progress.itemId == lease.itemId
+      resolution.progress.itemId == lease.itemId,
+      resolution.branchMode == (resolution.choice == .branch ? .progress : .historyOnly)
     else { throw ReaderError.progress }
     mode = resolution.branchMode
     if mode != .progress { completion = nil }
