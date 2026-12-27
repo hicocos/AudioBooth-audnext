@@ -79,6 +79,7 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
     case .server(let status, let code, let reason):
       switch code {
       case "DEVICE_CHANGED": return "本机设备登记已失效，可以重新登记后再登录。"
+      case "CURRENT_PASSWORD_INCORRECT": return "当前密码不正确，请重新输入。"
       case "REGISTRATION_CLOSED": return "站点已关闭注册。"
       case "EMAIL_VERIFICATION_INVALID", "EMAIL_CODE_INVALID": return "邮箱验证码有误或已过期，请重新获取。"
       case "EMAIL_RESTRICTED": return "此邮箱不符合站点要求，请换一个邮箱。"

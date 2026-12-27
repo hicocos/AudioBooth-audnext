@@ -19,11 +19,11 @@ struct AudnextApp: App {
             .environment(reader)
             .id(reader.api.identity.deviceKey)
             .modifier(ReaderAppearance(settings: reader.settings, playerOpen: reader.tab == .player))
+            .task { await reader.start() }
             .task {
-              await reader.start()
-              for await _ in reader.api.expiration {
+              for await reason in reader.api.expiration {
                 guard !Task.isCancelled, model.reader === reader else { return }
-                await model.signOut(expired: true)
+                await model.signOut(reason: reason)
               }
             }
             .onChange(of: phase) { _, current in
@@ -225,21 +225,25 @@ final class AppModel {
     }
   }
 
-  func signOut(expired: Bool = false) async {
+  func signOut(reason: ReaderAPI.SignOutReason? = nil) async {
     guard let reader, !busy else { return }
     busy = true
     UserDefaults.standard.set(true, forKey: Self.signedOut)
     await reader.close()
     do {
       try await reader.api.logout()
-      problem = expired ? ReaderError.loginRequired.errorDescription : nil
+      switch reason {
+      case .expired: problem = ReaderError.loginRequired.errorDescription
+      case .passwordChanged: problem = "密码已更新，请使用新密码重新登录。"
+      case nil: problem = nil
+      }
     } catch ReaderError.storage {
       problem = "已停用自动登录，但未能确认钥匙串清理结果。请在站点检查设备。"
     } catch {
       problem = "已离开本机账号，未能确认站点退出结果，请在站点检查设备。"
     }
     self.reader = nil
-    suggestedUser = ""
+    suggestedUser = reason == .passwordChanged ? reader.library.account?.username ?? "" : ""
     refreshProfiles()
     busy = false
   }

@@ -4,8 +4,9 @@ import Foundation
 /// the same rotation, including late replies that used the previous cookie.
 actor ReaderAPI {
   nonisolated let identity: ReaderIdentity
-  nonisolated let expiration: AsyncStream<Void>
-  private let expirationSignal: AsyncStream<Void>.Continuation
+  enum SignOutReason: Sendable { case expired, passwordChanged }
+  nonisolated let expiration: AsyncStream<SignOutReason>
+  private let expirationSignal: AsyncStream<SignOutReason>.Continuation
   private let site: Site
   private let remember: Bool
   private var tokens: Credentials?
@@ -46,12 +47,21 @@ actor ReaderAPI {
     connected = true
   }
 
-  private func invalidate() {
+  private func invalidate(_ reason: SignOutReason = .expired) {
     tokens = nil
     waitingForNetwork = nil
     if remember { try? AccountVault(store: site.store).leave(identity.deviceKey) }
-    expirationSignal.yield()
+    expirationSignal.yield(reason)
     expirationSignal.finish()
+  }
+
+  func changePassword(_ change: PasswordChange) async throws {
+    try await perform(Request(.post, "me/password", body: Wire.encode(change), status: 204))
+    // The site has revoked every login. A pending rotation must not be
+    // allowed to repopulate this device's keychain after invalidation.
+    loggingOut = true
+    if let rotation { _ = try? await rotation.value }
+    invalidate(.passwordChanged)
   }
 
   private func rotate(_ saved: RememberedLogin) async throws -> Credentials {

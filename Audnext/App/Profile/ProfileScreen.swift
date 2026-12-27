@@ -49,11 +49,7 @@ struct ProfileScreen: View {
           row("连接检查", icon: "network", route: .diagnostics(reader.player.current?.itemId))
           Divider()
           if reader.online {
-            if reader.library.account?.administrator == false {
-              row("邮箱与提醒", icon: "envelope", route: .email)
-              Divider()
-            }
-            row("导出个人记录", icon: "square.and.arrow.down", route: .exportRecords)
+            row("账号安全", icon: "lock.shield", route: .security)
             Divider()
             row("设备管理", icon: "desktopcomputer", route: .devices)
             Divider()

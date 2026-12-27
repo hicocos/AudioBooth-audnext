@@ -86,3 +86,60 @@ import Testing
     try Wire.decode(Expiry.self, from: Data(#"{"expires":"03:04:05.123"}"#.utf8))
   }
 }
+
+@Test func passwordUpdatesRejectMismatchesAndOnlyClearLoginOnAcceptance() async throws {
+  let store = MemoryStore()
+  let original = ReaderID().description
+  let new = ReaderID().description
+  let change = try PasswordChange(current: original, new: new, confirmation: new)
+  for invalid in ["123", new + "\r", new + "\0", original] {
+    #expect(throws: ReaderError.self) { try PasswordChange(current: original, new: invalid, confirmation: invalid) }
+  }
+  #expect(throws: ReaderError.self) { try PasswordChange(current: original, new: new, confirmation: new + " ") }
+  let stub = Stub { request, count in
+    switch request.url?.path {
+    case "/api/v1/auth/login": return Fixture.auth()
+    case "/api/v1/me/password":
+      #expect(request.httpMethod == "POST" && request.url?.query == nil)
+      #expect(request.value(forHTTPHeaderField: "Origin") == Fixture.origin.value)
+      let payload = try JSONSerialization.jsonObject(with: #require(request.httpBody)) as? [String: String]
+      #expect(Set(payload?.keys.map { $0 } ?? []) == ["current_password", "new_password"])
+      if count == 1 { return Response(422, data: Data(#"{"code":"CURRENT_PASSWORD_INCORRECT"}"#.utf8)) }
+      return Response(204)
+    default: throw ReaderError.invalidResponse
+    }
+  }
+  let site = Site(origin: Fixture.origin, store: store, transport: stub)
+  let api = try await site.login(username: "测试", password: original)
+  await #expect(throws: ReaderError.server(422, "CURRENT_PASSWORD_INCORRECT")) { try await api.changePassword(change) }
+  #expect(try RememberedLogin.read(from: store) != nil)
+  try await api.changePassword(change)
+  #expect(try RememberedLogin.read(from: store) == nil)
+  var reasons = [ReaderAPI.SignOutReason]()
+  for await reason in api.expiration { reasons.append(reason) }
+  #expect(reasons == [.passwordChanged])
+  await #expect(throws: ReaderError.loginRequired) { try await api.account() }
+  #expect(await stub.all().count == 3)
+}
+
+@Test func securityHistoryRejectsStalePaginationAndUsesExactScope() async throws {
+  let stub = Stub { request, count in
+    if request.httpMethod == "POST" {
+      #expect(request.url?.path == "/api/v1/me/logout-others" && request.httpBody == nil)
+      return Response(204)
+    }
+    #expect(request.url?.path == "/api/v1/me/security-events")
+    let rows = (51...100).reversed().map { id in
+      #"{"event_id":\#(id),"action":"signed_in","occurred_at":"2026-02-03T04:05:06Z"}"#
+    }
+    if count == 2 { #expect(request.url?.query == "before=51") }
+    return Response(200, data: Data(("[" + rows.joined(separator: ",") + "]").utf8))
+  }
+  let api = try Fixture.client(stub)
+  let first = try await api.securityEvents(before: nil)
+  #expect(first.items.first?.label == "登录成功" && first.nextCursor == "51")
+  await #expect(throws: ReaderError.invalidResponse) { try await api.securityEvents(before: first.nextCursor) }
+  await #expect(throws: ReaderError.invalidResponse) { try await api.securityEvents(before: "-10") }
+  try await api.logoutOtherDevices()
+  #expect(await stub.all().count == 3)
+}
