@@ -83,7 +83,7 @@ struct PublishedUpdate: Sendable, Identifiable {
     self.page = page
     self.ipa = ipa
     size = asset.size
-    notes = String((release.body ?? "").prefix(12_000)).trimmingCharacters(in: .whitespacesAndNewlines)
+    notes = ReleaseChanges.highlights(String((release.body ?? "").prefix(12_000)))
   }
 
   // Keep one cookie-free session for the public release endpoint. It shares
@@ -161,5 +161,68 @@ final class AppUpdates {
     } catch {
       if manual && !Task.isCancelled { status = "无法检查更新，请确认能连接 GitHub 后重试。" }
     }
+  }
+}
+
+/// The bundled changelog is the same file linked from the repository.
+/// Only version headings generate links, always under the iOS repository.
+struct ReleaseChanges: Identifiable, Sendable {
+  struct Group: Sendable {
+    let title: String?
+    var entries: [String]
+  }
+  let version: AppVersion
+  var groups: [Group]
+  var id: String { version.description }
+  var page: URL? { URL(string: "https://github.com/\(PublishedUpdate.repo)/releases/tag/v\(id)") }
+
+  static func catalog(_ contents: String) -> [ReleaseChanges] {
+    var result: [ReleaseChanges] = []
+    var seen = Set<AppVersion>()
+    var current: ReleaseChanges?
+    var title: String?
+    for source in contents.split(whereSeparator: \.isNewline) {
+      let line = source.trimmingCharacters(in: .whitespaces)
+      if line.hasPrefix("## ") {
+        if let current, !current.groups.isEmpty { result.append(current) }
+        current = nil
+        title = nil
+        let number = line.dropFirst(3).prefix { $0.isNumber || $0 == "." }
+        if let version = AppVersion(String(number)), seen.insert(version).inserted {
+          current = ReleaseChanges(version: version, groups: [])
+        }
+      } else if line.hasPrefix("### ") {
+        title = String(line.dropFirst(4))
+      } else if current != nil && !line.isEmpty && !line.hasPrefix("#") {
+        let text = plain(line)
+        guard !text.isEmpty else { continue }
+        if current?.groups.isEmpty == true || current?.groups.last?.title != title {
+          current?.groups.append(Group(title: title, entries: []))
+        }
+        if let index = current?.groups.indices.last { current?.groups[index].entries.append(text) }
+      }
+    }
+    if let current, !current.groups.isEmpty { result.append(current) }
+    return result
+  }
+
+  /// Prefer the actual change list over repeated installation links,
+  /// screenshots and checksum text in GitHub's Markdown response.
+  static func highlights(_ body: String) -> String {
+    let lines = body.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+    let start = lines.firstIndex(where: { $0 == "## 本次更新" || $0 == "## 更新内容" }).map { $0 + 1 } ?? 0
+    let changes = lines.dropFirst(start).prefix { start == 0 || !$0.hasPrefix("## ") }
+    let bullets = changes.filter { $0.hasPrefix("- ") || $0.hasPrefix("* ") }
+      .map(plain).filter { !$0.isEmpty }
+    if !bullets.isEmpty { return bullets.map { "• " + $0 }.joined(separator: "\n\n") }
+    return changes.map(plain).filter { !$0.isEmpty }.joined(separator: "\n\n")
+  }
+
+  private static func plain(_ line: String) -> String {
+    let text = line.hasPrefix("- ") || line.hasPrefix("* ") ? String(line.dropFirst(2)) : line
+    return text.replacingOccurrences(of: #"!?\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
+      .replacingOccurrences(of: "**", with: "")
+      .replacingOccurrences(of: "\u{60}", with: "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 }

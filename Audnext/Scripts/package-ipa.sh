@@ -22,6 +22,9 @@ version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plis
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$plist")" = iphoneos ]]
 [[ -x "$app/Audnext" && -s "$app/Assets.car" && -s "$app/PrivacyInfo.xcprivacy" ]]
 [[ -s "$app/Verification.html" && -s "$app/MPL-2.0.txt" ]]
+[[ -s "$app/CHANGELOG.md" ]]
+cmp -s "$app/CHANGELOG.md" Audnext/CHANGELOG.md
+grep -Fq "## $version（" "$app/CHANGELOG.md"
 [[ ! -e "$app/embedded.mobileprovision" && ! -d "$app/_CodeSignature" ]]
 xcrun lipo "$app/Audnext" -verify_arch arm64
 xcrun vtool -show-build "$app/Audnext"

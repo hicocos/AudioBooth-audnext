@@ -75,47 +75,59 @@ struct UpdateScreen: View {
   }
 }
 
-private struct ChangelogScreen: View {
+struct ChangelogScreen: View {
+  @State private var entries: [ReleaseChanges]?
+
   var body: some View {
     List {
-      release(
-        "0.0.2",
-        [
-          "首页优先显示同一账号和书库的近期馆藏。支持松绿与海蓝配色、四个自定义入口、站点公告和消息提醒。",
-          "找书支持按书名、最近入库或搜索相关度排序。书目、作者、演播者每页 24 项。发现页可以单独切换顶部推荐。",
-          "支持切换和移除服务器与账号。绑定 Telegram 时再输入绑定码。可信局域网可在确认风险后连接私有 HTTP 地址。",
-          "新增收听足迹日历和本机书签索引。支持按专辑分组选集、收藏单集连播，离线查看有效下载组成的书单。",
-          "专辑页支持滑动切换目录、书签和相关作品，保留各自的浏览位置。简介默认展开，点按长简介可收起。",
-          "修正目录播放标记、简介换行和片头片尾，支持离线修改跳过设置。新增定时播完本章、应用混音和系统单集收藏。",
-          "新增头像裁剪、读者注册和邮箱验证。支持直放和本机文件的 13 种音效，快节奏可加速长静音。",
-          "播放器支持片段复听、切换音源和导入本机字幕。可定位到刚才 30 秒，或自选起止点和次数。",
-          "同一段可定位的音频内拖动进度时减少重复请求。按选集顺序前后切换，换书单时清除旧的预读。",
-          "支持手动或定期检查 GitHub 上的 iOS 正式版，更新日志可离线查看。",
-        ]
-      )
-      release(
-        "0.0.1",
-        [
-          "首次提供原生 iPhone 播放器。支持站点登录、书库、收藏和书单。",
-          "支持原音播放、服务器转码、断点续听、授权下载、书签和跨设备进度同步。",
-        ]
-      )
-    }.scrollContentBackground(.hidden).readerPage("更新日志")
+      if let entries {
+        if entries.isEmpty {
+          Text("本机更新日志暂不可用，可以在 GitHub 查看。").foregroundStyle(Color.muted)
+        }
+        ForEach(entries) { entry in
+          Section {
+            ForEach(entry.groups.indices, id: \.self) { index in
+              group(entry.groups[index])
+            }
+            if let page = entry.page {
+              Link("查看 \(entry.id) 发布页", destination: page).font(.subheadline)
+            }
+          } header: {
+            HStack {
+              Text("Audnext \(entry.id)").font(.headline)
+              if entry.id == AppVersion.installed { Text("当前版本").font(.caption).foregroundStyle(Color.forest) }
+            }.textCase(nil)
+          }
+        }
+      } else {
+        ProgressView("正在读取更新日志")
+      }
+      if let url = URL(string: "https://github.com/\(PublishedUpdate.repo)/releases") {
+        Link("在 GitHub 查看所有版本", destination: url)
+      }
+    }
+    .scrollContentBackground(.hidden).readerPage("更新日志")
+    .task {
+      guard entries == nil else { return }
+      let file = Bundle.main.url(forResource: "CHANGELOG", withExtension: "md")
+      entries = await Self.read(file)
+    }
   }
 
-  private func release(_ version: String, _ notes: [String]) -> some View {
-    Section {
-      ForEach(notes, id: \.self) { note in
+  nonisolated private static func read(_ file: URL?) async -> [ReleaseChanges] {
+    guard let file, let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+    return ReleaseChanges.catalog(text)
+  }
+
+  private func group(_ section: ReleaseChanges.Group) -> some View {
+    VStack(alignment: .leading, spacing: 11) {
+      if let title = section.title { Text(title).font(.headline) }
+      ForEach(section.entries.indices, id: \.self) { row in
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-          Circle().fill(Color.forest).frame(width: 5, height: 5).offset(y: -3)
-          Text(note).font(.subheadline).lineSpacing(3)
+          Text("•").font(.body.bold()).foregroundStyle(Color.forest).accessibilityHidden(true)
+          Text(section.entries[row]).font(.subheadline).lineSpacing(3).textSelection(.enabled)
         }
       }
-    } header: {
-      HStack {
-        Text("Audnext \(version)").font(.headline)
-        if version == AppVersion.installed { Text("当前版本").font(.caption).foregroundStyle(Color.forest) }
-      }.textCase(nil)
-    }
+    }.padding(.vertical, 6)
   }
 }

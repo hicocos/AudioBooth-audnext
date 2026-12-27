@@ -65,3 +65,38 @@ private func releaseJSON(_ version: String, owner: String = PublishedUpdate.repo
   await reboot.check(manual: true, now: now) { later }
   #expect(reboot.offered?.id == later.id)
 }
+
+@Test func bundledChangelogMatchesInstalledVersionAndOfficialLinks() throws {
+  let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("CHANGELOG.md")
+  let entries = ReleaseChanges.catalog(try String(contentsOf: path, encoding: .utf8))
+  let current = try #require(entries.first)
+  #expect(current.id == AppVersion.installed)
+  #expect(current.groups.count >= 4 && current.groups.allSatisfy { !$0.entries.isEmpty })
+  #expect(entries.map(\.version) == entries.map(\.version).sorted(by: >))
+  for entry in entries {
+    #expect(
+      entry.page?.absoluteString == "https://github.com/hicocos/AudioBooth-audnext/releases/tag/v\(entry.version)"
+    )
+  }
+  #expect(entries.contains { $0.id == "0.0.2" })
+}
+
+@Test func updateHighlightsStripFormattingAndLeaveDownloadsToVerifiedLinks() {
+  let details = """
+    **iPhone**
+    [安装包](https://example.org/check)
+    ## 本次更新
+    - **播放器**　继续播放
+    - [书架](https://example.org/info)　批量选集
+
+    **SHA-256**
+    00000000000000000000
+    """
+  let result = ReleaseChanges.highlights(details)
+  #expect(result == "• 播放器　继续播放\n\n• 书架　批量选集")
+  #expect(ReleaseChanges.highlights("只有一条更新") == "只有一条更新")
+  #expect(ReleaseChanges.highlights("## New Features\r\n- New player") == "• New player")
+  let catalog = ReleaseChanges.catalog("## 0.0.3（构建号 3）\n- 变更\n## ../invalid\n- 未知版本\n## 0.0.3\n- 重复版本")
+  #expect(catalog.count == 1 && catalog.first?.groups.first?.entries == ["变更"])
+}
