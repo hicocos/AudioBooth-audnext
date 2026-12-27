@@ -86,7 +86,11 @@ struct PublishedUpdate: Sendable, Identifiable {
     notes = String((release.body ?? "").prefix(12_000)).trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  static func latest(via transport: any Transport = SiteTransport()) async throws -> Self {
+  // Keep one cookie-free session for the public release endpoint. It shares
+  // neither site credentials nor the lifetime of a signed-in reader.
+  private static let releases = SiteTransport()
+
+  static func latest(via transport: any Transport = releases) async throws -> Self {
     guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else {
       throw ReaderError.invalidResponse
     }
