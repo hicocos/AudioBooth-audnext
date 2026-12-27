@@ -259,7 +259,7 @@ private func authorizedBook(_ edition: Edition) throws -> OfflineBook {
   await player.shutDown()
 }
 
-@Test func editionAwareReadingLists() throws {
+@Test func editionAwareReadingLists() async throws {
   let edition = Edition()
   var copy = try authorizedBook(edition)
   let timeline = copy.manifest.timeline
@@ -311,6 +311,18 @@ private func authorizedBook(_ edition: Edition) throws -> OfflineBook {
   let ready = try #require(rebuilt.licensed([copy]))
   #expect(ready.items.count == 3 && ready.items[0].id.trackId == old)
   #expect(ready.items[0].selection?.track.id == edition.first)
+  let online = try await CollectionPlayback.prepare(list, offline: false)
+  let local = try await CollectionPlayback.prepare(ready, offline: true)
+  for plan in [online, local] {
+    let middle = try #require(plan.index(for: later.id))
+    #expect(middle == 1 && plan.requests.count == 3)
+    #expect(plan.index(for: early.id) == 0 && plan.index(for: whole.id) == 2)
+    #expect(plan.index(for: missing.id) == nil)
+    #expect(plan.requests[middle - 1].selection?.track.id == edition.first)
+    #expect(plan.requests[middle + 1].selection == nil)
+  }
+  #expect(online.requests.allSatisfy { $0.download == nil })
+  #expect(local.requests.allSatisfy { $0.download == edition.version })
   #expect(rebuilt.licensed([]) == nil)
   copy.status = .revoked
   #expect(rebuilt.licensed([copy]) == nil)

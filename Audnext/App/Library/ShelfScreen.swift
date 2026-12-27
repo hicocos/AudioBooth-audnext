@@ -202,6 +202,11 @@ struct FavoriteTracksList: View {
             }
             .buttonStyle(.plain).disabled(favorite.selection == nil || !reader.rules.webPlayback)
             Menu {
+              if let chosen = request(favorite), reader.rules.webPlayback {
+                Button("从这集开始连播", systemImage: "play.circle") {
+                  command = Task { await playAll(from: chosen.id) }
+                }.disabled(preparing)
+              }
               NavigationLink(value: ReaderRoute.book(favorite.item.id)) { Label("专辑详情", systemImage: "book") }
               if reader.rules.collectionTracks == true, favorite.selection != nil {
                 Button("加入书单", systemImage: "text.badge.plus") { pick = favorite }
@@ -230,7 +235,7 @@ struct FavoriteTracksList: View {
     }
   }
 
-  private func playAll() async {
+  private func playAll(from selection: CollectionMember? = nil) async {
     guard !preparing else { return }
     preparing = true
     problem = nil
@@ -243,11 +248,25 @@ struct FavoriteTracksList: View {
         problem = "收藏已变化，请重新开始连播。"
         return
       }
-      guard let first = requests.first else {
+      guard !requests.isEmpty else {
         problem = "收藏的音频暂时都不可播放。"
         return
       }
-      reader.play(first, then: Array(requests.dropFirst()))
+      let index: Int
+      if let selection {
+        guard let selected = requests.firstIndex(where: { $0.id == selection }) else {
+          problem = "这集已移除或音频版本有变化，请刷新收藏后重试。"
+          return
+        }
+        index = selected
+      } else {
+        index = 0
+      }
+      reader.play(
+        requests[index],
+        then: Array(requests.dropFirst(index + 1)),
+        precededBy: Array(requests.prefix(index))
+      )
     } catch { if !Task.isCancelled { problem = ReaderError.message(error) } }
   }
 

@@ -29,6 +29,48 @@ struct CollectionGroup: Identifiable, Sendable {
   }
 }
 
+/// Keep the source edit keys separate from playback IDs, which may have
+/// been remapped by a newer edition. Starting in the middle preserves both
+/// sides of the list and skips unavailable entries in either direction.
+struct CollectionPlayback: Sendable {
+  let groups: [CollectionGroup]
+  let requests: [PlayRequest]
+  private let indices: [CollectionMember: Int]
+
+  static func prepare(_ list: BookCollection, offline: Bool) async throws -> Self {
+    try Task.checkCancellation()
+    let groups = list.groups
+    var positions: [CollectionMember: Int] = [:]
+    var sequence: [PlayRequest] = []
+    var seen: [CollectionMember: Int] = [:]
+    for group in groups {
+      try Task.checkCancellation()
+      for member in group.entries {
+        positions[member.id] = sequence.count
+        guard member.playable, !offline || member.mediaVersionId != nil else { continue }
+        let request = PlayRequest(
+          member.itemId,
+          title: member.title,
+          selection: member.selection,
+          download: offline ? member.mediaVersionId : nil
+        )
+        if let existing = seen[request.id] {
+          positions[member.id] = existing
+        } else {
+          seen[request.id] = sequence.count
+          sequence.append(request)
+        }
+      }
+    }
+    return Self(groups: groups, requests: sequence, indices: positions)
+  }
+
+  func index(for original: CollectionMember) -> Int? {
+    guard let index = indices[original], requests.indices.contains(index) else { return nil }
+    return index
+  }
+}
+
 extension BookCollection {
   var groups: [CollectionGroup] { CollectionGroup.ordered(items) }
   var ordered: [CollectionEntry] { groups.flatMap(\.entries) }
@@ -102,11 +144,27 @@ struct LocalListOrder: Codable, Sendable {
 
   func licensed(_ downloads: [OfflineBook]) -> BookCollection? {
     let available = Dictionary(grouping: downloads.filter(\.valid), by: { $0.book.id })
+    var byVersion: [ReaderID: [ReaderID: Track]] = [:]
+    return licensed(available: available, byVersion: &byVersion)
+  }
+
+  private func licensed(
+    available: [ReaderID: [OfflineBook]],
+    byVersion: inout [ReaderID: [ReaderID: Track]]
+  ) -> BookCollection? {
     let entries: [CollectionEntry] = items.compactMap { member in
-      guard let matching = available[member.source.itemId] else { return nil }
+      guard !Task.isCancelled, let matching = available[member.source.itemId] else { return nil }
       let eligible = matching.filter { member.version == nil || $0.id == member.version }
       guard eligible.count == 1, let copy = eligible.first else { return nil }
-      let track = member.playableTrack.flatMap { id in copy.manifest.timeline.tracks.first(where: { $0.id == id }) }
+      var track: Track?
+      if let key = member.playableTrack {
+        // A long album can be present in several saved playlists. Index
+        // its validated track IDs only once across this entire rebuild.
+        if byVersion[copy.id] == nil {
+          byVersion[copy.id] = Dictionary(uniqueKeysWithValues: copy.manifest.timeline.tracks.map { ($0.id, $0) })
+        }
+        track = byVersion[copy.id]?[key]
+      }
       if member.source.trackId != nil && track == nil { return nil }
       let preview = PreviewInfo(
         coverUrl: copy.book.cover?.url,
@@ -126,6 +184,23 @@ struct LocalListOrder: Codable, Sendable {
     }
     guard !entries.isEmpty else { return nil }
     return BookCollection(collectionId: id, revision: revision, name: title, items: entries)
+  }
+
+  static func rebuild(_ files: DeviceFiles, name: String, copies: [OfflineBook]) async throws -> [BookCollection] {
+    let orders: [LocalListOrder] = try files.load(name) ?? []
+    let available = Dictionary(grouping: copies.filter(\.valid), by: { $0.book.id })
+    var byVersion: [ReaderID: [ReaderID: Track]] = [:]
+    var result: [BookCollection] = []
+    for order in orders {
+      try Task.checkCancellation()
+      if let list = order.licensed(available: available, byVersion: &byVersion) { result.append(list) }
+    }
+    return result
+  }
+
+  static func encode(_ values: [BookCollection]) async throws -> Data {
+    try Task.checkCancellation()
+    return try Wire.encode(values.map(Self.init))
   }
 }
 
@@ -150,7 +225,10 @@ final class ReadingLists {
       do {
         let values = try await api.collections(tracks: tracks)
         try Task.checkCancellation()
-        if token == serial { try? files.save(values.map(LocalListOrder.init), as: file) }
+        if token == serial, let data = try? await LocalListOrder.encode(values) {
+          try Task.checkCancellation()
+          if token == serial { try? files.saveEncoded(data, as: file) }
+        }
         return values
       } catch {
         if (error as? ReaderError)?.removesPreview == true && token == serial { try? files.remove(file) }
@@ -158,9 +236,17 @@ final class ReadingLists {
       }
     }
     guard downloads.allowed else { return [] }
-    let orders: [LocalListOrder] = try files.load(file) ?? []
     let copies = Array(downloads.books.values)
-    return orders.compactMap { $0.licensed(copies) }
+    let result = try await LocalListOrder.rebuild(files, name: file, copies: copies)
+    try Task.checkCancellation()
+    guard downloads.allowed else { return [] }
+    // Rights can change while the local index is being read.
+    let available = Set(downloads.books.values.filter(\.valid).map(\.id))
+    return result.compactMap { list in
+      let selected = list.items.filter { entry in entry.mediaVersionId.map(available.contains) == true }
+      guard !selected.isEmpty else { return nil }
+      return BookCollection(collectionId: list.id, revision: list.revision, name: list.name, items: selected)
+    }
   }
 
   func forget(_ id: ReaderID) {

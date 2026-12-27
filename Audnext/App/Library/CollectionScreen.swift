@@ -5,6 +5,8 @@ struct CollectionScreen: View {
   @Environment(\.dismiss) private var dismiss
   let id: ReaderID
   @State private var list: BookCollection?
+  @State private var playback: CollectionPlayback?
+  @State private var loadID = ReaderID()
   @State private var problem: String?
   @State private var busy = false
   @State private var name = ""
@@ -17,8 +19,8 @@ struct CollectionScreen: View {
   var body: some View {
     List {
       if let problem { StatusLine(problem) { Task { await load() } } }
-      if let list {
-        let groups = list.groups
+      if let list, let playback {
+        let groups = playback.groups
         if offline { Text("仅显示本机可收听的内容").font(.footnote).foregroundStyle(Color.muted) }
         if !list.items.isEmpty {
           HStack {
@@ -27,7 +29,7 @@ struct CollectionScreen: View {
             Button("顺序播放", systemImage: "play.fill") {
               if let first = groups.first?.entries.first { play(from: first) }
             }
-            .disabled(!reader.rules.webPlayback || !list.items.contains(where: \.playable))
+            .disabled(!reader.rules.webPlayback || playback.requests.isEmpty)
           }.listRowBackground(Color.clear)
           ForEach(groups) { group in
             album(group)
@@ -36,7 +38,7 @@ struct CollectionScreen: View {
             var ordered = groups
             ordered.move(fromOffsets: offsets, toOffset: destination)
             let next = ordered.flatMap { $0.entries.map(\.id) }
-            guard next != list.ordered.map(\.id) else { return }
+            guard next != groups.flatMap({ $0.entries.map(\.id) }) else { return }
             edit(removing: list.items.map(\.id), adding: next)
           }.moveDisabled(offline || !reader.online)
         } else {
@@ -162,24 +164,29 @@ struct CollectionScreen: View {
   }
 
   private func play(from item: CollectionEntry) {
-    guard let items = list?.ordered, let index = items.firstIndex(where: { $0.id == item.id }) else { return }
-    let requests = items[index...].filter(\.playable).map {
-      PlayRequest($0.itemId, title: $0.title, selection: $0.selection, download: offline ? $0.mediaVersionId : nil)
-    }
-    if let first = requests.first { reader.play(first, then: Array(requests.dropFirst())) }
+    guard let playback, let index = playback.index(for: item.id) else { return }
+    let items = playback.requests
+    reader.play(items[index], then: Array(items.dropFirst(index + 1)), precededBy: Array(items.prefix(index)))
   }
 
   private func load() async {
+    let token = ReaderID()
+    loadID = token
     do {
       let online = reader.online
       let values = try await reader.lists.load(online: online, tracks: reader.rules.collectionTracks == true)
+      let match = values.first { $0.id == id }
+      var plan: CollectionPlayback?
+      if let match { plan = try await CollectionPlayback.prepare(match, offline: !online) }
       try Task.checkCancellation()
+      guard loadID == token, reader.online == online else { return }
       offline = !online
-      list = values.first { $0.id == id }
+      list = match
+      playback = plan
       problem = list == nil ? "找不到这份书单。" : nil
     } catch {
-      if !Task.isCancelled {
-        if (error as? ReaderError)?.removesPreview == true { list = nil }
+      if !Task.isCancelled, loadID == token {
+        if (error as? ReaderError)?.removesPreview == true { list = nil; playback = nil }
         problem = ReaderError.message(error)
       }
     }

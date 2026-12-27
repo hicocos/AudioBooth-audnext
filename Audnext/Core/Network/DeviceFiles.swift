@@ -45,7 +45,12 @@ struct DeviceFiles: Sendable {
 
   func save<T: Encodable>(_ value: T, as name: String) throws {
     do {
-      let data = try Wire.encode(value)
+      try saveEncoded(Wire.encode(value), as: name)
+    } catch { throw ReaderError.storage }
+  }
+
+  func saveEncoded(_ data: Data, as name: String) throws {
+    do {
       var options: Data.WritingOptions = [.atomic]
       #if os(iOS)
       options.insert(.completeFileProtectionUntilFirstUserAuthentication)
