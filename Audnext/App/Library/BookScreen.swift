@@ -5,12 +5,17 @@ struct BookScreen: View {
   let shared: BookLink?
   @State private var ignoredPosition = false
 
-  init(id: ReaderID, shared: BookLink? = nil) {
+  init(id: ReaderID, shared: BookLink? = nil, initialTab: AlbumTab = .chapters) {
     self.id = id
     self.shared = shared
+    _tab = State(initialValue: initialTab)
   }
 
   @Environment(ReaderContext.self) private var reader
+  @State private var tab: AlbumTab
+  @State private var revision = 0
+  @State private var introduction: String?
+  @State private var requestID = ReaderID()
   @State private var detail: BookDetail?
   @State private var progress: ReadingProgress?
   @State private var completion: Completion?
@@ -23,36 +28,49 @@ struct BookScreen: View {
   }
 
   var body: some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 20) {
-        if let problem { StatusLine(problem) { Task { await load() } } }
-        if let book = detail {
-          BookHeader(book: book)
-          if let shared, shared.atMs != nil, !ignoredPosition {
-            sharedMoment(shared, book: book)
+    ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          Color.clear.frame(height: 0).id(AlbumAnchor.top)
+          if let problem { StatusLine(problem) { Task { await load() } }.padding(.horizontal, 18) }
+          if let book = detail {
+            VStack(alignment: .leading, spacing: 14) {
+              BookHeader(book: book)
+              if let shared, shared.atMs != nil, !ignoredPosition {
+                sharedMoment(shared, book: book)
+              }
+              controls(book)
+              BookDownload(book: book)
+              if let introduction {
+                BookIntroduction(text: introduction, space: id) {
+                  proxy.scrollTo(AlbumAnchor.introduction, anchor: .top)
+                }
+                .id(AlbumAnchor.introduction)
+              }
+            }
+            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 8)
+            AlbumSections(book: book, position: currentMs, refresh: revision, selection: $tab, outer: proxy) {
+              sheet = .chapters
+            }.id(book.mediaVersionId)
+          } else if problem == nil {
+            ProgressView().frame(maxWidth: .infinity).padding(.top, 100)
           }
-          controls(book)
-          BookDownload(book: book)
-          if let summary = BookDetail.cleanIntroduction(book.description) {
-            BookIntroduction(text: summary)
-          }
-          if let timeline = book.timeline {
-            contents(book, timeline: timeline)
-          } else {
-            ContentUnavailableView("暂无可用音频", systemImage: "waveform.slash")
-          }
-          if reader.online {
-            RelatedBooks(book: book)
-          }
-        } else if problem == nil {
-          ProgressView().frame(maxWidth: .infinity).padding(.top, 100)
         }
       }
-      .padding(.horizontal, 20).padding(.vertical, 18)
+      .coordinateSpace(name: id)
+      .simultaneousGesture(
+        DragGesture(minimumDistance: 30).onEnded { value in
+          guard value.startLocation.x > 24 else { return }
+          let next = tab.moved(by: value.translation)
+          if next != tab { tab = next }
+        }
+      )
     }
     .readerPage("专辑详情")
     .task(id: id) { await load() }
-    .refreshable { await load() }
+    .refreshable {
+      await load(); revision += 1
+    }
     .toolbar {
       if let book = detail {
         ToolbarItem(placement: .topBarTrailing) {
@@ -91,6 +109,7 @@ struct BookScreen: View {
         }
       }
     }
+    .onChange(of: sheet) { previous, _ in if previous == .bookmarks { revision += 1 } }
     .sheet(item: $sheet) { option in
       if let book = detail {
         switch option {
@@ -180,45 +199,26 @@ struct BookScreen: View {
     }
   }
 
-  @ViewBuilder
-  private func contents(_ book: BookDetail, timeline: Timeline) -> some View {
-    let active = timeline.chapterIndex(at: currentMs)
-    let first = min(max(0, (active ?? 0) - 1), max(0, timeline.sections.count - 6))
-    VStack(spacing: 6) {
-      HStack {
-        Text("目录").font(.title3.bold()).foregroundStyle(Color.ink)
-        Text("\(timeline.sections.count) 集").font(.subheadline).foregroundStyle(Color.muted)
-        Spacer()
-        Button("全部章节") { sheet = .chapters }.font(.subheadline.weight(.medium))
-      }.padding(.bottom, 6)
-      ForEach(first..<min(first + 6, timeline.sections.count), id: \.self) { index in
-        let chapter = timeline.sections[index]
-        Button {
-          let point = timeline.position(at: chapter.startMs)
-          reader.play(PlayRequest(id, title: book.title, position: point, fromDirectory: true))
-        } label: {
-          ChapterRow(book: book, chapter: chapter, number: index + 1, progress: currentMs)
-        }
-        .buttonStyle(.plain)
-        .disabled(!book.canPlay || !reader.rules.webPlayback)
-      }
-    }
-  }
-
   private func load() async {
+    let token = ReaderID()
+    requestID = token
     do {
       async let head = reader.api.book(id)
       async let position = try? reader.api.progress(id)
       async let status = try? reader.api.completion(id)
       let value = try await head
       try Task.checkCancellation()
+      guard requestID == token else { return }
+      introduction = BookDetail.cleanIntroduction(value.description)
       detail = value
       reader.downloads.observePermissions(value)
       reader.library.refreshFavorite(value)
-      progress = await position
-      completion = await status
+      let metadata = await (position, status)
+      guard requestID == token, !Task.isCancelled else { return }
+      progress = metadata.0
+      if !changing { completion = metadata.1 }
       problem = nil
-    } catch { if !Task.isCancelled { problem = ReaderError.message(error) } }
+    } catch { if !Task.isCancelled, requestID == token { problem = ReaderError.message(error) } }
   }
 
   private func toggle(_ current: Completion) async {
@@ -288,58 +288,62 @@ private struct BookHeader: View {
   }
 }
 
-private struct RelatedBooks: View {
-  @Environment(ReaderContext.self) private var reader
-  let book: BookDetail
-  @State private var results: [BookSummary] = []
-
-  private var category: (String, CatalogFilter)? {
-    if let series = book.series.first {
-      return ("同系列书目", CatalogFilter(library: book.libraryId, sort: .volume, entity: series.id, kind: .series))
-    }
-    if let author = book.authors.first {
-      return ("同作者书目", CatalogFilter(library: book.libraryId, entity: author.id, kind: .authors))
-    }
-    if let narrator = book.narrators.first {
-      return ("同演播书目", CatalogFilter(library: book.libraryId, entity: narrator.id, kind: .narrators))
-    }
-    return nil
-  }
-
-  var body: some View {
-    VStack(spacing: 0) {
-      if let (title, filter) = category, !results.isEmpty {
-        BookRail(title: title, books: results, route: .catalog(title, filter))
-      } else {
-        Color.clear.frame(height: 1)
-      }
-    }
-    .task(id: book.id) {
-      results = []
-      guard let (_, filter) = category, let page = try? await reader.api.books(filter), !Task.isCancelled else {
-        return
-      }
-      results = Array(page.items.filter { $0.id != book.id }.prefix(8))
-    }
-  }
-}
-
 private struct BookIntroduction: View {
   @Environment(\.readerMotion) private var motion
   let text: String
-  @State private var expanded = false
+  let space: ReaderID
+  let reveal: () -> Void
+  @State private var expanded = true
   @State private var fullHeight: CGFloat = 0
   @State private var shortHeight: CGFloat = 0
+  @State private var above = false
+
+  private var collapsible: Bool { shortHeight > 0 && fullHeight > shortHeight + 1 }
 
   private var content: some View {
     Text(text).font(.subheadline).foregroundStyle(Color.muted).lineSpacing(5)
+      .multilineTextAlignment(.leading)
       .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      SectionTitle("简介")
-      content.lineLimit(expanded ? nil : 4).textSelection(.enabled)
+    Group {
+      if collapsible {
+        Button {
+          withAnimation(motion ? .easeInOut(duration: 0.22) : nil) {
+            if expanded && above { reveal() }
+            expanded.toggle()
+          }
+        } label: {
+          block
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(expanded ? "收起简介" : "展开简介")
+        .contextMenu {
+          Button("复制简介", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+        }
+      } else {
+        block.textSelection(.enabled)
+      }
+    }
+    .onGeometryChange(for: Bool.self) {
+      $0.frame(in: .named(space)).minY < -1
+    } action: {
+      above = $0
+    }
+  }
+
+  private var block: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack {
+        Text("简介").font(.headline).foregroundStyle(Color.ink).accessibilityAddTraits(.isHeader)
+        Spacer()
+        if collapsible {
+          Label(expanded ? "收起简介" : "展开简介", systemImage: expanded ? "chevron.up" : "chevron.down")
+            .font(.subheadline.weight(.medium)).foregroundStyle(Color.forest)
+        }
+      }.frame(minHeight: 36)
+      content.lineLimit(expanded ? nil : 4).fixedSize(horizontal: false, vertical: true)
         .background {
           content.lineLimit(4).fixedSize(horizontal: false, vertical: true).hidden()
             .onGeometryChange(for: CGFloat.self) {
@@ -355,11 +359,6 @@ private struct BookIntroduction: View {
               fullHeight = $0
             }
         }
-      if fullHeight > shortHeight + 1 {
-        Button(expanded ? "收起简介" : "展开简介", systemImage: expanded ? "chevron.up" : "chevron.down") {
-          withAnimation(motion ? .easeInOut(duration: 0.22) : nil) { expanded.toggle() }
-        }.font(.subheadline.weight(.medium)).frame(minHeight: 38)
-      }
-    }
+    }.contentShape(Rectangle())
   }
 }

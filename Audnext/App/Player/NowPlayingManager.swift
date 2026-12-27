@@ -41,7 +41,9 @@ final class NowPlayingManager {
   func update(_ info: PlayingInfo) {
     // A queued remote seek belongs to the old episode's clock. Rebind
     // controls on a scope change but leave the album image and download intact.
-    let changed = current?.selection != info.selection || current?.seekStep != info.seekStep
+    let changed =
+      current?.selection != info.selection || current?.sequenceID != info.sequenceID
+      || current?.seekStep != info.seekStep
     if changed {
       unbindCommands()
       bindCommands(step: info.seekStep)

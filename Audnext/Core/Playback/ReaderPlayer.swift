@@ -8,6 +8,7 @@ final class ReaderPlayer {
   let progress: ProgressQueue
   let hearts: PlaybackFavorites
   var supportsFavorites = false { didSet { if oldValue != supportsFavorites { publish() } } }
+  var sequenceID = ReaderID()
   var sequenceOffset = 0
   var journal: ListeningJournal?
   let output: any AudioOutput
@@ -169,22 +170,28 @@ final class ReaderPlayer {
 
   func play(
     _ entry: PlayRequest,
-    then following: [PlayRequest] = [],
+    then following: [PlayRequest]? = nil,
     decision: OfflineResumeChoice.Decision? = nil
   ) {
-    if current?.id == entry.id, entry.position == nil, entry.selection == current?.selection,
-      current?.download == entry.download, hasSession, book != nil
-    {
-      if !following.isEmpty { queue = following }
+    // Reopening the current book can resume its list. Choosing a new list
+    // (even one with a single item) or an individual episode replaces it.
+    let sameEntry =
+      current?.id == entry.id && current?.selection == entry.selection
+      && current?.download == entry.download && (entry.stream == nil || entry.stream == current?.stream)
+    let keepList = sameEntry && entry.selection == nil && following == nil
+    if sameEntry, entry.position == nil, hasSession, book != nil {
+      if !keepList {
+        replaceFollowing(following ?? [], after: entry)
+        if case .episodes(let count) = sleep { setSleep(chapters: count) }
+        publish()
+      }
       resume()
       return
     }
     let old = retire()
     resumeAtChapter = false
-    sequenceOffset = 0
     resumeChoice = nil
     pausedSeek = nil
-    let previousList = current == nil && savedQueue?.current.id == entry.id ? savedQueue?.following : nil
     current = entry
     sessionPreference = entry.stream ?? preference
     book = nil
@@ -194,9 +201,7 @@ final class ReaderPlayer {
     state = .loading
     wantsPlayback = true
     notice = nil
-    var seen: Set<CollectionMember> = [entry.id]
-    let items = following.isEmpty ? previousList ?? [] : following
-    queue = items.filter { seen.insert($0.id).inserted }
+    if !keepList { replaceFollowing(following ?? [], after: entry) }
     recoveryCount = 0
     stableAfter = nil
     reopenedLease = false

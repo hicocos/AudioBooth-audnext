@@ -172,9 +172,67 @@ func creationTimeoutUsesSameKeyAndBody(retryRateLimited: Bool) async throws {
   #expect(!restored.hasSession)
   #expect(restored.savedQueue?.current.position == timeline.position(at: 65_200))
   #expect(restored.savedQueue?.following == [last])
+  let oldSequence = audio.info?.sequenceID
+  player.play(entries[1], then: [])
+  #expect(player.queue.isEmpty && player.savedQueue?.following.isEmpty == true)
+  #expect(audio.info?.queueIndex == 0 && audio.info?.queueCount == 1)
+  #expect(audio.info?.sequenceID != oldSequence && player.positionMs == 65_200)
   #expect(await stub.count("/api/v1/playback/sessions") == 1)
   await player.shutDown()
   #expect(try files.names(ending: SavedPlaybackQueue.file).isEmpty)
+}
+
+@Test @MainActor func singleEpisodeReplacesBothSavedAndPreloadedLists() async throws {
+  let edition = Edition()
+  let layout: Timeline = try Wire.decode(from: Data(edition.layout.utf8))
+  let episodes = layout.tracks.map {
+    PlayRequest(edition.item, title: "海岸", selection: TrackSelection(version: layout.mediaVersionId, track: $0))
+  }
+  let stub = Stub { request, _ in
+    let path = request.url?.path ?? ""
+    if path.hasSuffix("/\(edition.item)") { return Response(200, data: edition.detail) }
+    if path.hasSuffix("/skip-settings") { return Response(404) }
+    if path.hasSuffix("/sessions") { return Response(201, data: edition.playback()) }
+    if path.hasSuffix("/close") { return Response(200, data: Data(edition.lease("closed").utf8)) }
+    if path.hasSuffix("/sync/batches") { return try Edition.receipt(#require(request.httpBody)) }
+    throw ReaderError.invalidResponse
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer { try? FileManager.default.removeItem(at: files.folder) }
+  let audio = OutputStub()
+  let player = try ReaderPlayer(
+    api: api,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files),
+    output: audio
+  )
+  try files.save(SavedPlaybackQueue(episodes[0], following: [episodes[1]], cursor: nil), as: SavedPlaybackQueue.file)
+  player.restoreQueue(from: files)
+  player.play(episodes[0], then: [])
+  await player.operation?.value
+  #expect(player.queue.isEmpty && player.savedQueue?.following.isEmpty == true)
+  player.play(episodes[0], then: [episodes[0], episodes[1], episodes[1]])
+  #expect(player.queue == [episodes[1]])
+  audio.tick(59_500)
+  #expect(audio.upcoming != nil)
+  player.play(episodes[0])
+  #expect(audio.upcoming == nil && player.queue.isEmpty && audio.info?.hasNext == false)
+  audio.tick(60_000)
+  await player.operation?.value
+  #expect(audio.advances == 0 && player.state == .idle)
+  let book = PlayRequest(edition.item, title: "海岸")
+  player.play(book, then: [episodes[1]])
+  await player.operation?.value
+  player.pause()
+  player.setSleep(chapters: 1)
+  let before = audio.info?.sequenceID
+  player.play(book)
+  #expect(player.state == .playing && player.queue == [episodes[1]])
+  #expect(player.sleep != nil && audio.info?.sequenceID == before)
+  player.play(book, then: [])
+  #expect(player.queue.isEmpty && audio.info?.sequenceID != before)
+  await player.shutDown()
 }
 
 @Test func exactTimeInputRespectsTheCurrentSelection() {

@@ -31,6 +31,7 @@ enum SystemControl: Sendable {
 
 struct PlayingInfo: Sendable {
   let item: ReaderID
+  let sequenceID: ReaderID
   let selection: CollectionMember
   let hasNext: Bool
   let title: String
@@ -62,6 +63,7 @@ protocol AudioOutput: AnyObject {
   func load(_ source: AudioSource, at ms: Int64, id: ReaderID) throws
   func seekInFile(to ms: Int64, id: ReaderID) -> Bool
   func stage(_ source: AudioSource, id: ReaderID) -> Bool
+  func discardUpcoming()
   func advance(to id: ReaderID) -> Bool
   func play(rate: Double) throws
   func pause()
@@ -76,6 +78,7 @@ extension AudioOutput {
   func setEffects(_ preset: SoundPreset, fast: Bool) {}
   func seekInFile(to ms: Int64, id: ReaderID) -> Bool { false }
   func stage(_ source: AudioSource, id: ReaderID) -> Bool { false }
+  func discardUpcoming() {}
   func advance(to id: ReaderID) -> Bool { false }
 }
 

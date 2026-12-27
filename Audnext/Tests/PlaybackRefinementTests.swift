@@ -183,10 +183,11 @@ import Testing
   controller.reset()
 }
 
-@Test @MainActor func boundedTranscodePreloadsOnlyAfterLastByte() async throws {
+@Test(arguments: [false, true])
+@MainActor func boundedTranscodePreloadsOnlyAfterLastByte(sleepAfterPrefetch: Bool) async throws {
   let edition = Edition()
   let future = ReaderID()
-  let stub = Stub { request, _ in
+  let stub = Stub { request, attempt in
     let path = request.url?.path ?? ""
     if path.hasSuffix("/\(edition.item)") { return Response(200, data: edition.detail) }
     if path.hasSuffix("/skip-settings") { return Response(404) }
@@ -203,7 +204,11 @@ import Testing
         let forceTranscode: Bool?
       }
       let target: Target = try Wire.decode(from: #require(request.httpBody))
-      #expect(target.ifTargetId == edition.target)
+      if attempt == 1 {
+        #expect(target.ifTargetId == edition.target)
+      } else {
+        #expect(sleepAfterPrefetch && attempt == 2 && target.ifTargetId == nil)
+      }
       #expect(target.position.bookMs == 60000 && target.position.trackId == edition.second)
       #expect(target.forceTranscode == nil)
       let next = String(decoding: edition.playback(at: 60000, start: 55000), as: UTF8.self)
@@ -239,11 +244,19 @@ import Testing
   audio.tick(58_000)
   await player.prefetch?.value
   #expect(audio.upcoming != nil && player.playback?.targetId == edition.target && player.positionMs == 58000)
+  if sleepAfterPrefetch { player.setSleep(chapters: 1) }
   audio.tick(60_000)
-  #expect(audio.advances == 1 && player.playback?.targetId == future && player.mode == .direct)
+  if sleepAfterPrefetch {
+    #expect(player.state == .paused && player.playback == nil && player.positionMs == 60_000)
+    #expect(audio.current == nil && audio.upcoming == nil)
+    player.resume()
+    await player.operation?.value
+  }
+  let advances = sleepAfterPrefetch ? 0 : 1
+  #expect(audio.advances == advances && player.playback?.targetId == future && player.mode == .direct)
   #expect(player.positionMs == 60000 && audio.mediaMs == 0 && player.state == .playing)
   audio.event?(old, .ended)
-  #expect(audio.advances == 1 && player.track?.id == edition.second)
+  #expect(audio.advances == advances && player.track?.id == edition.second)
   await player.shutDown()
 }
 

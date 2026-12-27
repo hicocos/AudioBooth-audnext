@@ -47,6 +47,7 @@ extension ReaderPlayer {
     output.update(
       PlayingInfo(
         item: book.id,
+        sequenceID: sequenceID,
         selection: current?.id ?? CollectionMember(book.id),
         hasNext: canNext,
         title: privateLockScreen ? "Audnext" : book.title,

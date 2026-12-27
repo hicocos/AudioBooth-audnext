@@ -226,13 +226,13 @@ final class ReaderContext {
     await overview
   }
 
-  func play(_ entry: PlayRequest, then queue: [PlayRequest] = []) {
+  func play(_ entry: PlayRequest, then queue: [PlayRequest]? = nil) {
     guard active else { return }
     guard rules.webPlayback else {
       message = ReaderError.server(403, "APP_PLAYBACK_REQUIRED").errorDescription
       return
     }
-    if let point = entry.position, entry.id == player.current?.id, player.hasSession,
+    if queue == nil, let point = entry.position, entry.id == player.current?.id, player.hasSession,
       player.timeline?.contains(point) == true
     {
       player.seek(entry.startsChapter ? player.chapterStart(point.bookMs) : point.bookMs)

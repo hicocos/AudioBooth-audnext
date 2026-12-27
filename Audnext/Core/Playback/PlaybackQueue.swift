@@ -27,6 +27,23 @@ struct SavedPlaybackQueue: Codable, Equatable, Sendable {
 }
 
 extension ReaderPlayer {
+  func replaceFollowing(_ entries: [PlayRequest], after entry: PlayRequest) {
+    var seen: Set<CollectionMember> = [entry.id]
+    let replacement = entries.filter { seen.insert($0.id).inserted }
+    if entry.selection != nil, queue.first != replacement.first {
+      prefetch?.cancel()
+      prefetch = nil
+      staged = nil
+      output.discardUpcoming()
+      // If a speculative request changed the target, only a fresh
+      // foreground selection can safely continue the session.
+      triedStaging = advancedTarget
+    }
+    sequenceID = ReaderID()
+    sequenceOffset = 0
+    queue = replacement
+  }
+
   func restoreQueue(from files: DeviceFiles) {
     queueFiles = files
     do {

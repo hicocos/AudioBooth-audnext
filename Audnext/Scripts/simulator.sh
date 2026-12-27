@@ -37,7 +37,7 @@ app="$work/DerivedData/Build/Products/Debug-iphonesimulator/Audnext.app"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 xcrun simctl status_bar "$device" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
-for screen in home discover search book player night effects profile login; do
+for screen in home discover search book notes related intro player night effects profile login; do
   SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$device" com.audnext.preview \
     -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
   if [[ "$screen" == "home" ]]; then sleep 12; else sleep 5; fi
@@ -48,6 +48,6 @@ python3 - "$out" <<'PY'
 from pathlib import Path
 import sys,hashlib
 files = list(Path(sys.argv[1]).glob("*.png"))
-if len(files) != 9 or len({hashlib.sha256(f.read_bytes()).digest() for f in files}) != 9:
+if len(files) != 12 or len({hashlib.sha256(f.read_bytes()).digest() for f in files}) != 12:
     raise SystemExit("Unexpected duplicate or missing previews")
 PY

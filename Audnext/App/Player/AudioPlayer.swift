@@ -145,6 +145,14 @@ final class AudioPlayer: AudioOutput {
     return true
   }
 
+  func discardUpcoming() {
+    guard let (_, item) = upcoming else { return }
+    upcoming = nil
+    nextEffects?.cancel()
+    nextEffects = nil
+    player.remove(item)
+  }
+
   func advance(to id: ReaderID) -> Bool {
     guard let (next, item) = upcoming, next == id, item.status != .failed else { return false }
     detachItem()

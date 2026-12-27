@@ -131,6 +131,7 @@ final class OutputStub: AudioOutput {
     upcoming = id
     return true
   }
+  func discardUpcoming() { upcoming = nil }
   func advance(to id: ReaderID) -> Bool {
     guard upcoming == id else { return false }
     current = id

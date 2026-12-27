@@ -284,3 +284,13 @@ private func samples(_ count: Int) -> [BookSummary] {
   journal.index([], item: book.id, title: book.title, timeline: nil, complete: true)
   #expect(journal.notes[book.id]?.isEmpty == true)
 }
+
+@Test func albumIntroductionKeepsParagraphsAndInlineCode() {
+  let html = "<p>海风 &amp; &#x6D77;浪</p><p>灯塔<br/>月光 &#8230;</p><img src='https://example.invalid/a'>"
+  #expect(BookDetail.cleanIntroduction(html) == "海风 & 海浪\n灯塔\n月光 …")
+  let code = "\u{60}name\u{60} 和 \u{60}n\u{60} 不换行"
+  #expect(BookDetail.cleanIntroduction(code + "\u{60}n\u{60}n新段") == code + "\n\n新段")
+  #expect(BookDetail.cleanIntroduction("路径 C:\\novel\\new\\n结束") == "路径 C:\\novel\\new\n结束")
+  #expect(BookDetail.cleanIntroduction("数值 1 < 2 > 0 &lt;标题&gt; &copy;") == "数值 1 < 2 > 0 <标题> &copy;")
+  #expect(BookDetail.cleanIntroduction("<style>.a {}</style><script>bad()</script><br>") == nil)
+}

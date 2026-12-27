@@ -20,8 +20,11 @@ struct SimulatorPreview: View {
             EffectsPanel()
           } else if mode == "search" {
             NavigationStack { SearchScreen() }
-          } else if mode == "book", let id = reader.library.home?.recentlyAdded.first?.id {
-            NavigationStack { BookScreen(id: id) }
+          } else if ["book", "notes", "related", "intro"].contains(mode),
+            let id = reader.library.home?.recentlyAdded.first?.id
+          {
+            let tab: AlbumTab = mode == "notes" ? .bookmarks : mode == "related" ? .related : .chapters
+            NavigationStack { BookScreen(id: id, initialTab: tab) }
           } else {
             ReaderTabs()
           }
@@ -33,7 +36,7 @@ struct SimulatorPreview: View {
     .task {
       guard reader == nil, mode != "login" else { return }
       do {
-        let fixture = try PreviewTransport()
+        let fixture = try PreviewTransport(longIntroduction: mode == "intro")
         let site = Site(origin: try Origin("https://reader.example.invalid"), store: PreviewStore(), transport: fixture)
         let api = ReaderAPI(site: site, tokens: try Credentials(fixture.login, origin: site.origin), remember: false)
         let rules = try await site.rules()
@@ -71,7 +74,7 @@ private struct PreviewTransport: Transport {
   let responses: [String: Data]
 
   @MainActor
-  init() throws {
+  init(longIntroduction: Bool = false) throws {
     let device = ReaderID()
     let user = ReaderID()
     let fields: [String: Any] = [
@@ -136,7 +139,8 @@ private struct PreviewTransport: Transport {
       narrators: [NamedEntity(id: ReaderID(), name: "江潮", volume: nil)],
       series: [],
       tags: ["旅行", "散文"],
-      description: "傍晚的渡船即将离港。一封来自旧友的信，把他带回海风吹拂的小镇。\n沿着旧航线，他重新听见了童年的潮声。",
+      description: "傍晚的渡船即将离港。一封来自旧友的信，把他带回海风吹拂的小镇。\n沿着旧航线，他重新听见了童年的潮声。"
+        + (longIntroduction ? "\n第二天清晨，他在堤岸找到一只蓝色的信封。纸上只有一行小字，邀请他登上黄昏的渡船。灯塔的影子渐渐落在水面上，他终于想起了这行字属于谁。" : ""),
       favorite: true,
       permissions: .init(play: true, download: true),
       timeline: layout
@@ -177,6 +181,15 @@ private struct PreviewTransport: Transport {
     index["items/\(lead.id)/completion"] = try json(
       ["item_id": lead.id.description, "revision": 1, "completed": false] as [String: Any]
     )
+    let note = Bookmark(
+      bookmarkId: ReaderID(),
+      itemId: lead.id,
+      revision: 1,
+      position: layout.position(at: 875_000),
+      note: "信封里藏着一张旧船票。",
+      updatedAt: Date(timeIntervalSince1970: 1_770_000_000)
+    )
+    index["items/\(lead.id)/bookmarks"] = try Wire.encode(["items": [note]])
     responses = index
   }
 

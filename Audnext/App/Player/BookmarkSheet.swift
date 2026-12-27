@@ -5,81 +5,102 @@ struct BookmarkSheet: View {
   @Environment(\.dismiss) private var dismiss
   let book: BookDetail
   var capture: Position?
+  var embedded = false
+  var refresh = 0
+  var albumPosition: Int64?
   @State private var store = PageStore<Bookmark>()
   @State private var draft: BookmarkDraft?
   @State private var deleting: Bookmark?
   @State private var problem: String?
   @State private var didCapture = false
 
+  private struct Revision: Hashable {
+    let changes: Int
+    let reload: Int
+    let online: Bool
+  }
+
   var body: some View {
-    NavigationStack {
-      List {
-        if let problem { StatusLine(problem) }
-        let pending = reader.bookmarks.pending.filter { $0.item == book.id }
-        if !pending.isEmpty {
-          Section("待同步") {
-            ForEach(pending) { entry in
-              PendingNoteRow(note: entry, book: book)
+    let revision = Revision(changes: reader.bookmarks.revision, reload: refresh, online: reader.online)
+    Group {
+      if embedded {
+        LazyVStack(alignment: .leading, spacing: 10) {
+          HStack {
+            Text("书签与笔记").font(.headline)
+            Spacer()
+            addButton
+          }.frame(minHeight: 44)
+          entries
+        }
+      } else {
+        NavigationStack {
+          List { entries }
+            .listStyle(.plain)
+            .readerPage("书签与笔记")
+            .refreshable { await load(false) }
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
+              ToolbarItem(placement: .topBarTrailing) { addButton }
             }
+        }
+      }
+    }
+    .task(id: revision) {
+      if let capture, !didCapture {
+        didCapture = true
+        edit(nil, point: capture)
+      }
+      await load(false)
+    }
+    .sheet(item: $draft) { item in
+      BookmarkEditor(book: book, draft: item) { Task { await load(false) } }
+    }
+    .confirmationDialog(
+      "删除这条书签？",
+      isPresented: Binding(
+        get: { deleting != nil },
+        set: { if !$0 { deleting = nil } }
+      ),
+      titleVisibility: .visible,
+      presenting: deleting
+    ) { mark in
+      Button("删除", role: .destructive) { Task { await remove(mark) } }
+    }
+  }
+
+  private var addButton: some View {
+    Button {
+      Task { await makeBookmark() }
+    } label: {
+      Label("添加书签", systemImage: "bookmark.fill")
+        .font(.subheadline.weight(.medium)).frame(minHeight: 42)
+    }
+    .disabled(book.timeline == nil)
+  }
+
+  @ViewBuilder
+  private var entries: some View {
+    if let problem { StatusLine(problem) }
+    let pending = reader.bookmarks.pending.filter { $0.item == book.id }
+    if !pending.isEmpty {
+      Section("待同步") {
+        ForEach(pending) { entry in
+          PendingNoteRow(note: entry, book: book, dismissOnPlay: !embedded)
+        }
+      }
+    }
+    ForEach(store.items) { mark in
+      bookmark(mark)
+        .swipeActions {
+          if reader.online && !embedded {
+            Button("删除", role: .destructive) { deleting = mark }
+            Button("编辑") { edit(mark) }.tint(Color.forest)
           }
         }
-        ForEach(store.items) { mark in
-          bookmark(mark)
-            .swipeActions {
-              if reader.online {
-                Button("删除", role: .destructive) { deleting = mark }
-                Button("编辑") { edit(mark) }.tint(Color.forest)
-              }
-            }
-        }
-        if !store.items.isEmpty || pending.isEmpty {
-          PageFooter(store: store, empty: reader.online ? "还没有书签" : "还没有保存在本机的书签") { more in await load(more) }
-            .listRowSeparator(.hidden)
-        }
-      }
-      .listStyle(.plain)
-      .readerPage("书签与笔记")
-      .task(id: reader.bookmarks.revision) {
-        if let capture, !didCapture {
-          didCapture = true
-          edit(nil, point: capture)
-        }
-        await load(false)
-      }
-      .refreshable { await load(false) }
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
-        ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            Task { await makeBookmark() }
-          } label: {
-            Image(systemName: "bookmark.fill").overlay(alignment: .bottomTrailing) {
-              Image(systemName: "plus.circle.fill").font(.caption2).background(Color.paper, in: Circle()).offset(
-                x: 6,
-                y: 3
-              )
-            }
-          }
-          .accessibilityLabel("添加书签")
-          .disabled(book.timeline == nil)
-        }
-      }
-      .sheet(item: $draft) { item in
-        BookmarkEditor(book: book, draft: item) {
-          Task { await load(false) }
-        }
-      }
-      .confirmationDialog(
-        "删除这条书签？",
-        isPresented: Binding(
-          get: { deleting != nil },
-          set: { if !$0 { deleting = nil } }
-        ),
-        titleVisibility: .visible,
-        presenting: deleting
-      ) { mark in
-        Button("删除", role: .destructive) { Task { await remove(mark) } }
-      }
+    }
+    if !store.items.isEmpty || pending.isEmpty {
+      PageFooter(store: store, empty: reader.online ? "还没有书签" : "还没有保存在本机的书签") { more in await load(more) }
+        .listRowSeparator(.hidden)
     }
   }
 
@@ -88,7 +109,7 @@ struct BookmarkSheet: View {
     let label = current ? book.timeline?.chapter(at: mark.position.bookMs)?.title : "旧版本位置"
     return HStack(spacing: 10) {
       Button {
-        dismiss()
+        if !embedded { dismiss() }
         reader.play(
           PlayRequest(
             book.id,
@@ -148,6 +169,8 @@ struct BookmarkSheet: View {
     guard let timeline = book.timeline else { return }
     if reader.player.book?.id == book.id, reader.player.timeline?.mediaVersionId == timeline.mediaVersionId {
       edit(nil, point: timeline.position(at: reader.player.positionMs))
+    } else if let albumPosition {
+      edit(nil, point: timeline.position(at: albumPosition))
     } else {
       do {
         let saved = try await reader.api.progress(book.id)
@@ -331,6 +354,7 @@ struct PendingNoteRow: View {
   @Environment(\.dismiss) private var dismiss
   let note: PendingNote
   var book: BookDetail? = nil
+  var dismissOnPlay = true
   @State private var discarding = false
 
   var body: some View {
@@ -345,7 +369,7 @@ struct PendingNoteRow: View {
         Button("从书签位置收听", systemImage: "play.fill") {
           let version = reader.online ? reader.player.offline?.version : note.point.mediaVersionId
           let local = version == note.point.mediaVersionId ? version : nil
-          dismiss()
+          if dismissOnPlay { dismiss() }
           reader.play(PlayRequest(book.id, title: book.title, position: note.point, download: local))
         }
         .disabled(!reader.online && reader.downloads.books[note.point.mediaVersionId]?.valid != true)
