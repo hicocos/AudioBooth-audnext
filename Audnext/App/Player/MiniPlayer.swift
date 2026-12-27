@@ -1,0 +1,52 @@
+import SwiftUI
+
+struct MiniPlayer: View {
+  @Environment(ReaderContext.self) private var reader
+
+  var body: some View {
+    let player = reader.player
+    if let current = player.current {
+      HStack(spacing: 4) {
+        Button {
+          reader.playSequence += 1
+          reader.tab = .player
+        } label: {
+          HStack(spacing: 12) {
+            BookArtwork(cover: player.book?.cover, title: current.title, size: 120, radius: 9)
+              .frame(width: 45, height: 45)
+            VStack(alignment: .leading, spacing: 3) {
+              Text(player.book?.title ?? current.title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+              Text(player.chapter?.title ?? "打开播放器").font(.caption).foregroundStyle(Color.muted)
+            }.lineLimit(1)
+            Spacer(minLength: 0)
+          }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        if player.resumeChoice != nil {
+          Button("选择位置") {
+            reader.playSequence += 1
+            reader.tab = .player
+          }.font(.subheadline.weight(.medium))
+        } else if player.wantsPlayback && (player.state == .loading || player.state == .buffering) {
+          Button {
+            player.pause()
+          } label: {
+            ProgressView().frame(width: 44, height: 44)
+          }
+          .accessibilityLabel("暂停")
+        } else {
+          SymbolButton(player.wantsPlayback ? "暂停" : "播放", player.wantsPlayback ? "pause.fill" : "play.fill") {
+            player.toggle()
+          }
+        }
+        SymbolButton("下一集", "forward.end.fill") { player.next() }.disabled(!player.canNext)
+      }
+      .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 10)
+      .background(.regularMaterial)
+      .overlay(alignment: .top) {
+        ProgressView(value: ListeningTime.fraction(player.positionMs, of: player.durationMs))
+          .scaleEffect(x: 1, y: 0.55).accessibilityHidden(true)
+      }
+    }
+  }
+}

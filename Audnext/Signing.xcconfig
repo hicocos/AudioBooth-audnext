@@ -1,0 +1,3 @@
+// Copy Local.xcconfig.example to Local.xcconfig to sign on a device.
+AUDNEXT_BUNDLE_ID = com.audnext.reader
+#include? "Local.xcconfig"

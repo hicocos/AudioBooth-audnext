@@ -1,0 +1,143 @@
+import Foundation
+
+extension ReaderPlayer {
+  func receive(_ event: AudioEvent, id: ReaderID) {
+    guard outputId == id, let slice else { return }
+    switch event {
+    case .playing:
+      guard wantsPlayback else { output.pause(); return }
+      stallTask?.cancel()
+      state = .playing
+      if playEventNeeded {
+        record(.play)
+        playEventNeeded = false
+      }
+      if meter == nil { meter = ListeningMeter(at: positionMs, speed: speed) }
+      publish()
+    case .buffering:
+      guard wantsPlayback else { return }
+      settle()
+      state = .buffering
+      publish()
+      watchStall()
+    case .time(let ms):
+      guard state == .playing, wantsPlayback else { return }
+      observeTime(min(range.upperBound, slice.bookTime(ms)))
+    case .ended:
+      if let ms = output.mediaMs { observeTime(min(range.upperBound, slice.bookTime(ms))) }
+      if outputId == id { finishSlice() }
+    case .failed(let reason):
+      recover(reason)
+    }
+  }
+
+  func publish() {
+    guard let book, hasSession else { return }
+    lastNowPlayingSecond = positionMs / 1000
+    output.update(
+      PlayingInfo(
+        item: book.id,
+        title: privateLockScreen ? "Audnext" : book.title,
+        chapter: privateLockScreen ? nil : chapter?.title,
+        author: privateLockScreen ? "" : book.author,
+        durationMs: range.upperBound - range.lowerBound,
+        positionMs: positionMs - range.lowerBound,
+        speed: speed,
+        seekStep: seekStep,
+        playing: state == .playing,
+        cover: privateLockScreen ? nil : book.cover
+      )
+    )
+  }
+
+  func record(_ action: PlaybackAction, at ms: Int64? = nil, listenedMs: Int64? = nil) {
+    guard let timeline, let book else { return }
+    hasRecorded = true
+    if current?.selection != nil || action == .play { saveQueue() }
+    let position = timeline.position(at: ms ?? positionMs)
+    var queued = false
+    if let lease = syncLease, offline == nil || lease.syncDeadlineAt > Date() {
+      do {
+        try progress.record(
+          action,
+          at: position,
+          listenedMs: listenedMs,
+          lease: lease,
+          title: book.title,
+          offline: offline != nil
+        )
+        queued = true
+        if action == .listen || action == .seek { progress.schedule(lease.branchId) }
+      } catch {
+        notice = ReaderError.message(error)
+      }
+    }
+    if offline != nil {
+      do { try downloads?.savePosition(position, synced: queued) } catch { notice = ReaderError.message(error) }
+    }
+  }
+
+  private func save(_ marks: [ListeningMeter.Mark]) {
+    for mark in marks { record(mark.action, at: mark.bookMs, listenedMs: mark.listenedMs) }
+  }
+
+  func settle(readOutput: Bool = true) {
+    if readOutput, meter != nil, let mediaMs = output.mediaMs, let slice {
+      let time = min(range.upperBound, slice.bookTime(mediaMs))
+      if time > positionMs {
+        positionMs = time
+        save(meter?.sample(at: time) ?? [])
+      }
+    }
+    save(meter?.finish() ?? [])
+    meter = nil
+  }
+
+  func checkpoint() {
+    guard hasSession else { return }
+    settle()
+    if state == .playing { meter = ListeningMeter(at: positionMs, speed: speed) }
+    if let lease = syncLease { progress.schedule(lease.branchId) }
+    publish()
+  }
+
+  func observeTime(_ ms: Int64) {
+    guard let timeline, ms >= positionMs, wantsPlayback else { return }
+    guard localPlaybackAuthorized() else { return }
+    let previous = positionMs
+    let oldChapter = timeline.chapter(at: previous)
+    let target = min(range.upperBound, ms)
+    if case .chapter(let end) = sleep, target >= end {
+      positionMs = end
+      save(meter?.sample(at: end) ?? [])
+      settle(readOutput: false)
+      endSleep()
+      return
+    }
+    positionMs = target
+    save(meter?.sample(at: target) ?? [])
+    if let stableAfter, target >= stableAfter {
+      recoveryCount = 0
+      reopenedLease = false
+      self.stableAfter = nil
+    }
+    if target / 1000 != lastNowPlayingSecond { publish() }
+    if target == range.upperBound { transition(to: target); return }
+    if let skip {
+      if let oldChapter {
+        let end = skip.audibleRange(of: oldChapter).upperBound
+        if previous < end, target >= end, end < oldChapter.endMs {
+          transition(to: oldChapter.endMs)
+          return
+        }
+      }
+      if let chapter, oldChapter?.id != chapter.id, target >= chapter.startMs,
+        skip.start(in: timeline, at: target) > target
+      {
+        transition(to: target)
+        return
+      }
+    }
+    if let slice, target >= slice.endMs { transition(to: slice.endMs) } else { prepareUpcoming() }
+  }
+}

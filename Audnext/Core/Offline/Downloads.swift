@@ -1,0 +1,641 @@
+import Foundation
+import Observation
+
+/// Transfers are serial so a reader with one download slot can queue a
+/// library. Partial files survive cancellation and are validated on resume.
+@MainActor @Observable
+final class Downloads {
+  let api: ReaderAPI
+  let files: DeviceFiles
+  let audio: AudioFiles
+  let sessions: PlaybackSessions
+  let progress: ProgressQueue
+  private(set) var books: [ReaderID: OfflineBook] = [:]
+  private(set) var positions: [ReaderID: LocalResume] = [:]
+  private(set) var active: ReaderID?
+  private(set) var waiting: [ReaderID] = []
+  private(set) var problems: [ReaderID: String] = [:]
+  private(set) var busy: Set<ReaderID> = []
+  private(set) var damaged = false
+  private(set) var connected = true
+  private(set) var allowed = true
+  private(set) var wifiOnly = false
+  private(set) var wifiAvailable = false
+  var needsWiFi: Bool { wifiOnly && !wifiAvailable }
+  @ObservationIgnored private var worker: Task<Void, Never>?
+  @ObservationIgnored private var shuttingDown = false
+  @ObservationIgnored private var inBackground = false
+  @ObservationIgnored private var releasing: Task<Void, Error>?
+  @ObservationIgnored private var releaseRetry: Task<Void, Never>?
+  @ObservationIgnored private var releaseAttempts = 0
+  @ObservationIgnored private var waitingForStartup: [ReaderID] = []
+  private var retries: [ReaderID: Task<Void, Never>] = [:]
+  @ObservationIgnored private var attempts: [ReaderID: Int] = [:]
+  private let releaseFile = "download-release.json"
+  private let queueFile = "transfer-queue.json"
+
+  init(api: ReaderAPI, files: DeviceFiles, sessions: PlaybackSessions, progress: ProgressQueue) throws {
+    self.api = api
+    self.files = files
+    self.sessions = sessions
+    self.progress = progress
+    audio = AudioFiles(files)
+    for name in try files.names(ending: OfflineBook.suffix) {
+      do {
+        guard let saved: OfflineBook = try files.load(name), saved.file == name else { throw ReaderError.storage }
+        try saved.validate(device: api.identity.deviceId)
+        books[saved.id] = saved
+        if let point: LocalResume = try files.load(saved.resumeFile), saved.manifest.timeline.contains(point.position) {
+          positions[saved.id] = point
+        }
+      } catch { damaged = true }
+    }
+    do {
+      let saved: [ReaderID] = try files.load(queueFile) ?? []
+      var seen = Set<ReaderID>()
+      waitingForStartup = saved.filter { id in
+        guard let status = books[id]?.status else { return false }
+        return (status == .incomplete || status == .damaged) && seen.insert(id).inserted
+      }
+    } catch { damaged = true }
+  }
+
+  // Record intent before starting a transfer. A manual pause removes it,
+  // while losing connectivity retains the same place in the queue.
+  private func saveQueue() {
+    var next = waiting
+    if let active, worker?.isCancelled != true, !next.contains(active) { next.insert(active, at: 0) }
+    do {
+      if next.isEmpty { try files.remove(queueFile) } else { try files.save(next, as: queueFile) }
+    } catch { damaged = true }
+  }
+
+  var ordered: [OfflineBook] {
+    books.values.sorted {
+      if $0.id == active { return $1.id != active }
+      if $1.id == active { return false }
+      return $0.checkedAt > $1.checkedAt
+    }
+  }
+
+  func state(_ copy: OfflineBook) -> String {
+    if active == copy.id { return "正在下载" }
+    if waiting.contains(copy.id) {
+      if !connected { return "等待联网" }
+      if needsWiFi { return "等待 Wi-Fi" }
+      if retries[copy.id] != nil { return "稍后自动重试" }
+      return "等待下载"
+    }
+    if busy.contains(copy.id) { return "正在检查" }
+    return copy.label
+  }
+
+  private func store(_ copy: OfflineBook) throws {
+    try files.save(copy, as: copy.file)
+    books[copy.id] = copy
+  }
+
+  func enqueue(_ book: BookDetail) async throws {
+    guard allowed, let version = book.mediaVersionId else { throw ReaderError.downloadDenied }
+    guard connected, !shuttingDown else { throw ReaderError.network }
+    guard busy.insert(version).inserted else { return }
+    defer { busy.remove(version) }
+    if books[version] == nil {
+      let manifest = try await api.downloadManifest(for: book)
+      try Task.checkCancellation()
+      guard !shuttingDown else { throw CancellationError() }
+      let copy = OfflineBook(
+        book: book,
+        manifest: manifest,
+        checkedAt: Date(),
+        status: .incomplete,
+        downloaded: 0,
+        total: try manifest.validate(for: book)
+      )
+      try store(copy)
+    }
+    resume(version)
+  }
+
+  func resume(_ version: ReaderID) {
+    guard !shuttingDown, let copy = books[version], copy.status != .ready, active != version,
+      !waiting.contains(version)
+    else { return }
+    problems[version] = nil
+    waiting.append(version)
+    saveQueue()
+    pump()
+  }
+
+  private func pump() {
+    guard !shuttingDown, !inBackground, connected, allowed, !needsWiFi, releaseRetry == nil,
+      active == nil, !waiting.isEmpty
+    else { return }
+    guard let index = waiting.firstIndex(where: { retries[$0] == nil }) else { return }
+    let version = waiting.remove(at: index)
+    active = version
+    worker = Task { [weak self] in
+      guard let self else { return }
+      await transfer(version)
+      active = nil
+      worker = nil
+      if books[version]?.status == .ready { waiting.removeAll { $0 == version } }
+      if !waiting.contains(version) { attempts[version] = nil }
+      saveQueue()
+      pump()
+    }
+  }
+
+  func pause(_ version: ReaderID) {
+    waiting.removeAll { $0 == version }
+    retries.removeValue(forKey: version)?.cancel()
+    attempts[version] = nil
+    if active == version { worker?.cancel() }
+    saveQueue()
+  }
+
+  /// URLSession's ephemeral transfers cannot survive iOS process suspension.
+  /// Keep the partial file, and give the slot release a short grace period.
+  func enterBackground() -> Task<Void, Never>? {
+    inBackground = true
+    suspendTransfer()
+    saveQueue()
+    return worker
+  }
+
+  func enterForeground() {
+    inBackground = false
+    pump()
+  }
+
+  func shutdown() async {
+    shuttingDown = true
+    releaseRetry?.cancel()
+    releaseRetry = nil
+    waiting = []
+    waitingForStartup = []
+    for task in retries.values { task.cancel() }
+    retries.removeAll()
+    worker?.cancel()
+    saveQueue()
+    await worker?.value
+  }
+
+  func networkPolicy(wifiOnly: Bool, available: Bool? = nil) {
+    let changed = self.wifiOnly != wifiOnly
+    self.wifiOnly = wifiOnly
+    if let available { wifiAvailable = available }
+    // Restart in-flight requests with the correct cellular flag, even when
+    // the current route is still Wi-Fi and the next network change is later.
+    if changed || needsWiFi {
+      suspendTransfer()
+    }
+    pump()
+  }
+
+  private func suspendTransfer() {
+    if let active, !waiting.contains(active), worker?.isCancelled != true { waiting.insert(active, at: 0) }
+    worker?.cancel()
+  }
+
+  func connectivity(_ online: Bool, permitsDownloads: Bool) {
+    connected = online
+    allowed = permitsDownloads
+    if !waitingForStartup.isEmpty {
+      waiting.append(contentsOf: waitingForStartup)
+      waitingForStartup = []
+    }
+    if !online || !allowed {
+      suspendTransfer()
+    } else {
+      pump()
+    }
+  }
+
+  func remove(_ version: ReaderID) async throws {
+    guard let saved = books[version], busy.insert(version).inserted else { return }
+    defer { busy.remove(version) }
+    pause(version)
+    if active == version { await worker?.value }
+    try progress.retireOffline(saved.sync)
+    try await audio.remove(version)
+    try files.remove(saved.file)
+    try files.remove(saved.resumeFile)
+    try files.remove(saved.coverFile)
+    try files.remove(saved.marksFile)
+    books[version] = nil
+    positions[version] = nil
+    problems[version] = nil
+  }
+
+  private func transfer(_ version: ReaderID) async {
+    do {
+      try Task.checkCancellation()
+      do { try await releasePrevious() } catch {
+        // The previous release says nothing about this book's own rights.
+        if !Task.isCancelled {
+          problems[version] = ReaderError.message(error)
+          if let failure = error as? ReaderError { retryDownload(version, after: failure) }
+        }
+        return
+      }
+      let copy = try await authorizedCopy(version)
+      // The server reserves download capacity on the first media request.
+      // Save the version before it can grant a range, including after a crash.
+      try files.save(version, as: releaseFile)
+      do {
+        try await audio.transfer(copy.manifest, api: api, wifiOnly: wifiOnly) { [weak self] received in
+          guard let self, active == version else { return }
+          books[version]?.downloaded = received
+        }
+      } catch {
+        try? await releasePrevious()
+        throw error
+      }
+      try? await releasePrevious()
+      try Task.checkCancellation()
+      guard var ready = books[version] else { return }
+      ready.status = .ready
+      ready.downloaded = ready.total
+      try store(ready)
+      await cacheCompanions(ready)
+      try Task.checkCancellation()
+      try await prepareSync(version)
+    } catch {
+      if let copy = books[version] { try? store(copy) }
+      if !Task.isCancelled {
+        flag(error, version: version)
+        if books[version]?.status == .ready {
+          problems[version] = "下载已完成，尚未准备好离线进度同步。可在联网后重试。"
+        } else if let failure = error as? ReaderError {
+          retryDownload(version, after: failure)
+        }
+      }
+    }
+  }
+
+  private func retryDownload(_ version: ReaderID, after failure: ReaderError) {
+    let count = attempts[version, default: 0]
+    guard !shuttingDown, count < 3, failure.canRetry || failure.retryDelay != nil,
+      retries[version] == nil, !waiting.contains(version)
+    else { return }
+    attempts[version] = count + 1
+    let delay = failure.retryDelay ?? (5 << count)
+    waiting.append(version)
+    retries[version] = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+      guard let self, !Task.isCancelled, !shuttingDown else { return }
+      retries[version] = nil
+      problems[version] = nil
+      pump()
+    }
+  }
+
+  func recoverTransfer() async {
+    guard active == nil, connected, !shuttingDown, releaseRetry == nil else { return }
+    try? await releasePrevious()
+    pump()
+  }
+
+  private func releasePrevious() async throws {
+    if let releasing { return try await releasing.value }
+    guard let version: ReaderID = try files.load(releaseFile) else { return }
+    let task = Task {
+      defer { releasing = nil }
+      do { try await api.releaseDownload(version) } catch ReaderError.server(404, _, _)
+      { /* The old reservation is gone. */  } catch let failure as ReaderError {
+        scheduleReleaseRetry(failure)
+        throw failure
+      }
+      try files.remove(releaseFile)
+      releaseRetry?.cancel()
+      releaseRetry = nil
+      releaseAttempts = 0
+    }
+    releasing = task
+    try await task.value
+  }
+
+  private func scheduleReleaseRetry(_ failure: ReaderError) {
+    guard !shuttingDown, connected, releaseRetry == nil, failure.canRetry || failure.retryDelay != nil else { return }
+    let delay = failure.retryDelay ?? min(120, 5 << min(5, releaseAttempts))
+    releaseAttempts += 1
+    releaseRetry = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+      guard let self, !Task.isCancelled else { return }
+      releaseRetry = nil
+      if active != nil { scheduleReleaseRetry(.network) } else { await recoverTransfer() }
+    }
+  }
+
+  /// A later offline launch may never revive an edition after an explicit
+  /// change of rights or replacement of the server's current audio.
+  func observePermissions(_ book: BookDetail) {
+    guard !shuttingDown else { return }
+    for copy in books.values where copy.book.id == book.id {
+      let failure: ReaderError
+      if let version = book.mediaVersionId, version != copy.id {
+        failure = .mediaChanged
+      } else if !book.permissions.download || !book.permissions.play {
+        failure = .downloadDenied
+      } else {
+        continue
+      }
+      if active == copy.id || waiting.contains(copy.id) { pause(copy.id) }
+      flag(failure, version: copy.id)
+    }
+  }
+
+  private func flag(_ error: Error, version: ReaderID) {
+    guard var copy = books[version] else { return }
+    if let failure = error as? ReaderError {
+      switch failure {
+      case .downloadDenied, .loginRequired, .server(403, _, _), .server(404, _, _), .server(410, _, _):
+        copy.status = .revoked
+      case .mediaChanged: copy.status = .changed
+      case .damagedAudio: copy.status = .damaged
+      default: break
+      }
+    }
+    problems[version] = ReaderError.message(error)
+    books[version] = copy
+    try? store(copy)
+  }
+
+  /// Only a network outage may fall back to an existing, unexpired grant.
+  /// A denial or edition change must survive a subsequent offline launch.
+  @discardableResult
+  private func authorizedCopy(_ version: ReaderID) async throws -> OfflineBook {
+    guard let original = books[version] else { throw ReaderError.unavailable }
+    do {
+      guard allowed else { throw ReaderError.downloadDenied }
+      guard connected else { throw ReaderError.network }
+      let current = try await api.book(original.book.id)
+      guard current.mediaVersionId == version else { throw ReaderError.mediaChanged }
+      let grant = try await api.downloadManifest(for: current)
+      guard grant.compatible(with: original.manifest) else { throw ReaderError.mediaChanged }
+      try Task.checkCancellation()
+      guard var copy = books[version], !shuttingDown else { throw CancellationError() }
+      copy.book = current
+      copy.manifest = grant
+      copy.checkedAt = Date()
+      if copy.status == .revoked || copy.status == .changed {
+        copy.status = copy.downloaded == copy.total ? .ready : .incomplete
+      }
+      try store(copy)
+      problems[version] = nil
+      return copy
+    } catch {
+      if !Task.isCancelled { flag(error, version: version) }
+      throw error
+    }
+  }
+
+  func renew(_ version: ReaderID, reserve: Bool = true) async throws {
+    guard busy.insert(version).inserted else { return }
+    defer { busy.remove(version) }
+    let saved = try await authorizedCopy(version)
+    if saved.status == .ready && reserve { try await prepareSync(version) }
+  }
+
+  private func canSync(_ copy: OfflineBook) -> Bool {
+    guard let lease = copy.sync, lease.syncDeadlineAt > Date() else { return false }
+    if let branch = progress.branches[lease.branchId] {
+      return !branch.finished && !branch.archived && branch.mode == .progress
+    }
+    return true
+  }
+
+  private func prepareSync(_ version: ReaderID, at point: Position? = nil) async throws {
+    guard var copy = books[version], copy.valid, !canSync(copy) else { return }
+    guard connected, !shuttingDown else { throw ReaderError.network }
+    let command = CreatePlayback(
+      device: api.identity.deviceId,
+      item: copy.book.id,
+      timeline: copy.manifest.timeline,
+      startMs: point?.bookMs ?? positions[version]?.position.bookMs,
+      mode: .automatic
+    )
+    let lease = try await sessions.reserveForOffline(command)
+    try Task.checkCancellation()
+    guard let latest = books[version], latest.valid else { return }
+    copy = latest
+    try progress.retireOffline(copy.sync)
+    copy.sync = lease
+    try store(copy)
+  }
+
+  func savePosition(_ point: Position, synced: Bool) throws {
+    guard let copy = books[point.mediaVersionId], copy.manifest.timeline.contains(point) else {
+      throw ReaderError.invalidResponse
+    }
+    let value = LocalResume(position: point, updatedAt: Date(), localOnly: !synced)
+    try files.save(value, as: copy.resumeFile)
+    positions[copy.id] = value
+  }
+
+  func start(
+    _ version: ReaderID,
+    at requested: Position? = nil,
+    decision: OfflineResumeChoice.Decision? = nil
+  ) async throws -> OfflineStart {
+    guard var copy = books[version], busy.insert(version).inserted else { throw ReaderError.unavailable }
+    defer { busy.remove(version) }
+    guard allowed else { throw ReaderError.downloadDenied }
+    // Recheck an expired grant online before rejecting a saved queue entry.
+    // On network failure the original grant still has to pass authorize().
+    if !connected || copy.status != .ready { try copy.authorize() }
+    let layout = copy.manifest.timeline
+    let local = positions[version]
+    let localOnly = local?.localOnly == true && requested == nil
+    var position = requested ?? local?.position ?? copy.sync?.startPosition ?? layout.position(at: 0)
+    var maySync = !localOnly
+    guard decision == nil || connected else { throw ReaderError.network }
+    if connected {
+      do {
+        copy = try await authorizedCopy(version)
+        if let settings = try? await api.skipSettings(item: copy.book.id) {
+          copy.skip = settings
+          try store(copy)
+        }
+        if let lease = copy.sync { await progress.flush(lease.branchId) }
+        let pending = progress.pendingBranches.contains {
+          $0.lease.itemId == copy.book.id && !$0.archived && $0.mode == .progress
+        }
+        var expectedRevision: Int64?
+        if !pending {
+          let remote = try await api.progress(copy.book.id)
+          if requested == nil {
+            let point = remote.position ?? layout.position(at: 0)
+            guard layout.contains(point) else { throw ReaderError.server(409, "RESUME_POSITION_REQUIRED") }
+            if localOnly, let local {
+              position = try resolvePosition(
+                for: copy.book.id,
+                local: local.position,
+                remote: remote,
+                point: point,
+                decision: decision
+              )
+              maySync = true
+              expectedRevision = remote.revision
+            } else if remote.position != nil || remote.revision > 0 {
+              position = point
+            }
+          }
+          if let lease = copy.sync,
+            (progress.branches[lease.branchId]?.base ?? lease.initialBaseRevision) != remote.revision
+          {
+            try progress.retireOffline(lease)
+            copy.sync = nil
+            try store(copy)
+          }
+        } else if !canSync(copy) {
+          maySync = false
+        }
+        if maySync, !canSync(copy) {
+          try? await prepareSync(version, at: position)
+          copy = books[version] ?? copy
+          if let expectedRevision, let lease = copy.sync, canSync(copy), lease.initialBaseRevision != expectedRevision {
+            // A second device moved between the reader's choice and creation.
+            throw ReaderError.server(409, "REVISION_MISMATCH")
+          }
+        }
+      } catch ReaderError.network {
+        guard decision == nil else { throw ReaderError.network }
+        try copy.authorize()
+      }
+    }
+    try Task.checkCancellation()
+    try copy.authorize()
+    guard layout.contains(position) else { throw ReaderError.mediaChanged }
+    if position.bookMs >= layout.durationMs { position = layout.position(at: 0) }
+    return OfflineStart(
+      version: version,
+      book: copy.book,
+      position: position,
+      sync: maySync && canSync(copy) ? copy.sync : nil,
+      skip: copy.skip,
+      expires: copy.expires
+    )
+  }
+
+  private func resolvePosition(
+    for item: ReaderID,
+    local: Position,
+    remote: ReadingProgress,
+    point: Position,
+    decision: OfflineResumeChoice.Decision?
+  ) throws -> Position {
+    if remote.position == nil && remote.revision == 0 { return local }
+    if local == point { return point }
+    let choice = OfflineResumeChoice(item: item, local: local, remote: point, revision: remote.revision)
+    guard let decision, decision.choice == choice else { throw choice }
+    return decision.useLocal ? local : point
+  }
+
+  func file(_ version: ReaderID, track: Track) async throws -> URL {
+    guard let copy = books[version], allowed else { throw ReaderError.downloadDenied }
+    try copy.authorize()
+    guard track.ordinal > 0, track.ordinal <= copy.manifest.files.count else { throw ReaderError.mediaChanged }
+    let entry = copy.manifest.files[track.ordinal - 1]
+    guard entry.trackIds == [track.id] else { throw ReaderError.mediaChanged }
+    do {
+      let url = try await audio.verifiedURL(entry, version: version)
+      try Task.checkCancellation()
+      guard let current = books[version], allowed else { throw ReaderError.downloadDenied }
+      try current.authorize()
+      return url
+    } catch {
+      if !Task.isCancelled { flag(error, version: version) }
+      throw error
+    }
+  }
+}
+
+extension Downloads {
+  private func cacheCompanions(_ copy: OfflineBook) async {
+    if let cover = copy.book.cover, let data = try? await api.cover(cover, size: 480),
+      data.count <= 2 * 1024 * 1024, !Task.isCancelled
+    {
+      try? files.save(data, as: copy.coverFile)
+    }
+    if let snapshot = try? await api.bookmarkSnapshot(for: copy.book.id), !Task.isCancelled {
+      cacheBookmarks(snapshot, for: copy.id)
+    }
+    if let skip = try? await api.skipSettings(item: copy.book.id), !Task.isCancelled,
+      var current = books[copy.id]
+    {
+      current.skip = skip
+      try? store(current)
+    }
+  }
+
+  func storedCover(_ cover: Cover) -> Data? {
+    guard allowed, let copy = books.values.first(where: { $0.book.cover == cover && $0.valid }) else { return nil }
+    return try? files.load(copy.coverFile)
+  }
+
+  func cacheBookmarks(_ marks: [Bookmark], for version: ReaderID, complete: Bool = true) {
+    guard allowed, let copy = books[version], copy.valid else { return }
+    var current = marks.filter { $0.itemId == copy.book.id && copy.manifest.timeline.contains($0.position) }
+    if !complete {
+      let received = Set(current.map(\.id))
+      current.append(contentsOf: storedBookmarks(version).filter { !received.contains($0.id) })
+    }
+    try? files.save(current, as: copy.marksFile)
+  }
+
+  func cacheSkipSettings(_ value: SkipSettings) {
+    for var copy in books.values where copy.book.id == value.itemId && copy.valid {
+      if let previous = copy.skip, previous.revision >= value.revision { continue }
+      copy.skip = value
+      try? store(copy)
+    }
+  }
+
+  func storedBookmarks(_ version: ReaderID) -> [Bookmark] {
+    guard allowed, let copy = books[version], copy.valid else { return [] }
+    return (try? files.load(copy.marksFile)) ?? []
+  }
+}
+
+extension Downloads {
+  func localMatch(_ entry: PlayRequest) -> OfflineBook? {
+    guard allowed else { return nil }
+    let expected = entry.download ?? entry.selection?.version ?? entry.position?.mediaVersionId
+    let copies = books.values.filter { copy in
+      copy.book.id == entry.itemId && copy.valid && (expected == nil || copy.id == expected)
+    }
+    // Without a known edition, never guess between multiple local versions.
+    return copies.count == 1 ? copies.first : nil
+  }
+
+  func continueLocally(
+    lease: PlaybackLease,
+    point: Position,
+    timeline: Timeline,
+    skip: SkipSettings?
+  ) throws -> OfflineStart {
+    let version = lease.mediaVersionId
+    guard allowed, !connected, var copy = books[version], !busy.contains(version), copy.valid,
+      copy.book.id == lease.itemId, timeline == copy.manifest.timeline, timeline.contains(point),
+      lease.deviceId == api.identity.deviceId, lease.syncDeadlineAt > Date()
+    else { throw ReaderError.unavailable }
+    let previous = copy.sync
+    // The stream and download have the very same timeline and event sequence.
+    // Preserve its current base revision, including any in-flight batch.
+    try progress.retainForOffline(lease)
+    copy.sync = lease
+    copy.skip = skip
+    try store(copy)
+    if previous?.branchId != lease.branchId { try progress.retireOffline(previous) }
+    return OfflineStart(
+      version: version,
+      book: copy.book,
+      position: point,
+      sync: lease,
+      skip: skip,
+      expires: copy.expires
+    )
+  }
+}

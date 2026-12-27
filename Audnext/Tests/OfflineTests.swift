@@ -1,0 +1,257 @@
+import Foundation
+import Testing
+
+@testable import AudnextCore
+
+private func fileEntry(_ data: Data, edition: Edition, second: Bool = false) -> DownloadFile {
+  let id = ReaderID()
+  let digest = Wire.digest(data)
+  return DownloadFile(
+    resourceId: id,
+    trackIds: [second ? edition.second : edition.first],
+    url: "/api/v1/media/\(edition.version)/downloads/\(id)",
+    contentType: "audio/wav",
+    lengthBytes: Int64(data.count),
+    etag: "\"\(digest)\"",
+    sha256: digest
+  )
+}
+
+@Test func onlyAppendVerifiedRanges() throws {
+  let edition = Edition()
+  let file = fileEntry(Data(repeating: 37, count: ByteRange.maximum + 5), edition: edition)
+  let range = try ByteRange(file: file, offset: Int64(ByteRange.maximum))
+  let last = Data(repeating: 37, count: 5)
+  let content = "bytes 524288-524292/524293"
+  let valid = Response(206, data: last, etag: file.etag, contentRange: content)
+  #expect(try range.verified(valid) == last)
+  for wrong in [
+    Response(200, data: last, etag: file.etag),
+    Response(206, data: last, etag: "W/" + file.etag, contentRange: content),
+    Response(206, data: last, etag: file.etag, contentRange: "bytes 0-4/524293"),
+    Response(206, data: last.dropLast(), etag: file.etag, contentRange: content),
+    Response(416),
+  ] {
+    #expect(throws: ReaderError.mediaChanged) { try range.verified(wrong) }
+  }
+}
+
+@Test func interruptedTransferAndCorruptFile() async throws {
+  let edition = Edition()
+  let audio = Data(repeating: 81, count: ByteRange.maximum + 3)
+  let entry = fileEntry(audio, edition: edition)
+  let layout = try Timeline(
+    mediaVersionId: edition.version,
+    durationMs: 60_000,
+    tracks: [Track(trackId: edition.first, ordinal: 1, offsetMs: 0, durationMs: 60_000, label: "上集")]
+  )
+  let manifest = DownloadManifest(
+    itemId: edition.item,
+    mediaVersionId: edition.version,
+    timeline: layout,
+    offlineValidUntil: Date().addingTimeInterval(3600),
+    files: [entry]
+  )
+  let stub = Stub { request, count in
+    #expect(request.url?.path == entry.url)
+    #expect(request.value(forHTTPHeaderField: "If-Range") == entry.etag)
+    let last = count > 1
+    let start = last ? ByteRange.maximum : 0
+    let end = last ? audio.count - 1 : ByteRange.maximum - 1
+    #expect(request.value(forHTTPHeaderField: "Range") == "bytes=\(start)-\(end)")
+    if count == 2 { throw ReaderError.network }
+    return Response(
+      206,
+      data: audio.subdata(in: start..<(end + 1)),
+      etag: entry.etag,
+      contentRange: "bytes \(start)-\(end)/\(audio.count)"
+    )
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  let root = files.folder.deletingLastPathComponent().deletingLastPathComponent()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let storage = AudioFiles(files)
+  await #expect(throws: ReaderError.network) { try await storage.transfer(manifest, api: api) { _ in } }
+  await #expect(throws: ReaderError.damagedAudio) { try await storage.verifiedURL(entry, version: edition.version) }
+  try await storage.transfer(manifest, api: api) { _ in }
+  let url = try await storage.verifiedURL(entry, version: edition.version)
+  #expect(try Data(contentsOf: url) == audio)
+  #expect(await stub.count(entry.url) == 3)
+  let other = ReaderIdentity(origin: Fixture.origin, userId: ReaderID(), deviceId: Fixture.device)
+  let isolated = AudioFiles(try DeviceFiles(identity: other, root: root))
+  await #expect(throws: ReaderError.damagedAudio) { try await isolated.verifiedURL(entry, version: edition.version) }
+  try Data(repeating: 0, count: audio.count).write(to: url)
+  await #expect(throws: ReaderError.damagedAudio) { try await storage.verifiedURL(entry, version: edition.version) }
+}
+
+private func authorizedBook(_ edition: Edition) throws -> OfflineBook {
+  let json = String(decoding: edition.detail, as: UTF8.self)
+    .replacingOccurrences(of: #""download":false"#, with: #""download":true"#)
+  let detail: BookDetail = try Wire.decode(from: Data(json.utf8))
+  let layout = try #require(detail.timeline)
+  let entry = fileEntry(Data([1]), edition: edition)
+  let manifest = DownloadManifest(
+    itemId: edition.item,
+    mediaVersionId: edition.version,
+    timeline: layout,
+    offlineValidUntil: Date().addingTimeInterval(3600),
+    files: [entry, fileEntry(Data([2]), edition: edition, second: true)]
+  )
+  let total = try manifest.validate(for: detail)
+  return OfflineBook(
+    book: detail,
+    manifest: manifest,
+    checkedAt: Date(),
+    status: .ready,
+    downloaded: total,
+    total: total
+  )
+}
+
+@Test func offlineExpiryAndRevocation() throws {
+  var copy = try authorizedBook(Edition())
+  try copy.authorize()
+  copy.checkedAt = Date().addingTimeInterval(-31 * 86_400)
+  #expect(throws: ReaderError.offlineExpired) { try copy.authorize() }
+  copy.checkedAt = Date().addingTimeInterval(3600)
+  #expect(throws: ReaderError.offlineExpired) { try copy.authorize() }
+  copy.checkedAt = Date()
+  copy.status = .revoked
+  #expect(throws: ReaderError.downloadDenied) { try copy.authorize() }
+}
+
+@Test @MainActor func resumeOnlyInterruptedTransfersForThisDevice() async throws {
+  let stub = Stub { _, _ in throw ReaderError.network }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  var copy = try authorizedBook(Edition())
+  copy.downloaded = 0
+  copy.status = .incomplete
+  try files.save(copy, as: copy.file)
+  func restart() throws -> Downloads {
+    let manager = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+    manager.networkPolicy(wifiOnly: true, available: false)
+    manager.connectivity(true, permitsDownloads: true)
+    return manager
+  }
+  let one = try restart()
+  one.resume(copy.id)
+  let two = try restart()
+  #expect(two.waiting == [copy.id])
+  #expect(two.needsWiFi)
+  #expect(two.active == nil)
+  two.pause(copy.id)
+  let three = try restart()
+  #expect(three.waiting.isEmpty)
+  #expect(await stub.all().isEmpty)
+}
+
+@Test @MainActor func localOnlyResumeDoesNotOverrideAnotherDevice() async throws {
+  let edition = Edition()
+  var copy = try authorizedBook(edition)
+  copy.sync = try edition.grant()
+  let detail = try Wire.encode(copy.book)
+  let manifest = try Wire.encode(copy.manifest)
+  let layout = copy.manifest.timeline
+  let local = layout.position(at: 10_000)
+  let remote = layout.position(at: 64_500)
+  let choice = OfflineResumeChoice(item: edition.item, local: local, remote: remote, revision: 7)
+  let stub = Stub { request, count in
+    let path = request.url?.path ?? ""
+    #expect(request.httpMethod == "GET")
+    if path.hasSuffix("/download") { return Response(200, data: manifest) }
+    if path.hasSuffix("/progress") {
+      let changed = count > 3
+      let state = ReadingProgress(itemId: edition.item, revision: changed ? 8 : 7, position: remote)
+      return Response(200, data: try Wire.encode(state))
+    }
+    if path.hasSuffix("/skip-settings") { return Response(404) }
+    return Response(200, data: detail)
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  try files.save(copy, as: copy.file)
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  let downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+  try downloads.savePosition(local, synced: false)
+  let player = ReaderPlayer(
+    api: api,
+    sessions: sessions,
+    progress: progress,
+    output: OutputStub(),
+    downloads: downloads
+  )
+  player.play(PlayRequest(edition.item, title: "海岸", download: edition.version))
+  await player.operation?.value
+  #expect(player.resumeChoice == choice)
+  #expect(!player.hasSession)
+  #expect(progress.pending == 0)
+  for useLocal in [true, false] {
+    let opened = try await downloads.start(edition.version, decision: .init(choice: choice, useLocal: useLocal))
+    #expect(opened.position == (useLocal ? local : remote))
+  }
+  player.chooseResume(choice, useLocal: true)
+  await player.operation?.value
+  #expect(player.resumeChoice?.revision == 8)
+  #expect(!player.hasSession)
+  #expect(progress.pending == 0)
+  await player.shutDown()
+}
+
+@Test @MainActor func offlineSeekKeepsTheVerifiedFileUntilTheTrackChanges() async throws {
+  let edition = Edition()
+  let copy = try authorizedBook(edition)
+  let stub = Stub { request, _ in
+    let index = try #require(copy.manifest.files.firstIndex { $0.url == request.url?.path })
+    let file = copy.manifest.files[index]
+    return Response(206, data: Data([UInt8(index + 1)]), etag: file.etag, contentRange: "bytes 0-0/1")
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  try files.save(copy, as: copy.file)
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  let downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+  try await downloads.audio.transfer(copy.manifest, api: api) { _ in }
+  downloads.connectivity(false, permitsDownloads: true)
+  progress.connected = false
+  let audio = OutputStub()
+  let player = ReaderPlayer(api: api, sessions: sessions, progress: progress, output: audio, downloads: downloads)
+  player.networkAvailable = false
+  player.play(PlayRequest(edition.item, title: "海岸", download: edition.version))
+  await player.operation?.value
+  let old = try #require(audio.current)
+  player.seek(25_000)
+  player.seek(0)
+  audio.event?(old, .ended)
+  #expect(audio.seeks == 2)
+  #expect(audio.loads == 1)
+  #expect(player.state == .playing)
+  #expect(player.positionMs == 0)
+  player.seek(65_000)
+  await player.operation?.value
+  #expect(audio.loads == 2)
+  #expect(audio.mediaMs == 5000)
+  #expect(downloads.positions[edition.version]?.position.bookMs == 65_000)
+  let revoked: BookDetail = try Wire.decode(from: edition.detail)
+  downloads.observePermissions(revoked)
+  audio.tick(5500)
+  #expect(!player.wantsPlayback)
+  #expect(player.state == .failed(ReaderError.message(ReaderError.downloadDenied)))
+  #expect(audio.current == nil)
+  #expect(await stub.all().count == 2)
+  await player.shutDown()
+}

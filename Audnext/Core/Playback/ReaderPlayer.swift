@@ -1,0 +1,552 @@
+import Foundation
+import Observation
+
+@MainActor @Observable
+final class ReaderPlayer {
+  let api: ReaderAPI
+  let sessions: PlaybackSessions
+  let progress: ProgressQueue
+  let output: any AudioOutput
+  let downloads: Downloads?
+  var offline: OfflineStart?
+  var syncLease: PlaybackLease? { activeLease ?? offline?.sync }
+  var hasSession: Bool { activeLease != nil || offline != nil }
+
+  var book: BookDetail?
+  var current: PlayRequest?
+  var queue: [PlayRequest] = [] {
+    didSet { saveQueue() }
+  }
+  var savedQueue: SavedPlaybackQueue?
+  @ObservationIgnored var queueFiles: DeviceFiles?
+  var state: PlayerState = .idle
+  var resumeChoice: OfflineResumeChoice?
+  var positionMs: Int64 = 0
+  var speed: Double = 1
+  var preference: PlaybackPreference = .automatic
+  var skip: SkipSettings?
+  var sleep: SleepPlan?
+  var wantsPlayback = false
+  var waitingForConnection = false
+  var networkAvailable = true
+  var preferDownloaded = false
+  var switchOnDisconnect = true
+  var notice: String?
+  var mode: Playback.Mode?
+  var timeline: Timeline?
+  var activeLease: PlaybackLease?
+  var interruptionResume = false
+  var privateLockScreen = false { didSet { publish() } }
+  var seekStep: Int64 = 15_000 { didSet { if oldValue != seekStep { publish() } } }
+
+  @ObservationIgnored var saveBookmark: (@MainActor (BookDetail, Position) -> Void)?
+  @ObservationIgnored var operation: Task<Void, Never>?
+  @ObservationIgnored var renewal: Task<Void, Never>?
+  @ObservationIgnored var releaseTimer: Task<Void, Never>?
+  @ObservationIgnored var sleepTask: Task<Void, Never>?
+  @ObservationIgnored var stallTask: Task<Void, Never>?
+  @ObservationIgnored var authorizationTimer: Task<Void, Never>?
+  @ObservationIgnored var playback: Playback?
+  @ObservationIgnored var outputId: ReaderID?
+  @ObservationIgnored var slice: (any AudioWindow)?
+  @ObservationIgnored var access: MediaAccess?
+  @ObservationIgnored var staged: StagedTrack?
+  @ObservationIgnored var triedStaging = false
+  @ObservationIgnored var meter: ListeningMeter?
+  @ObservationIgnored var recoveryCount = 0
+  @ObservationIgnored var stableAfter: Int64?
+  @ObservationIgnored var reopenedLease = false
+  @ObservationIgnored var forcedTrack: ReaderID?
+  @ObservationIgnored var playEventNeeded = false
+  @ObservationIgnored var hasRecorded = false
+  @ObservationIgnored var opening = false
+  @ObservationIgnored var pausedSeek: Position?
+  @ObservationIgnored var lastNowPlayingSecond: Int64 = -1
+  @ObservationIgnored var generation = ReaderID()
+
+  init(
+    api: ReaderAPI,
+    sessions: PlaybackSessions,
+    progress: ProgressQueue,
+    output: any AudioOutput,
+    downloads: Downloads? = nil
+  ) {
+    self.api = api
+    self.sessions = sessions
+    self.progress = progress
+    self.output = output
+    self.downloads = downloads
+    output.event = { [weak self] id, event in self?.receive(event, id: id) }
+    output.control = { [weak self] command in self?.handle(command) }
+  }
+
+  var chapter: Chapter? { timeline?.chapter(at: positionMs) }
+  var track: Track? { timeline?.track(at: positionMs) }
+  var durationMs: Int64 { timeline?.durationMs ?? 0 }
+  var range: ClosedRange<Int64> {
+    if let track = current?.selection?.track, timeline != nil {
+      return track.offsetMs...(track.offsetMs + track.durationMs)
+    }
+    return 0...durationMs
+  }
+
+  var canNext: Bool { nextPosition != nil || !queue.isEmpty }
+  var nextPosition: Int64? {
+    guard let next = timeline?.next(after: positionMs), next < range.upperBound else { return nil }
+    return next
+  }
+
+  func handle(_ command: SystemControl) {
+    switch command {
+    case .play: resume()
+    case .pause, .unplug: pause()
+    case .toggle: toggle()
+    case .stop: stop()
+    case .previous: previous()
+    case .next: next()
+    case .bookmark:
+      if let book, let timeline, hasSession { saveBookmark?(book, timeline.position(at: positionMs)) }
+    case .move(let delta): seek(positionMs + delta)
+    case .seek(let ms): seek(range.lowerBound + min(max(0, ms), range.upperBound - range.lowerBound))
+    case .rate(let speed): setSpeed(speed)
+    case .audioUnavailable:
+      pause()
+      notice = "暂时无法启用系统音频，请稍后点播放重试。"
+    case .mediaServicesReset:
+      guard current != nil else { return }
+      // A system media reset requires a new user action before playback.
+      pause()
+      clearOutput()
+      state = .paused
+      publish()
+      notice = "系统音频已重置，点播放可从原位置继续。"
+    case .interrupt:
+      let active = wantsPlayback
+      pause()
+      interruptionResume = active
+    case .interruptionEnded(let shouldResume):
+      if shouldResume && interruptionResume { resume() }
+      interruptionResume = false
+    }
+  }
+
+  /// Serialize replacements. A cancelled operation still owns its original
+  /// close instruction, even when several taps arrive before its first await.
+  func replace(releasing lease: PlaybackLease? = nil, _ work: @escaping @MainActor (ReaderPlayer) async throws -> Void)
+  {
+    let previous = operation
+    previous?.cancel()
+    let token = ReaderID()
+    generation = token
+    operation = Task { [weak self] in
+      await previous?.value
+      guard let self else { return }
+      if let lease {
+        do { try await sessions.close(lease.sessionId) } catch { notice = "旧播放会话将在重新连接后关闭。" }
+      }
+      guard token == generation, !Task.isCancelled else { return }
+      defer { if token == generation { operation = nil } }
+      do { try await work(self) } catch {
+        guard token == generation, !Task.isCancelled else { return }
+        fail(error)
+      }
+    }
+  }
+
+  func play(
+    _ entry: PlayRequest,
+    then following: [PlayRequest] = [],
+    decision: OfflineResumeChoice.Decision? = nil
+  ) {
+    if current?.id == entry.id, entry.position == nil, entry.selection == current?.selection,
+      current?.download == entry.download, hasSession, book != nil
+    {
+      if !following.isEmpty { queue = following }
+      resume()
+      return
+    }
+    let old = retire()
+    resumeChoice = nil
+    pausedSeek = nil
+    let previousList = current == nil && savedQueue?.current.id == entry.id ? savedQueue?.following : nil
+    current = entry
+    book = nil
+    positionMs = 0
+    timeline = nil
+    skip = nil
+    state = .loading
+    wantsPlayback = true
+    notice = nil
+    var seen: Set<CollectionMember> = [entry.id]
+    let items = following.isEmpty ? previousList ?? [] : following
+    queue = items.filter { seen.insert($0.id).inserted }
+    recoveryCount = 0
+    stableAfter = nil
+    reopenedLease = false
+    forcedTrack = nil
+    interruptionResume = false
+    if case .chapter = sleep { cancelSleep() }
+    if case .episodes = sleep { cancelSleep() }
+    opening = true
+    waitingForConnection = false
+    replace(releasing: old) { player in
+      let operation = player.generation
+      defer { if player.generation == operation { player.opening = false } }
+      try await player.open(entry, decision: decision)
+    }
+  }
+
+  private func open(_ entry: PlayRequest, decision: OfflineResumeChoice.Decision?) async throws {
+    if let version = entry.download {
+      try await openDownloaded(version, entry: entry, decision: decision)
+      return
+    }
+    if !networkAvailable, switchOnDisconnect, let copy = downloads?.localMatch(entry) {
+      try await openDownloaded(copy.id, entry: entry)
+      return
+    }
+    let detail = try await api.book(entry.itemId)
+    try Task.checkCancellation()
+    downloads?.observePermissions(detail)
+    let layout = try detail.checkedTimeline()
+    let requested = try entry.start(in: layout)
+    try Task.checkCancellation()
+    if preferDownloaded, detail.permissions.download, downloads?.books[layout.mediaVersionId]?.valid == true,
+      downloads?.allowed == true
+    {
+      try await openDownloaded(layout.mediaVersionId, entry: entry)
+      return
+    }
+    book = detail
+    timeline = layout
+    positionMs = requested ?? range.lowerBound
+    async let settings = try? api.skipSettings(item: entry.itemId)
+
+    // With a single slot, the release has completed before reaching here.
+    // Give a previous branch of this same book a chance to save its position.
+    for branch in progress.pendingBranches where branch.lease.itemId == entry.itemId && branch.conflict == nil {
+      await progress.flush(branch.id)
+    }
+    try Task.checkCancellation()
+    let command = CreatePlayback(
+      device: api.identity.deviceId,
+      item: detail.id,
+      timeline: layout,
+      startMs: requested,
+      mode: preference
+    )
+    let initial = try await sessions.create(command)
+    if Task.isCancelled {
+      try? await sessions.close(initial.session.sessionId)
+      return
+    }
+    activeLease = initial.session
+    timeline = initial.timeline
+    positionMs = initial.position.bookMs
+    playEventNeeded = true
+    scheduleRenewal(initial.session)
+    let fetched = await settings
+    try Task.checkCancellation()
+    skip = fetched
+    var start = positionMs
+    if start >= range.upperBound { start = range.lowerBound }
+    if requested == nil, let skip, initial.timeline.chapter(at: start)?.startMs == start {
+      start = skip.start(in: initial.timeline, at: start)
+    }
+    if start != positionMs {
+      positionMs = start
+      record(.seek)
+      try await select(at: start)
+    } else {
+      try await prepare(initial, at: start)
+    }
+  }
+
+  func clearOutput() {
+    outputId = nil
+    stallTask?.cancel()
+    authorizationTimer?.cancel()
+    output.clear()
+    access = nil
+    staged = nil
+    triedStaging = false
+    slice = nil
+    meter = nil
+  }
+
+  /// Seal the listening interval before handing the lease back. The close
+  /// request can now finish in the background without touching a new player.
+  private func retire() -> PlaybackLease? {
+    settle()
+    let old = activeLease
+    if hasSession && hasRecorded {
+      record(.stop)
+      if let lease = syncLease { progress.schedule(lease.branchId) }
+    }
+    hasRecorded = false
+    waitingForConnection = false
+    opening = false
+    offline = nil
+    activeLease = nil
+    releaseTimer?.cancel()
+    renewal?.cancel()
+    playback = nil
+    mode = nil
+    clearOutput()
+    output.update(nil)
+    return old
+  }
+
+  func stop() {
+    let old = retire()
+    cancelSleep()
+    wantsPlayback = false
+    interruptionResume = false
+    current = nil
+    resumeChoice = nil
+    pausedSeek = nil
+    book = nil
+    timeline = nil
+    positionMs = 0
+    queue = []
+    forgetQueue()
+    state = .idle
+    output.stop()
+    replace(releasing: old) { _ in }
+  }
+
+  func shutDown() async {
+    let branch = syncLease?.branchId
+    stop()
+    await operation?.value
+    if let branch { await progress.flush(branch) }
+    progress.cancel()
+  }
+
+  func fail(_ error: Error) {
+    if let failure = error as? ReaderError, ["SESSION_CLOSED", "SESSION_SUSPENDED"].contains(failure.code ?? ""),
+      !reopenedLease, wantsPlayback, networkAvailable, hasRecorded, activeLease != nil,
+      let current, let timeline, positionMs < range.upperBound
+    {
+      // A server can retire a suspended lease while iOS has frozen the app.
+      // Seal and close that branch before opening exactly one replacement.
+      settle()
+      let point = timeline.position(at: min(positionMs, range.upperBound - 1))
+      play(current.resuming(point), then: queue)
+      reopenedLease = true
+      stableAfter = point.bookMs + 5000
+      notice = "原播放会话已结束，正在从断点恢复。"
+      return
+    }
+    if (error as? ReaderError) == .network, !networkAvailable, current?.download == nil, wantsPlayback {
+      waitForNetwork()
+      return
+    }
+    let old = retire()
+    state = .failed(ReaderError.message(error))
+    wantsPlayback = false
+    output.stop()
+    replace(releasing: old) { _ in }
+  }
+
+  func toggle() {
+    if wantsPlayback { pause() } else { resume() }
+  }
+
+  func pause() {
+    interruptionResume = false
+    guard wantsPlayback else { return }
+    wantsPlayback = false
+    output.pause()
+    settle()
+    state = .paused
+    stallTask?.cancel()
+    if hasSession && hasRecorded {
+      record(.pause)
+      if let lease = syncLease { progress.schedule(lease.branchId) }
+    }
+    publish()
+    releaseTimer?.cancel()
+    releaseTimer = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(120)) } catch { return }
+      guard let self, !wantsPlayback, activeLease != nil else { return }
+      let old = retire()
+      output.stop()
+      replace(releasing: old) { _ in }
+    }
+  }
+
+  func resume() {
+    guard let current, !wantsPlayback else { return }
+    releaseTimer?.cancel()
+    interruptionResume = false
+    if waitingForConnection {
+      wantsPlayback = true
+      state = .buffering
+      if networkAvailable { reconnect() }
+      return
+    }
+    guard hasSession || opening else {
+      if let pausedSeek {
+        play(current.resuming(pausedSeek), then: queue)
+      } else if timeline != nil, positionMs >= range.upperBound, !queue.isEmpty {
+        advanceQueue()
+      } else if current.selection != nil, let timeline, positionMs < range.upperBound {
+        play(current.resuming(timeline.position(at: positionMs)), then: queue)
+      } else if case .failed = state, let timeline, positionMs < range.upperBound {
+        play(current.resuming(timeline.position(at: positionMs)), then: queue)
+      } else {
+        play(
+          PlayRequest(current.itemId, title: current.title, selection: current.selection, download: current.download),
+          then: queue
+        )
+      }
+      return
+    }
+    guard localPlaybackAuthorized() else { return }
+    wantsPlayback = true
+    playEventNeeded = true
+    if positionMs >= range.upperBound, timeline != nil {
+      if !queue.isEmpty { advanceQueue() } else { seek(range.lowerBound) }
+    } else if let slice, positionMs >= slice.endMs {
+      transition(to: positionMs)
+    } else if let lease = activeLease, lease.activeUntil <= Date() {
+      guard networkAvailable else { waitForNetwork(); return }
+      let target = positionMs
+      clearOutput()
+      state = .loading
+      replace { player in try await player.select(at: target) }
+    } else if outputId != nil {
+      if let access, access.expiresAt.timeIntervalSinceNow < 30 {
+        reloadCredentials()
+        return
+      }
+      do {
+        state = .buffering
+        try output.play(rate: speed)
+        watchStall()
+      } catch { fail(error) }
+    } else {
+      state = .loading
+      if hasSession && operation == nil {
+        let ms = positionMs
+        replace { player in try await player.select(at: ms) }
+      }
+    }
+  }
+
+  func setSpeed(_ rate: Double) {
+    guard (0.5...3).contains(rate), rate != speed else { return }
+    settle()
+    speed = rate
+    if state == .playing {
+      meter = ListeningMeter(at: positionMs, speed: rate)
+      do { try output.play(rate: rate) } catch { fail(error) }
+    }
+    publish()
+  }
+
+  func setSleep(minutes: Int) {
+    cancelSleep()
+    guard (1...720).contains(minutes) else { return }
+    let seconds = minutes * 60
+    sleep = .until(Date().addingTimeInterval(Double(seconds)))
+    sleepTask = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+      self?.endSleep()
+    }
+  }
+
+  func setSleep(chapters count: Int) {
+    cancelSleep()
+    guard let timeline, count > 0 else { return }
+    if current?.selection != nil {
+      sleep = .episodes(min(count, 1 + queue.prefix { $0.selection != nil }.count))
+      return
+    }
+    let first = timeline.chapterIndex(at: positionMs) ?? timeline.sections.firstIndex { $0.startMs > positionMs }
+    guard let first else { return }
+    let index = first + min(count, timeline.sections.count - first) - 1
+    sleep = .chapter(min(range.upperBound, timeline.sections[index].endMs))
+  }
+
+  func cancelSleep() {
+    sleepTask?.cancel()
+    sleep = nil
+  }
+
+  func endSleep() {
+    cancelSleep()
+    pause()
+    notice = "定时已结束，已暂停播放。"
+  }
+
+  func previous() {
+    guard let timeline else { return }
+    seek(max(range.lowerBound, timeline.previous(before: positionMs)))
+  }
+
+  func next() {
+    guard canNext else { return }
+    if let nextPosition { seek(nextPosition) } else { advanceQueue() }
+  }
+
+  /// Adjacent selections of one edition share the same validated timeline,
+  /// slot and sync sequence. A different edition always opens a new session.
+  var nextEpisode: Track? {
+    guard let current, current.selection != nil, let next = queue.first,
+      current.itemId == next.itemId, next.position == nil, let selection = next.selection,
+      next.download == nil || next.download == current.download, let timeline,
+      hasSession, !opening
+    else { return nil }
+    return try? selection.checked(in: timeline)
+  }
+
+  func advanceQueue() {
+    guard let next = queue.first else { stop(); return }
+    guard let episode = nextEpisode, let timeline else {
+      let plan = sleep
+      play(next, then: Array(queue.dropFirst()))
+      if case .episodes = plan, next.selection != nil { sleep = plan }
+      return
+    }
+    settle()
+    if case .chapter = sleep { cancelSleep() }
+    current = offline.map { next.onDevice($0.version) } ?? next
+    queue.removeFirst()
+    forcedTrack = nil
+    recoveryCount = 0
+    if positionMs == episode.offsetMs {
+      transition(to: episode.offsetMs)
+    } else {
+      let start = skip?.start(in: timeline, at: episode.offsetMs) ?? episode.offsetMs
+      seek(start < episode.endMs ? start : episode.offsetMs)
+    }
+  }
+
+  func seek(_ ms: Int64) {
+    guard let timeline, let current else { return }
+    let target = max(range.lowerBound, min(ms, range.upperBound - 1))
+    guard hasSession else {
+      if !wantsPlayback && !opening && state == .paused {
+        positionMs = target
+        pausedSeek = timeline.position(at: target)
+        saveQueue()
+      } else {
+        play(current.resuming(timeline.position(at: target)), then: queue)
+      }
+      return
+    }
+    settle()
+    opening = false
+    waitingForConnection = false
+    if repositionFile(at: target) { return }
+    clearOutput()
+    state = .loading
+    positionMs = target
+    recoveryCount = 0
+    record(.seek)
+    publish()
+    replace { player in try await player.select(at: target) }
+  }
+}

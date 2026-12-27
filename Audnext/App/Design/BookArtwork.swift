@@ -1,0 +1,155 @@
+import SwiftUI
+
+struct BookArtwork: View {
+  @Environment(ReaderContext.self) private var reader
+  let cover: Cover?
+  let title: String
+  var size = 240
+  var radius: CGFloat = 12
+  @State private var artwork: UIImage?
+
+  private var fallback: some View {
+    let seed = title.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFF }
+    let hue = [0.48, 0.56, 0.09, 0.35, 0.68, 0.04, 0.75][seed % 7]
+    return LinearGradient(
+      colors: [
+        Color(hue: hue, saturation: 0.57, brightness: 0.64), Color(hue: hue, saturation: 0.49, brightness: 0.32),
+      ],
+      startPoint: .topLeading,
+      endPoint: .bottomTrailing
+    )
+    .overlay {
+      GeometryReader { geometry in
+        let unit = min(geometry.size.width, geometry.size.height)
+        VStack(alignment: .leading, spacing: unit * 0.05) {
+          Text(String(title.prefix(15)))
+            .font(.system(size: unit * 0.16, weight: .semibold, design: .serif))
+            .minimumScaleFactor(0.68).lineLimit(3)
+          Spacer(minLength: 0)
+          Image(systemName: "waveform")
+            .font(.system(size: unit * 0.18, weight: .light)).opacity(0.75)
+        }
+        .foregroundStyle(.white)
+        .padding(unit * 0.12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      }
+    }
+  }
+
+  var body: some View {
+    Rectangle().fill(Color.mist)
+      .overlay {
+        if let artwork {
+          GeometryReader { geometry in
+            Image(uiImage: artwork).resizable().scaledToFill()
+              .frame(width: geometry.size.width, height: geometry.size.height)
+          }
+        } else {
+          fallback
+        }
+      }
+      .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+      .overlay {
+        RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(.black.opacity(0.07), lineWidth: 0.5)
+      }
+      .accessibilityHidden(true)
+      .task(id: cover) {
+        artwork = nil
+        guard let cover else { return }
+        let next = try? await reader.covers.image(cover, size: size)
+        if !Task.isCancelled { artwork = next }
+      }
+  }
+}
+
+struct BookTile: View {
+  let book: BookSummary
+
+  var body: some View {
+    NavigationLink(value: ReaderRoute.book(book.id)) {
+      VStack(alignment: .leading, spacing: 8) {
+        BookArtwork(cover: book.cover, title: book.title, size: 360)
+          .aspectRatio(0.82, contentMode: .fit)
+          .overlay(alignment: .bottomTrailing) {
+            if book.card?.completed == true {
+              Image(systemName: "checkmark.circle.fill")
+                .symbolRenderingMode(.palette).foregroundStyle(.white, Color.forest)
+                .padding(7).accessibilityLabel("已听完")
+            }
+          }
+          .shadow(color: Color.black.opacity(0.08), radius: 5, y: 3)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(book.title).lineLimit(2).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+          Text(book.author).lineLimit(1).font(.caption).foregroundStyle(Color.muted)
+        }
+      }
+      .multilineTextAlignment(.leading)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .contextMenu { BookActions(book: book) }
+  }
+}
+
+struct BookActions: View {
+  @Environment(ReaderContext.self) private var reader
+  let book: BookSummary
+
+  var body: some View {
+    if reader.rules.webPlayback && book.availability == "available" {
+      Button("播放", systemImage: "play.fill") { reader.play(PlayRequest(book.id, title: book.title)) }
+      Button("加入待播", systemImage: "text.badge.plus") { reader.enqueue(PlayRequest(book.id, title: book.title)) }
+    }
+    if let favorite = reader.library.favorites[book.id] ?? book.card?.favorite {
+      Button(favorite ? "移出书架" : "加入书架", systemImage: favorite ? "books.vertical.fill" : "books.vertical") {
+        Task {
+          do { try await reader.library.setFavorite(!favorite, item: book.id) } catch {
+            reader.message = ReaderError.message(error)
+          }
+        }
+      }
+      .disabled(reader.library.changing.contains(CollectionMember(book.id)))
+    }
+  }
+}
+
+struct BookRow: View {
+  @Environment(ReaderContext.self) private var reader
+  let item: ReaderID
+  let title: String
+  let subtitle: String
+  let cover: Cover?
+  var time: Int64?
+  var duration: Int64?
+  var playable = false
+
+  var body: some View {
+    HStack(spacing: 10) {
+      NavigationLink(value: ReaderRoute.book(item)) {
+        HStack(spacing: 14) {
+          BookArtwork(cover: cover, title: title, radius: 10).frame(width: 61, height: 72)
+          VStack(alignment: .leading, spacing: 6) {
+            Text(title).foregroundStyle(Color.ink).font(.body.weight(.medium)).lineLimit(2)
+            if !subtitle.isEmpty {
+              Text(subtitle).font(.caption).foregroundStyle(Color.muted).lineLimit(2)
+            }
+            if let time, let duration, duration > 0 {
+              HStack {
+                ProgressView(value: ListeningTime.fraction(time, of: duration)).frame(maxWidth: 100)
+                Text("\(Int(ListeningTime.fraction(time, of: duration) * 100))%")
+                  .font(.caption2.monospacedDigit()).foregroundStyle(Color.muted)
+              }
+            }
+          }
+          Spacer(minLength: 0)
+        }
+        .multilineTextAlignment(.leading).contentShape(Rectangle())
+      }.buttonStyle(.plain)
+      if playable {
+        SymbolButton("播放 \(title)", "play.fill") { reader.play(PlayRequest(item, title: title)) }
+          .background(Color.foam, in: Circle())
+      }
+    }
+    .padding(.vertical, 8)
+  }
+}

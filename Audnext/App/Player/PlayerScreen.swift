@@ -1,0 +1,267 @@
+import SwiftUI
+
+struct PlayerScreen: View {
+  @Environment(ReaderContext.self) private var reader
+  @Environment(\.verticalSizeClass) private var vertical
+  @Environment(\.dynamicTypeSize) private var type
+  @State private var panel: Panel?
+  @State private var captured: Position?
+  @State private var selectedTrack: Track?
+  @State private var feedback: FeedbackTopic?
+  private enum Panel: String, Identifiable {
+    case speed, sleep, queue, bookmarks, chapters, skip, addBook, addTrack, history, feedback, share, jump
+    var id: String { rawValue }
+  }
+
+  private var player: ReaderPlayer { reader.player }
+
+  var body: some View {
+    Group {
+      if let current = player.current {
+        GeometryReader { geometry in
+          let landscape = vertical == .compact && !type.isAccessibilitySize && geometry.size.width > 620
+          let width = geometry.size.width
+          let height = geometry.size.height
+          let compact = height < 645 || width < 370
+          ScrollView {
+            VStack(spacing: compact ? 6 : 9) {
+              topBar
+              if landscape {
+                HStack(spacing: 26) {
+                  artwork(current, width: max(130, min(height - 75, width * 0.3)))
+                  controls(current, compact: true)
+                }
+              } else {
+                let allowance: CGFloat = compact ? 379 : 444
+                let size = min(325, width * 0.68, max(134, (height - allowance) / 1.05))
+                Spacer(minLength: 5)
+                artwork(current, width: size)
+                Spacer(minLength: 9)
+                controls(current, compact: compact)
+              }
+            }
+            .padding(.horizontal, width < 370 ? 16 : 23)
+            .padding(.bottom, 15)
+            .frame(maxWidth: 910, minHeight: height)
+            .frame(maxWidth: .infinity)
+          }
+          .scrollBounceBehavior(.basedOnSize)
+          .scrollIndicators(.hidden)
+        }
+        .background { PlayerBackdrop() }
+      } else {
+        EmptyPlayer()
+      }
+    }
+    .toolbar(.hidden, for: .navigationBar)
+    .background(Color.paper.ignoresSafeArea())
+    .sheet(item: $panel) { panel in
+      switch panel {
+      case .jump:
+        if let timeline = player.timeline, let captured {
+          TimeJumpSheet(
+            timeline: timeline,
+            bounds: player.range,
+            captured: captured,
+            byChapter: !reader.settings.showBookTime
+          )
+        }
+      case .share:
+        if let book = player.book { ShareBookSheet(book: book, at: player.positionMs) }
+      case .feedback: FeedbackComposer(topic: feedback)
+      case .speed: SpeedPanel()
+      case .sleep: SleepPanel()
+      case .queue: PlaybackQueueSheet()
+      case .chapters:
+        if let book = player.book { ChapterSheet(book: book, position: player.positionMs) }
+      case .bookmarks:
+        if let book = player.book { BookmarkSheet(book: book, capture: captured) }
+      case .history:
+        if let book = player.book { ListeningHistorySheet(book: book) }
+      case .skip:
+        if reader.online, let item = player.book?.id { SkipEditor(item: item) }
+      case .addBook:
+        if let item = player.book?.id { AddToCollection(members: [CollectionMember(item)]) }
+      case .addTrack:
+        if let item = player.book?.id, let selectedTrack {
+          AddToCollection(members: [CollectionMember(item, track: selectedTrack.id)])
+        }
+      }
+    }
+    .onChange(of: player.current?.id) { panel = nil }
+  }
+
+  private var topBar: some View {
+    HStack {
+      if reader.online, let item = player.book?.id {
+        NavigationLink(value: ReaderRoute.book(item)) {
+          Image(systemName: "book.closed").font(.title3).frame(width: 44, height: 44)
+        }.accessibilityLabel("专辑详情")
+      } else {
+        Color.clear.frame(width: 44, height: 44)
+      }
+      Spacer()
+      HStack(spacing: 6) {
+        if player.state == .playing {
+          Image(systemName: "waveform").symbolEffect(.variableColor.iterative, options: .repeating)
+        }
+        Text(status).lineLimit(1)
+      }
+      .font(.subheadline.weight(.semibold)).foregroundStyle(Color.muted)
+      Spacer()
+      Menu {
+        if player.timeline != nil {
+          Button("跳转到指定时间", systemImage: "clock") { showTimeJump() }
+        }
+        if reader.online, let book = player.book {
+          Button("分享书籍", systemImage: "square.and.arrow.up") { panel = .share }
+          Button("收听记录", systemImage: "clock.arrow.circlepath") { panel = .history }
+          Button("加入书单", systemImage: "text.badge.plus") { panel = .addBook }
+          if reader.rules.collectionTracks == true, let track = player.track {
+            Button("本集加入书单", systemImage: "music.note.list") {
+              selectedTrack = track; panel = .addTrack
+            }
+          }
+          Button("跳过片头片尾", systemImage: "forward.end") { panel = .skip }
+          let favorite = reader.library.favorites[book.id] ?? book.favorite
+          Button(favorite ? "取消整书收藏" : "收藏整本书", systemImage: "books.vertical") {
+            Task {
+              do { try await reader.library.setFavorite(!favorite, item: book.id) } catch {
+                reader.message = ReaderError.message(error)
+              }
+            }
+          }
+          Button("反馈播放问题", systemImage: "text.bubble") {
+            feedback = FeedbackTopic(book, at: player.positionMs)
+            panel = .feedback
+          }
+          if let mode = player.mode {
+            Text(mode == .direct ? "原音直放" : mode == .remux ? "重封装" : "转码播放")
+          }
+        }
+        Divider()
+        Button(player.offline == nil ? "停止并释放名额" : "停止播放", systemImage: "stop.fill", role: .destructive) {
+          player.stop()
+        }
+      } label: {
+        Image(systemName: "ellipsis").font(.title3.weight(.medium)).frame(width: 44, height: 44)
+          .contentShape(Rectangle())
+      }
+      .accessibilityLabel("更多播放操作")
+    }
+  }
+
+  private var status: String {
+    switch player.state {
+    case .idle: "播放"
+    case .loading: "正在准备音频"
+    case .buffering: player.waitingForConnection ? "等待网络连接" : "正在缓冲"
+    case .playing: player.offline != nil ? "本机播放" : "正在播放"
+    case .paused: player.resumeChoice == nil ? "已暂停" : "选择续听位置"
+    case .failed: "播放未完成"
+    }
+  }
+
+  private func artwork(_ current: PlayRequest, width: CGFloat) -> some View {
+    BookArtwork(cover: player.book?.cover, title: current.title, size: 480, radius: 23)
+      .frame(width: width, height: width * 1.05)
+      .shadow(color: Color.black.opacity(0.16), radius: 22, y: 14)
+      .accessibilityHidden(true)
+  }
+
+  private func controls(_ current: PlayRequest, compact: Bool) -> some View {
+    VStack(spacing: compact ? 8 : 14) {
+      HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(player.chapter?.title ?? current.title).font(.title2.bold()).foregroundStyle(Color.ink)
+            .lineLimit(2).minimumScaleFactor(0.81)
+          if let book = player.book, reader.online {
+            NavigationLink(value: ReaderRoute.book(book.id)) {
+              HStack(spacing: 5) {
+                Text(book.title).lineLimit(1)
+                Image(systemName: "chevron.right").font(.caption2.weight(.medium))
+              }
+              .font(.subheadline).foregroundStyle(Color.muted)
+            }
+          } else if let book = player.book {
+            Text(book.title).lineLimit(1).font(.subheadline).foregroundStyle(Color.muted)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        if reader.online, reader.rules.trackFavorites == true, let book = player.book {
+          FavoriteTrackButton(book: book)
+        }
+      }
+      if case .failed(let text) = player.state {
+        StatusLine(text) { player.resume() }
+      }
+      if let choice = player.resumeChoice {
+        VStack(alignment: .leading, spacing: 12) {
+          Text("这次离线收听只保存在本机。选择从哪里继续，之后的收听会从所选位置同步。")
+            .font(.subheadline).foregroundStyle(Color.muted)
+          resumeButton("本机记录", at: choice.local) { player.chooseResume(choice, useLocal: true) }
+          Divider()
+          resumeButton("站点记录", at: choice.remote) { player.chooseResume(choice, useLocal: false) }
+        }
+        .readerCard(inset: 16)
+      } else {
+        PlayerScrubber { showTimeJump() }
+        PlayerTransport(compact: compact)
+      }
+      HStack(spacing: 0) {
+        tool("目录", icon: "list.bullet") { panel = .chapters }.disabled(player.book == nil)
+        tool(player.speed.formatted(.number.precision(.fractionLength(0...2))) + "×", icon: "speedometer") {
+          panel = .speed
+        }.accessibilityLabel("倍速")
+        tool(player.sleep == nil ? "定时" : "计时中", icon: player.sleep == nil ? "moon" : "moon.fill") {
+          panel = .sleep
+        }
+        tool("书签", icon: "bookmark") {
+          captured = nil; panel = .bookmarks
+        }
+        .disabled(player.book == nil)
+        tool("待播", icon: "text.line.first.and.arrowtriangle.forward") { panel = .queue }
+      }
+      if let timeline = player.timeline {
+        Button {
+          captured = timeline.position(at: player.positionMs)
+          panel = .bookmarks
+        } label: {
+          Label("在 \(ListeningTime.clock(player.positionMs)) 添加书签", systemImage: "plus")
+            .font(.caption.weight(.medium)).monospacedDigit()
+            .padding(.vertical, 9).padding(.horizontal, 16)
+            .background(Color.foam, in: Capsule())
+        }
+      }
+    }
+  }
+
+  private func resumeButton(_ title: String, at point: Position, action: @escaping @MainActor () -> Void) -> some View {
+    Button(action: action) {
+      HStack(spacing: 12) {
+        Image(systemName: "play.circle.fill").font(.title2)
+        Text(title).font(.body.weight(.medium))
+        Spacer()
+        Text(ListeningTime.clock(point.bookMs)).font(.headline.monospacedDigit())
+      }
+      .frame(minHeight: 44).contentShape(Rectangle())
+    }
+  }
+
+  private func showTimeJump() {
+    guard let timeline = player.timeline else { return }
+    captured = timeline.position(at: player.positionMs)
+    panel = .jump
+  }
+
+  private func tool(_ label: String, icon: String, action: @escaping @MainActor () -> Void) -> some View {
+    Button(action: action) {
+      VStack(spacing: 6) {
+        Image(systemName: icon).font(.system(size: 20, weight: .medium))
+        Text(label).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
+      }
+      .frame(maxWidth: .infinity, minHeight: 49).contentShape(Rectangle())
+    }
+    .foregroundStyle(Color.ink)
+  }
+}

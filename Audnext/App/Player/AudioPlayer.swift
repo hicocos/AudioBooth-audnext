@@ -1,0 +1,326 @@
+// Adapted from AudioBooth/Screens/BookPlayer/AudioPlayer.swift under MPL 2.0.
+// This Source Code Form is subject to the terms of the Mozilla Public License,
+// v. 2.0. If a copy of the MPL was not distributed with this file, You can
+// obtain one at https://mozilla.org/MPL/2.0/.
+@preconcurrency import AVFoundation
+import Foundation
+
+/// Only enqueue a resource after the server authorizes it. A new selection
+/// can invalidate the preceding HLS fragments, so the book clock, rather than
+/// AVQueuePlayer's default automatic advance, controls transitions.
+@MainActor
+final class AudioPlayer: AudioOutput {
+  var event: ((ReaderID, AudioEvent) -> Void)?
+  var control: ((SystemControl) -> Void)?
+  private var player = AudioPlayer.makePlayer()
+  private let nowPlaying: NowPlayingManager
+  private var currentId: ReaderID?
+  private var localFile = false
+  private var upcoming: (ReaderID, AVPlayerItem)?
+  private var observer: Any?
+  private var itemObservation: NSKeyValueObservation?
+  private var stateObservation: NSKeyValueObservation?
+  private var itemNotifications: [NSObjectProtocol] = []
+  private var audioNotifications: [NSObjectProtocol] = []
+  private var activation: Task<Void, Never>?
+  private var preparing = false
+  private var positioning = false
+  private var wantsPlayback = false
+  private var sessionActive = false
+  private var startMs: Int64 = 0
+  private var rate: Float = 1
+
+  var mediaMs: Int64? {
+    guard currentId != nil, !preparing else { return nil }
+    let seconds = player.currentTime().seconds
+    guard seconds.isFinite, seconds >= 0, seconds < 9_007_199_254_740 else { return nil }
+    return Int64((seconds * 1000).rounded())
+  }
+
+  init(covers: CoverStore) {
+    nowPlaying = NowPlayingManager(covers: covers)
+    nowPlaying.command = { [weak self] in self?.control?($0) }
+  }
+
+  private static func makePlayer() -> AVQueuePlayer {
+    let player = AVQueuePlayer()
+    player.allowsExternalPlayback = false
+    player.actionAtItemEnd = .pause
+    player.automaticallyWaitsToMinimizeStalling = true
+    return player
+  }
+
+  private func asset(_ source: AudioSource) throws -> AVURLAsset {
+    switch source {
+    case .file(let url):
+      guard url.isFileURL else { throw ReaderError.unavailable }
+      return AVURLAsset(url: url)
+    case .stream(let access):
+      guard access.url.scheme == "https", access.url.path.hasPrefix(access.path),
+        Credentials.valid(access.cookieValue), access.expiresAt > Date()
+      else { throw ReaderError.invalidSession }
+      // Omit Domain to get a host-only cookie. The master's version directory
+      // also contains the authenticated init and media segments.
+      let lifetime = max(1, Int(access.expiresAt.timeIntervalSinceNow))
+      let field =
+        "\(Credentials.accessName)=\(access.cookieValue); Path=\(access.path); Max-Age=\(lifetime); Secure; HttpOnly"
+      let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": field], for: access.url)
+      guard cookies.count == 1, cookies[0].isSecure, cookies[0].path == access.path else {
+        throw ReaderError.invalidSession
+      }
+      return AVURLAsset(url: access.url, options: [AVURLAssetHTTPCookiesKey: cookies])
+    }
+  }
+
+  func load(_ source: AudioSource, at ms: Int64, id: ReaderID) throws {
+    clear()
+    let item = AVPlayerItem(asset: try asset(source))
+    if case .file = source { localFile = true }
+    item.audioTimePitchAlgorithm = .timeDomain
+    currentId = id
+    preparing = true
+    startMs = ms
+    observeSystemEvents()
+    observeItem(item, id: id)
+    player.insert(item, after: nil)
+  }
+
+  func seekInFile(to ms: Int64, id: ReaderID) -> Bool {
+    guard localFile, let item = player.currentItem, item.status == .readyToPlay,
+      currentId != nil, upcoming == nil
+    else { return false }
+    currentId = nil
+    pause()
+    detachItem()
+    item.cancelPendingSeeks()
+    currentId = id
+    preparing = true
+    positioning = true
+    observeItem(item, id: id)
+    positionItem(at: ms, id: id)
+    return true
+  }
+
+  func stage(_ source: AudioSource, id: ReaderID) -> Bool {
+    guard upcoming == nil, let current = player.currentItem, let asset = try? asset(source) else { return false }
+    let item = AVPlayerItem(asset: asset)
+    item.audioTimePitchAlgorithm = .timeDomain
+    guard player.canInsert(item, after: current) else { return false }
+    player.insert(item, after: current)
+    upcoming = (id, item)
+    return true
+  }
+
+  func advance(to id: ReaderID) -> Bool {
+    guard let (next, item) = upcoming, next == id, item.status != .failed else { return false }
+    detachItem()
+    upcoming = nil
+    if player.currentItem !== item { player.advanceToNextItem() }
+    guard player.currentItem === item else { return false }
+    currentId = id
+    startMs = 0
+    preparing = true
+    positioning = false
+    observeItem(item, id: id)
+    return true
+  }
+
+  func play(rate: Double) throws {
+    guard let id = currentId else { throw ReaderError.unavailable }
+    wantsPlayback = true
+    self.rate = Float(rate)
+    player.defaultRate = self.rate
+    if sessionActive {
+      startIfReady()
+      return
+    }
+    activation?.cancel()
+    activation = Task { [weak self] in
+      let active = await AudioSession.activate()
+      guard let self, !Task.isCancelled, id == currentId, wantsPlayback else { return }
+      if !active {
+        control?(.audioUnavailable)
+        return
+      }
+      sessionActive = true
+      startIfReady()
+    }
+  }
+
+  private func startIfReady() {
+    guard wantsPlayback, !preparing, sessionActive, player.currentItem?.status == .readyToPlay else { return }
+    player.play()
+    player.rate = rate
+  }
+
+  func pause() {
+    activation?.cancel()
+    wantsPlayback = false
+    player.pause()
+  }
+
+  func clear() {
+    currentId = nil
+    localFile = false
+    pause()
+    preparing = false
+    positioning = false
+    upcoming = nil
+    detachItem()
+    player.currentItem?.cancelPendingSeeks()
+    player.removeAllItems()
+  }
+
+  private func detachItem() {
+    stateObservation = nil
+    itemObservation = nil
+    for token in itemNotifications { NotificationCenter.default.removeObserver(token) }
+    itemNotifications.removeAll()
+    if let observer { player.removeTimeObserver(observer) }
+    observer = nil
+  }
+
+  func stop() {
+    clear()
+    nowPlaying.clear()
+    for token in audioNotifications { NotificationCenter.default.removeObserver(token) }
+    audioNotifications.removeAll()
+    sessionActive = false
+    AudioSession.deactivate()
+  }
+
+  func update(_ info: PlayingInfo?) {
+    if let info { nowPlaying.update(info) } else { nowPlaying.clear() }
+  }
+}
+
+private extension AudioPlayer {
+  func observeItem(_ item: AVPlayerItem, id: ReaderID) {
+    itemObservation = item.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] _, _ in
+      Task { @MainActor [weak self] in self?.checkItem(id) }
+    }
+    stateObservation = player.observe(\.timeControlStatus, options: [.new]) { @Sendable [weak self] _, _ in
+      Task { @MainActor [weak self] in self?.checkState(id) }
+    }
+    let center = NotificationCenter.default
+    itemNotifications = [
+      center.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) {
+        [weak self] _ in
+        Task { @MainActor [weak self] in self?.event?(id, .ended) }
+      },
+      center.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) {
+        [weak self] note in
+        let issue = Self.failure(note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)
+        Task { @MainActor [weak self] in self?.event?(id, .failed(issue)) }
+      },
+      center.addObserver(forName: AVPlayerItem.playbackStalledNotification, object: item, queue: .main) {
+        [weak self] _ in
+        Task { @MainActor [weak self] in self?.event?(id, .buffering) }
+      },
+    ]
+    observer = player.addPeriodicTimeObserver(
+      forInterval: CMTime(value: 1, timescale: 4),
+      queue: .main
+    ) { @Sendable [weak self] _ in
+      Task { @MainActor [weak self] in
+        guard let self, currentId == id, let time = mediaMs else { return }
+        event?(id, .time(time))
+      }
+    }
+  }
+
+  func checkItem(_ id: ReaderID) {
+    guard currentId == id, let item = player.currentItem else { return }
+    if item.status == .failed {
+      let status = item.errorLog()?.events.last?.errorStatusCode
+      let issue: AudioFailure = status == 401 ? .credentials : Self.failure(item.error as NSError?)
+      event?(id, .failed(issue))
+    } else if item.status == .readyToPlay, preparing, !positioning {
+      positioning = true
+      guard startMs > 0 else {
+        preparing = false
+        startIfReady()
+        checkState(id)
+        return
+      }
+      positionItem(at: startMs, id: id)
+    }
+  }
+
+  func positionItem(at ms: Int64, id: ReaderID) {
+    let time = CMTime(value: ms, timescale: 1000)
+    player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { @Sendable [weak self] done in
+      Task { @MainActor [weak self] in
+        guard let self, currentId == id else { return }
+        preparing = false
+        guard done else { event?(id, .failed(.transport)); return }
+        startIfReady()
+        checkState(id)
+      }
+    }
+  }
+
+  func checkState(_ id: ReaderID) {
+    guard currentId == id, wantsPlayback, !preparing else { return }
+    switch player.timeControlStatus {
+    case .playing: event?(id, .playing)
+    case .waitingToPlayAtSpecifiedRate: event?(id, .buffering)
+    default: break
+    }
+  }
+
+  nonisolated static func failure(_ error: NSError?) -> AudioFailure {
+    guard let error else { return .transport }
+    if error.domain == AVFoundationErrorDomain {
+      switch error.code {
+      case AVError.Code.decodeFailed.rawValue, AVError.Code.decoderNotFound.rawValue,
+        AVError.Code.fileFormatNotRecognized.rawValue, AVError.Code.fileFailedToParse.rawValue:
+        return .decoding
+      default: break
+      }
+    }
+    if error.domain == NSURLErrorDomain, error.code == NSURLErrorUserAuthenticationRequired { return .credentials }
+    return .transport
+  }
+
+  func observeSystemEvents() {
+    guard audioNotifications.isEmpty else { return }
+    let center = NotificationCenter.default
+    audioNotifications = [
+      center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) {
+        [weak self] note in
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+          let type = AVAudioSession.InterruptionType(rawValue: raw)
+        else { return }
+        let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+        let resume = AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
+        Task { @MainActor [weak self] in
+          if type == .began {
+            self?.sessionActive = false
+            self?.control?(.interrupt)
+          } else {
+            self?.control?(.interruptionEnded(resume: resume))
+          }
+        }
+      },
+      center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) {
+        [weak self] note in
+        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+          AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable
+        else { return }
+        Task { @MainActor [weak self] in self?.control?(.unplug) }
+      },
+      center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) {
+        [weak self] _ in
+        Task { @MainActor [weak self] in
+          guard let self else { return }
+          clear()
+          player = Self.makePlayer()
+          sessionActive = false
+          AudioSession.reset()
+          control?(.mediaServicesReset)
+        }
+      },
+    ]
+  }
+}

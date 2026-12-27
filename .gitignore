@@ -12,3 +12,8 @@ Package.resolved
 .build
 Debug
 AudioBooth/Local.xcconfig
+Audnext/Local.xcconfig
+Audnext/build/
+*.mobileprovision
+*.p12
+*.p8

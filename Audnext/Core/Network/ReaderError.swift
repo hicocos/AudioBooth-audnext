@@ -1,0 +1,104 @@
+import Foundation
+
+/// Keep response bodies, credentials and resource URLs out of user-facing errors.
+enum ReaderError: LocalizedError, Equatable, Sendable {
+  case invalidSite
+  case invalidResponse
+  case invalidSession
+  case loginRequired
+  case network
+  case unavailable
+  case storage
+  case insufficientSpace
+  case progress
+  case mediaChanged
+  case offlineExpired
+  case downloadDenied
+  case damagedAudio
+  case retryLater(code: String, seconds: Int)
+  case explanation(String)
+  case server(Int, String, reason: String? = nil)
+
+  var code: String? {
+    if case .retryLater(let code, _) = self { return code }
+    if case .server(_, let code, _) = self { return code }
+    return nil
+  }
+
+  var retryDelay: Int? {
+    if case .retryLater(_, let seconds) = self { return seconds }
+    if case .server(429, _, nil) = self { return 15 }
+    return nil
+  }
+
+  var canRetry: Bool {
+    switch self {
+    case .network, .server(408, _, _), .server(500...599, _, _): true
+    default: false
+    }
+  }
+
+  var errorDescription: String? {
+    switch self {
+    case .invalidSite: return "请输入 HTTPS 站点地址，例如 https://books.example.org，请勿填写子路径。"
+    case .invalidResponse: return "站点返回的数据不完整，请刷新后重试。"
+    case .invalidSession: return "未收到与当前站点匹配的登录凭据，请检查站点或反向代理设置。"
+    case .loginRequired: return "登录已失效，请重新登录。"
+    case .network: return "暂时无法连接站点，请检查地址、网络和 HTTPS 证书。"
+    case .unavailable: return "当前账号暂时无法播放这本书，请检查站点策略和书库授权。"
+    case .insufficientSpace: return "本机可用空间不足，释放空间后可继续下载。"
+    case .storage: return "无法安全保存本机数据，请检查设备可用空间和解锁状态。"
+    case .mediaChanged: return "音频版本或文件已变化，请移除旧副本后重新下载。"
+    case .offlineExpired: return "离线许可已过期或设备时间异常，请联网检查许可。"
+    case .downloadDenied: return "站点或当前账号没有授权下载这本书。"
+    case .damagedAudio: return "文件校验失败，请联网修复下载。"
+    case .progress: return "进度回执不匹配，已保留本机记录。请稍后重试。"
+    case .retryLater(_, let seconds): return "站点繁忙，请在 \(seconds) 秒后重试。"
+    case .explanation(let text): return text
+    case .server(let status, let code, let reason):
+      switch code {
+      case "DEVICE_CHANGED": return "本机设备登记已失效，可以重新登记后再登录。"
+      case "GEETEST_REQUIRED": return "请先完成人机验证。"
+      case "GEETEST_CHANGED", "GEETEST_FAILED": return "验证已失效，请重新验证。"
+      case "GEETEST_UNAVAILABLE": return "验证服务暂时不可用，请稍后重试。"
+      case "TELEGRAM_BINDING_REQUIRED": return "请填写机器人私聊提供的 Telegram 绑定码。"
+      case "TELEGRAM_ALREADY_BOUND": return "此账号已绑定，请重新登录。"
+      case "TELEGRAM_PROOF_INVALID": return "绑定码无效或已过期，请重新获取。"
+      case "TELEGRAM_COMMUNITY_REQUIRED": return "请先按站点要求加入 Telegram 社群。"
+      case "QUOTA_EXCEEDED" where reason == "devices": return "登录设备已满，请在站点移除不用的设备后重试。"
+      case "QUOTA_EXCEEDED" where reason == "active_playback": return "播放名额已满，请先停止其他设备的播放。"
+      case "QUOTA_EXCEEDED": return "站点使用名额已满，请稍后重试。"
+      case "SITE_MAINTENANCE": return "站点正在维护，请稍后再来。"
+      case "MEMBERSHIP_EXPIRED": return "账号已到期，请联系站点管理员。"
+      case "DOWNLOAD_NOT_READY": return "站点尚未准备好完整的下载文件，请稍后重试。"
+      case "DIRECT_UNSUPPORTED": return "此书无法整本直放，请在播放设置中选择自动模式。"
+      case "MEDIA_VERSION_CHANGED": return "音频版本已更新，请刷新书目后重新选集。"
+      case "RESUME_POSITION_REQUIRED": return "无法自动续播，请在目录中选择起始章节。"
+      case "APP_PLAYBACK_REQUIRED", "MEDIA_CHANNEL_RESTRICTED": return "此站点未开放同源播放，需要管理员配置专用播放入口。"
+      case "MEDIA_UNAVAILABLE", "MEDIA_GONE": return "音频暂时不可用，请刷新书目后重试。"
+      case "PLAYBACK_TARGET_CHANGED": return "播放位置已变化，请重新选择章节。"
+      case "SESSION_CLOSED", "SESSION_SUSPENDED": return "播放会话已过期，请重新播放。"
+      case "PLAYBACK_PREPARATION_FAILED": return "音频准备失败，请稍后重试。"
+      case "REVISION_MISMATCH", "CONFLICT_RESOLVED": return "其他设备已修改此记录，请刷新后再确认。"
+      case "SYNC_RECEIPT_EXPIRED", "SYNC_WINDOW_EXPIRED": return "同步期限已过，本机记录已保留。"
+      case "REQUEST_LIMIT": return "已有三张求书单待处理，请在其中一张处理后再提交。"
+      case "REQUEST_DUPLICATE": return "相同的求书单已提交，可在“我的反馈”查看。"
+      case "RATE_LIMITED": return "操作过于频繁，请稍后重试。"
+      default:
+        switch status {
+        case 401: return "账号或密码不正确，请重试。"
+        case 403: return "当前账号没有访问权限。"
+        case 404: return "找不到这项内容，可能已被移除。"
+        case 409: return "记录已变化，请刷新后重试。"
+        case 429: return "请求过于频繁，请稍后再试。"
+        case 500...599: return "站点暂时不可用，请稍后重试。"
+        default: return "站点未接受请求，请核对后重试。"
+        }
+      }
+    }
+  }
+
+  static func message(_ error: Error) -> String {
+    (error as? Self)?.errorDescription ?? "操作未完成，请重试。"
+  }
+}

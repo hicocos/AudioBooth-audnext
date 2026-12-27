@@ -1,0 +1,123 @@
+import Foundation
+
+extension ReaderAPI {
+  func page<T: Decodable & Sendable>(
+    _ path: String,
+    query: [String: String] = [:],
+    cursor: String? = nil,
+    limit: Int = 24
+  ) async throws -> Page<T> {
+    var query = query
+    query["limit"] = String(limit)
+    query["cursor"] = cursor
+    let page: Page<T> = try await get(path, query: query)
+    guard page.items.count <= limit else { throw ReaderError.invalidResponse }
+    if let next = page.nextCursor {
+      guard !page.items.isEmpty, next != cursor, (1...4096).contains(next.utf8.count) else {
+        throw ReaderError.invalidResponse
+      }
+    }
+    return page
+  }
+
+  func account() async throws -> Account { try await get("me") }
+
+  func libraries() async throws -> [Library] {
+    var seen = Set<ReaderID>()
+    var result: [Library] = []
+    var cursor: String?
+    repeat {
+      let current: Page<Library> = try await page("libraries", cursor: cursor, limit: 100)
+      let fresh = current.items.filter { seen.insert($0.id).inserted }
+      if fresh.isEmpty { break }
+      result += fresh
+      cursor = current.nextCursor
+    } while cursor != nil
+    return result
+  }
+
+  func home(library: ReaderID?) async throws -> LibraryHome {
+    var query = ["recent_limit": "12"]
+    query["library_id"] = library?.description
+    return try await get("me/library-home", query: query)
+  }
+
+  func continuing(library: ReaderID?, cursor: String? = nil) async throws -> Page<ContinuingBook> {
+    var query = ["preview": "true"]
+    query["library_id"] = library?.description
+    return try await page("me/continue", query: query, cursor: cursor)
+  }
+
+  func books(_ filter: CatalogFilter, cursor: String? = nil) async throws -> Page<BookSummary> {
+    try await page("items", query: filter.query(), cursor: cursor)
+  }
+
+  func entities(
+    _ kind: EntityKind,
+    library: ReaderID?,
+    text: String,
+    cursor: String? = nil
+  ) async throws -> Page<DiscoveryEntity> {
+    var query = ["kind": kind.rawValue, "availability": "available"]
+    let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !q.isEmpty { query["q"] = q }
+    query["library_id"] = library?.description
+    return try await page("discovery/entities", query: query, cursor: cursor)
+  }
+
+  func book(_ id: ReaderID) async throws -> BookDetail {
+    let item: BookDetail = try await get("items/\(id)")
+    guard id == item.id, !id.isEmpty, !item.title.isEmpty else { throw ReaderError.invalidResponse }
+    if let timeline = item.timeline {
+      guard item.mediaVersionId == timeline.mediaVersionId, item.durationMs == timeline.durationMs else {
+        throw ReaderError.invalidResponse
+      }
+    }
+    return item
+  }
+
+  func cover(_ cover: Cover, size: Int) async throws -> Data {
+    guard let path = cover.path, [120, 240, 360, 480].contains(size) else { throw ReaderError.invalidResponse }
+    return try await data(Request(.get, "\(path)/\(size)"))
+  }
+
+  func shelf(cursor: String? = nil) async throws -> Page<BookSummary> {
+    let entries: Page<ShelfEntry> = try await page(
+      "me/shelf",
+      query: ["cards": "true", "recent": "true"],
+      cursor: cursor
+    )
+    return entries.map(\.item)
+  }
+
+  func setFavorite(_ favorite: Bool, item: ReaderID) async throws {
+    let path = "me/shelf/\(item)"
+    if favorite {
+      let result: ShelfEntry = try await send(Request(.put, path))
+      guard result.item.id == item else { throw ReaderError.invalidResponse }
+    } else {
+      try await perform(Request(.delete, path, status: 204))
+    }
+  }
+
+  func progress(_ item: ReaderID) async throws -> ReadingProgress {
+    let progress: ReadingProgress = try await get("items/\(item)/progress")
+    guard progress.itemId == item else { throw ReaderError.invalidResponse }
+    return progress
+  }
+
+  func completion(_ item: ReaderID) async throws -> Completion {
+    let result: Completion = try await get("items/\(item)/completion")
+    guard result.itemId == item else { throw ReaderError.invalidResponse }
+    return result
+  }
+
+  func toggleCompletion(_ current: Completion) async throws -> Completion {
+    struct Change: Encodable {
+      let expectedRevision: Int64
+      let completed: Bool
+    }
+    let body = try Wire.encode(Change(expectedRevision: current.revision, completed: !current.completed))
+    return try await idempotent(Request(.put, "items/\(current.itemId)/completion", body: body, key: ReaderID()))
+  }
+}

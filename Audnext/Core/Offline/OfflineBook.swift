@@ -1,0 +1,89 @@
+import Foundation
+
+struct OfflineBook: Identifiable, Codable, Sendable {
+  enum Status: String, Codable, Sendable { case incomplete, ready, revoked, changed, damaged }
+  static let suffix = ".download.json"
+  var book: BookDetail
+  var manifest: DownloadManifest
+  var checkedAt: Date
+  var status: Status
+  var downloaded: Int64
+  let total: Int64
+  var sync: PlaybackLease?
+  var skip: SkipSettings?
+  var id: ReaderID { manifest.mediaVersionId }
+  var file: String { id.description + Self.suffix }
+  var coverFile: String { id.description + ".thumbnail.json" }
+  var marksFile: String { id.description + ".bookmarks.json" }
+  var resumeFile: String { id.description + ".resume.json" }
+  var expires: Date { min(manifest.offlineValidUntil, checkedAt.addingTimeInterval(30 * 86400)) }
+  var valid: Bool {
+    status == .ready && downloaded == total && total > 0 && book.permissions.download && book.canPlay
+      && expires > Date() && checkedAt.timeIntervalSinceNow < 300
+  }
+  var fraction: Double { ListeningTime.fraction(downloaded, of: total) }
+
+  func authorize() throws {
+    switch status {
+    case .ready: break
+    case .changed: throw ReaderError.mediaChanged
+    case .revoked: throw ReaderError.downloadDenied
+    case .incomplete, .damaged: throw ReaderError.damagedAudio
+    }
+    guard book.permissions.download, book.canPlay else { throw ReaderError.downloadDenied }
+    guard downloaded == total, total > 0 else { throw ReaderError.damagedAudio }
+    guard valid else { throw ReaderError.offlineExpired }
+  }
+
+  func validate(device: ReaderID) throws {
+    guard try manifest.validate(for: book) == total, (0...total).contains(downloaded),
+      status != .ready || downloaded == total, skip == nil || skip?.itemId == book.id
+    else {
+      throw ReaderError.invalidResponse
+    }
+    if let sync {
+      guard sync.mediaVersionId == id, sync.deviceId == device, sync.itemId == book.id,
+        manifest.timeline.contains(sync.startPosition)
+      else { throw ReaderError.invalidResponse }
+    }
+  }
+
+  var label: String {
+    switch status {
+    case .incomplete: "已暂停"
+    case .ready: valid ? "已下载" : "许可已过期"
+    case .revoked: "下载权限已失效"
+    case .changed: "音频版本已更新"
+    case .damaged: "需要修复"
+    }
+  }
+}
+
+struct LocalResume: Codable, Sendable {
+  let position: Position
+  let updatedAt: Date
+  let localOnly: Bool
+}
+
+struct OfflineStart: Sendable {
+  let version: ReaderID
+  let book: BookDetail
+  let position: Position
+  let sync: PlaybackLease?
+  let skip: SkipSettings?
+  let expires: Date
+}
+
+/// A local-only position has no server branch on which to resolve a normal
+/// sync conflict. Ask before attaching it to a newly authorized session.
+struct OfflineResumeChoice: Error, Equatable, Sendable {
+  let item: ReaderID
+  let local: Position
+  let remote: Position
+  let revision: Int64
+
+  struct Decision: Sendable {
+    let choice: OfflineResumeChoice
+    let useLocal: Bool
+  }
+}

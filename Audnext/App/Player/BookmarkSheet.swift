@@ -1,0 +1,361 @@
+import SwiftUI
+
+struct BookmarkSheet: View {
+  @Environment(ReaderContext.self) private var reader
+  @Environment(\.dismiss) private var dismiss
+  let book: BookDetail
+  var capture: Position?
+  @State private var store = PageStore<Bookmark>()
+  @State private var draft: BookmarkDraft?
+  @State private var deleting: Bookmark?
+  @State private var problem: String?
+  @State private var didCapture = false
+
+  var body: some View {
+    NavigationStack {
+      List {
+        if let problem { StatusLine(problem) }
+        let pending = reader.bookmarks.pending.filter { $0.item == book.id }
+        if !pending.isEmpty {
+          Section("待同步") {
+            ForEach(pending) { entry in
+              PendingNoteRow(note: entry, book: book)
+            }
+          }
+        }
+        ForEach(store.items) { mark in
+          bookmark(mark)
+            .swipeActions {
+              if reader.online {
+                Button("删除", role: .destructive) { deleting = mark }
+                Button("编辑") { edit(mark) }.tint(Color.forest)
+              }
+            }
+        }
+        if !store.items.isEmpty || pending.isEmpty {
+          PageFooter(store: store, empty: reader.online ? "还没有书签" : "还没有保存在本机的书签") { more in await load(more) }
+            .listRowSeparator(.hidden)
+        }
+      }
+      .listStyle(.plain)
+      .readerPage("书签与笔记")
+      .task(id: reader.bookmarks.revision) {
+        if let capture, !didCapture {
+          didCapture = true
+          edit(nil, point: capture)
+        }
+        await load(false)
+      }
+      .refreshable { await load(false) }
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
+        ToolbarItem(placement: .topBarTrailing) {
+          Button {
+            Task { await makeBookmark() }
+          } label: {
+            Image(systemName: "bookmark.fill").overlay(alignment: .bottomTrailing) {
+              Image(systemName: "plus.circle.fill").font(.caption2).background(Color.paper, in: Circle()).offset(
+                x: 6,
+                y: 3
+              )
+            }
+          }
+          .accessibilityLabel("添加书签")
+          .disabled(book.timeline == nil)
+        }
+      }
+      .sheet(item: $draft) { item in
+        BookmarkEditor(book: book, draft: item) {
+          Task { await load(false) }
+        }
+      }
+      .confirmationDialog(
+        "删除这条书签？",
+        isPresented: Binding(
+          get: { deleting != nil },
+          set: { if !$0 { deleting = nil } }
+        ),
+        titleVisibility: .visible,
+        presenting: deleting
+      ) { mark in
+        Button("删除", role: .destructive) { Task { await remove(mark) } }
+      }
+    }
+  }
+
+  private func bookmark(_ mark: Bookmark) -> some View {
+    let current = book.timeline?.contains(mark.position) == true
+    let label = current ? book.timeline?.chapter(at: mark.position.bookMs)?.title : "旧版本位置"
+    return HStack(spacing: 10) {
+      Button {
+        dismiss()
+        reader.play(PlayRequest(book.id, title: book.title, position: mark.position))
+      } label: {
+        VStack(alignment: .leading, spacing: 8) {
+          HStack {
+            Label(ListeningTime.clock(mark.position.bookMs), systemImage: "bookmark.fill")
+              .font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(Color.forest)
+            Text(label ?? "整书").lineLimit(1).font(.caption).foregroundStyle(Color.muted)
+          }
+          Text(mark.note).lineLimit(4).font(.body).foregroundStyle(Color.ink)
+          Text(mark.updatedAt, format: .dateTime.month().day().hour().minute())
+            .font(.caption2).foregroundStyle(Color.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading)
+        .contentShape(Rectangle())
+      }.buttonStyle(.plain).disabled(!current || !book.canPlay || !reader.rules.webPlayback)
+      Menu {
+        Button("编辑笔记", systemImage: "pencil") { edit(mark) }
+        Button("删除", systemImage: "trash", role: .destructive) { deleting = mark }
+      } label: {
+        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+      }.accessibilityLabel("管理书签").disabled(!reader.online)
+    }
+    .padding(.vertical, 7)
+  }
+
+  private func load(_ more: Bool) async {
+    guard reader.online else {
+      let cached = book.mediaVersionId.map(reader.downloads.storedBookmarks) ?? []
+      await store.load(reset: true) { _ in Page(items: cached, nextCursor: nil) }
+      return
+    }
+    reader.bookmarks.retry()
+    await store.load(more: more) { cursor in try await reader.api.bookmarks(for: book.id, cursor: cursor) }
+    if let version = book.mediaVersionId, store.problem == nil && store.loaded {
+      reader.downloads.cacheBookmarks(store.items, for: version, complete: store.nextCursor == nil)
+    }
+  }
+
+  private func makeBookmark() async {
+    guard let timeline = book.timeline else { return }
+    if reader.player.book?.id == book.id, reader.player.timeline?.mediaVersionId == timeline.mediaVersionId {
+      edit(nil, point: timeline.position(at: reader.player.positionMs))
+    } else {
+      do {
+        let saved = try await reader.api.progress(book.id)
+        let point = saved.position.flatMap { timeline.contains($0) ? $0 : nil } ?? timeline.position(at: 0)
+        edit(nil, point: point)
+      } catch { problem = ReaderError.message(error) }
+    }
+  }
+
+  private func edit(_ original: Bookmark?, point: Position? = nil) {
+    guard let position = original?.position ?? point else { return }
+    let label = book.timeline?.chapter(at: position.bookMs)?.title ?? book.title
+    draft = BookmarkDraft(original: original, position: position, note: original?.note ?? label)
+  }
+
+  private func remove(_ mark: Bookmark) async {
+    do {
+      try await reader.api.deleteBookmark(mark)
+      let version = mark.position.mediaVersionId
+      let remaining = reader.downloads.storedBookmarks(version).filter { $0.id != mark.id }
+      reader.downloads.cacheBookmarks(remaining, for: version)
+      problem = nil
+    } catch { problem = ReaderError.message(error) }
+    await load(false)
+  }
+}
+
+private struct BookmarkDraft: Identifiable {
+  let id = ReaderID()
+  let original: Bookmark?
+  let position: Position
+  let note: String
+}
+
+private struct BookmarkEditor: View {
+  @Environment(ReaderContext.self) private var reader
+  @Environment(\.dismiss) private var dismiss
+  let book: BookDetail
+  let draft: BookmarkDraft
+  let saved: @MainActor () -> Void
+  private enum Change {
+    case updated(Bookmark)
+    case removed
+    case unavailable
+  }
+  @State private var original: Bookmark?
+  @State private var change: Change?
+  @State private var text: String
+  @State private var busy = false
+  @State private var problem: String?
+
+  init(book: BookDetail, draft: BookmarkDraft, saved: @escaping @MainActor () -> Void) {
+    self.book = book
+    self.draft = draft
+    self.saved = saved
+    _original = State(initialValue: draft.original)
+    _text = State(initialValue: draft.note)
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          Label(ListeningTime.clock(original?.position.bookMs ?? draft.position.bookMs), systemImage: "bookmark")
+            .font(.subheadline.monospacedDigit())
+          TextField("写下此刻的想法", text: $text, axis: .vertical).lineLimit(3...9)
+        } footer: {
+          Text("\(text.unicodeScalars.count) / 2048")
+        }
+        if let change { review(change) }
+        if let problem { StatusLine(problem) }
+      }
+      .disabled(busy)
+      .navigationTitle(original == nil ? "添加书签" : "编辑笔记")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("保存") { Task { await save() } }
+            .disabled(
+              busy || change != nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || text.unicodeScalars.count > 2048
+            )
+        }
+      }
+    }
+    .presentationDetents([.medium, .large])
+    .interactiveDismissDisabled(busy)
+  }
+
+  @ViewBuilder
+  private func review(_ state: Change) -> some View {
+    switch state {
+    case .updated(let mark):
+      Section("另一台设备已修改笔记") {
+        Text(mark.note).textSelection(.enabled)
+        Button("使用站点内容") {
+          original = mark
+          text = mark.note
+          change = nil
+        }
+        Button("保留我的输入，继续编辑") {
+          original = mark
+          change = nil
+        }
+      }
+    case .removed:
+      Section("原书签已被移除") {
+        Button("将我的输入另存为新书签") {
+          original = nil
+          change = nil
+        }
+        .disabled(book.timeline?.contains(draft.position) != true)
+      }
+    case .unavailable:
+      Button("重新读取站点版本") {
+        Task {
+          busy = true
+          await reloadVersion()
+          busy = false
+        }
+      }
+    }
+  }
+
+  private func reloadVersion() async {
+    guard let original else { return }
+    do {
+      let snapshot = try await reader.api.bookmarkSnapshot(for: book.id)
+      if let version = book.mediaVersionId { reader.downloads.cacheBookmarks(snapshot, for: version) }
+      problem = nil
+      saved()
+      if let current = snapshot.first(where: { $0.id == original.id }) {
+        if current.note == text.trimmingCharacters(in: .whitespacesAndNewlines) {
+          dismiss()
+        } else {
+          change = .updated(current)
+        }
+      } else {
+        change = .removed
+      }
+    } catch {
+      change = .unavailable
+      problem = ReaderError.message(error)
+    }
+  }
+
+  private func save() async {
+    guard !busy, change == nil else { return }
+    busy = true
+    defer { busy = false }
+    do {
+      if let original {
+        let mark = try await reader.api.saveBookmark(original, item: book.id, position: original.position, note: text)
+        reader.downloads.cacheBookmarks([mark], for: mark.position.mediaVersionId, complete: false)
+        saved()
+      } else {
+        let confirmed = try await reader.bookmarks.create(book: book, point: draft.position, note: text)
+        if !confirmed { reader.message = "书签已保存到本机，等待同步。" }
+      }
+      dismiss()
+    } catch {
+      if let failure = error as? ReaderError, original != nil {
+        switch failure {
+        case .server(409, "REVISION_MISMATCH", _), .server(404, _, _):
+          await reloadVersion()
+          return
+        default: break
+        }
+      }
+      problem = ReaderError.message(error)
+    }
+  }
+}
+
+struct PendingNoteRow: View {
+  @Environment(ReaderContext.self) private var reader
+  @Environment(\.dismiss) private var dismiss
+  let note: PendingNote
+  var book: BookDetail? = nil
+  @State private var discarding = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      Label(note.title + " · " + ListeningTime.clock(note.point.bookMs), systemImage: "bookmark")
+        .font(.caption.bold()).foregroundStyle(Color.forest)
+      Text(note.text).textSelection(.enabled)
+      if let book, book.id == note.item, reader.rules.webPlayback, book.canPlay,
+        book.timeline?.contains(note.point) == true
+      {
+        Button("从书签位置收听", systemImage: "play.fill") {
+          let version = reader.online ? reader.player.offline?.version : note.point.mediaVersionId
+          let local = version == note.point.mediaVersionId ? version : nil
+          dismiss()
+          reader.play(PlayRequest(book.id, title: book.title, position: note.point, download: local))
+        }
+        .disabled(!reader.online && reader.downloads.books[note.point.mediaVersionId]?.valid != true)
+        .buttonStyle(.borderless).font(.subheadline.weight(.medium))
+      }
+      if let error = reader.bookmarks.errors[note.id] {
+        Text(error).font(.caption).foregroundStyle(Color.rust)
+      }
+      HStack {
+        if reader.bookmarks.sending.contains(note.id) {
+          ProgressView()
+        } else {
+          if reader.online {
+            if reader.bookmarks.isWaiting(note) {
+              Text("稍后自动重试").foregroundStyle(Color.muted)
+            } else {
+              Button("重试同步") { Task { await reader.bookmarks.retry(note) } }
+            }
+          }
+          Spacer()
+          Button("移除草稿", role: .destructive) { discarding = true }
+        }
+      }.buttonStyle(.borderless).font(.caption.weight(.medium))
+    }
+    .confirmationDialog("移除这条本机草稿？", isPresented: $discarding, titleVisibility: .visible) {
+      Button("移除草稿", role: .destructive) {
+        do { try reader.bookmarks.discard(note) } catch { reader.message = ReaderError.message(error) }
+      }
+    } message: {
+      Text("不会删除已经提交到站点的书签。")
+    }
+  }
+}

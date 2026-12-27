@@ -1,0 +1,70 @@
+import SwiftUI
+
+struct PreferencesScreen: View {
+  @Environment(ReaderContext.self) private var reader
+  @State private var speedPanel = false
+
+  var body: some View {
+    @Bindable var settings = reader.settings
+    Form {
+      Section("外观") {
+        Picker("主题", selection: $settings.theme) {
+          Text("跟随系统").tag("system")
+          Text("浅色").tag("light")
+          Text("深色").tag("dark")
+        }
+        Toggle("进度条显示整书时间", isOn: $settings.showBookTime)
+        Toggle("锁屏隐藏书名与封面", isOn: $settings.privateLockScreen)
+          .onChange(of: settings.privateLockScreen) { _, enabled in reader.player.privateLockScreen = enabled }
+      }
+      Section("播放控制") {
+        Button {
+          speedPanel = true
+        } label: {
+          HStack {
+            Text("播放倍速").foregroundStyle(Color.ink)
+            Spacer()
+            Text(settings.speed.formatted() + "×")
+          }
+        }
+        Picker("快进与后退", selection: $settings.step) {
+          ForEach([5, 10, 15, 30, 60], id: \.self) { seconds in
+            Text("\(seconds) 秒").tag(Int64(seconds * 1000))
+          }
+        }
+        .onChange(of: settings.step) { _, step in reader.player.seekStep = step }
+      }
+      Section {
+        Toggle("仅在 Wi-Fi 下下载", isOn: $settings.wifiOnly)
+          .onChange(of: settings.wifiOnly) { _, enabled in reader.downloads.networkPolicy(wifiOnly: enabled) }
+        Toggle("优先播放本机副本", isOn: $settings.preferDownloaded)
+          .onChange(of: settings.preferDownloaded) { _, enabled in reader.player.preferDownloaded = enabled }
+        Toggle("断网时切换到本机", isOn: $settings.switchOnDisconnect)
+          .onChange(of: settings.switchOnDisconnect) { _, enabled in reader.player.switchOnDisconnect = enabled }
+      } header: {
+        Text("本机下载")
+      } footer: {
+        Text("只使用同一音频版本且许可有效的副本。联网时会向站点确认下载权限。")
+      }
+      Section {
+        Picker("音频格式", selection: $settings.preference) {
+          ForEach(PlaybackPreference.allCases, id: \.self) { mode in Text(mode.label).tag(mode) }
+        }
+        .onChange(of: settings.preference) { _, value in reader.player.preference = value }
+      } footer: {
+        Text("下次起播生效。自动选择会优先播放原音，必要时由站点重封装或转码。仅直放要求整本书的音轨都与设备兼容。")
+      }
+      Section {
+        Button("清除本次封面缓存") {
+          reader.covers.clear()
+          reader.message = "已清除封面缓存。"
+        }
+      } footer: {
+        Text("播放偏好只保存在本机，按站点和账号分别记录。片头片尾请在专辑详情中设置。")
+      }
+    }
+    .scrollContentBackground(.hidden)
+    .readerPage("播放与外观")
+    .sheet(isPresented: $speedPanel) { SpeedPanel() }
+  }
+}

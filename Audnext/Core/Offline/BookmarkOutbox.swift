@@ -1,0 +1,139 @@
+import Foundation
+import Observation
+
+/// Creation is replayable because the device, point, text and key never
+/// change. Editing or deleting a confirmed note still requires its revision.
+struct PendingNote: Identifiable, Codable, Equatable, Sendable {
+  let id: ReaderID
+  let item: ReaderID
+  let title: String
+  let point: Position
+  let text: String
+  let created: Date
+  var file: String { id.description + ".note.json" }
+}
+
+@MainActor @Observable
+final class BookmarkOutbox {
+  private let api: ReaderAPI
+  private let files: DeviceFiles
+  private let downloads: Downloads
+  private(set) var pending: [PendingNote] = []
+  private(set) var errors: [ReaderID: String] = [:]
+  private(set) var sending = Set<ReaderID>()
+  private(set) var damaged = false
+  private(set) var revision = 0
+  @ObservationIgnored private var task: Task<Void, Never>?
+  private var delays: [ReaderID: Task<Void, Never>] = [:]
+  @ObservationIgnored private var attempts: [ReaderID: Int] = [:]
+  @ObservationIgnored private var stopped = false
+
+  init(api: ReaderAPI, files: DeviceFiles, downloads: Downloads) throws {
+    self.api = api
+    self.files = files
+    self.downloads = downloads
+    for name in try files.names(ending: ".note.json") {
+      do {
+        guard let note: PendingNote = try files.load(name), note.file == name else { throw ReaderError.storage }
+        pending.append(note)
+      } catch { damaged = true }
+    }
+    pending.sort { $0.created > $1.created }
+  }
+
+  func create(book: BookDetail, point: Position, note: String) async throws -> Bool {
+    guard !stopped else { throw ReaderError.loginRequired }
+    let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard (1...2048).contains(text.unicodeScalars.count), book.timeline?.contains(point) == true else {
+      throw ReaderError.explanation("请确认书签位置和笔记内容。")
+    }
+    let draft = PendingNote(id: ReaderID(), item: book.id, title: book.title, point: point, text: text, created: Date())
+    try files.save(draft, as: draft.file)
+    pending.insert(draft, at: 0)
+    if downloads.connected { await submit(draft) }
+    return !pending.contains(draft)
+  }
+
+  func isWaiting(_ draft: PendingNote) -> Bool {
+    delays[draft.id] != nil
+  }
+
+  func retry(_ draft: PendingNote) async {
+    guard !stopped, downloads.connected, delays[draft.id] == nil else { return }
+    attempts[draft.id] = nil
+    await submit(draft)
+  }
+
+  func retry() {
+    guard !stopped, downloads.connected, !pending.isEmpty, task == nil else { return }
+    task = Task { [weak self] in
+      guard let self else { return }
+      defer { task = nil }
+      for draft in pending.reversed() {
+        guard !Task.isCancelled, downloads.connected else { return }
+        await submit(draft)
+      }
+    }
+  }
+
+  func stop() {
+    stopped = true
+    task?.cancel()
+    for delay in delays.values { delay.cancel() }
+    delays.removeAll()
+  }
+
+  private func backOff(_ draft: PendingNote, after error: ReaderError) {
+    guard !stopped, downloads.connected, error.canRetry || error.retryDelay != nil else { return }
+    let attempt = attempts[draft.id, default: 0]
+    guard attempt < 4 else { return }
+    attempts[draft.id] = attempt + 1
+    let seconds = error.retryDelay ?? (5 << attempt)
+    delays[draft.id] = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+      guard let self, !Task.isCancelled else { return }
+      delays[draft.id] = nil
+      await submit(draft)
+    }
+  }
+
+  func discard(_ draft: PendingNote) throws {
+    guard !sending.contains(draft.id) else { return }
+    try files.remove(draft.file)
+    delays.removeValue(forKey: draft.id)?.cancel()
+    attempts[draft.id] = nil
+    pending.removeAll { $0.id == draft.id }
+    errors[draft.id] = nil
+  }
+
+  private func submit(_ draft: PendingNote) async {
+    guard !stopped, downloads.connected, delays[draft.id] == nil, pending.contains(draft),
+      sending.insert(draft.id).inserted
+    else { return }
+    defer { sending.remove(draft.id) }
+    do {
+      let saved = try await api.saveBookmark(
+        item: draft.item,
+        position: draft.point,
+        note: draft.text,
+        key: draft.id
+      )
+      guard !stopped else { return }
+      guard saved.itemId == draft.item, saved.position == draft.point, saved.note == draft.text else {
+        throw ReaderError.invalidResponse
+      }
+      let existing = downloads.storedBookmarks(saved.position.mediaVersionId).filter { $0.id != saved.id }
+      downloads.cacheBookmarks([saved] + existing, for: saved.position.mediaVersionId)
+      try files.remove(draft.file)
+      pending.removeAll { $0.id == draft.id }
+      errors[draft.id] = nil
+      attempts[draft.id] = nil
+      revision += 1
+    } catch {
+      if !Task.isCancelled, !stopped {
+        errors[draft.id] = ReaderError.message(error)
+        if let failure = error as? ReaderError { backOff(draft, after: failure) }
+      }
+    }
+  }
+}

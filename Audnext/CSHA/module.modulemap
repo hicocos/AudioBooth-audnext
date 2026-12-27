@@ -1,0 +1,5 @@
+module CSHA [system] {
+  header "sha.h"
+  link "crypto"
+  export *
+}
