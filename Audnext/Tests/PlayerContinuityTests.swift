@@ -308,6 +308,9 @@ private struct PlaybackRig {
   #expect(abs(rig.output.gain - 0.1) < 0.001)
   rig.output.tick(60_000)
   #expect(player.sleep == nil && player.state == .paused && rig.output.gain == 1)
+  #expect(player.track?.id == rig.edition.first)
+  #expect(rig.layout.position(at: player.displayedMs).trackId == rig.edition.first)
+  #expect(rig.layout.position(at: player.positionMs).trackId == rig.edition.second)
   #expect(player.bedtime?.start == start && player.bedtime?.stop == 60_000)
   let afterRestart = ReaderPlayer(
     api: player.api,

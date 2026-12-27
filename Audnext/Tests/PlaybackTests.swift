@@ -258,12 +258,17 @@ func creationTimeoutUsesSameKeyAndBody(retryRateLimited: Bool) async throws {
 
 @Test func exactTimeInputRespectsTheCurrentSelection() {
   let range: ClosedRange<Int64> = 60_000...150_000
-  for text in ["15.5", "0：15.50", "0:00:15.500"] {
+  for text in ["15.5", "0：15.50", "0:00:15.500", " ００：１５．５ ", "１５。５０", "١٥٫٥"] {
     #expect(ListeningTime.destination(text, within: range) == 75_500)
   }
   #expect(ListeningTime.destination("1:29.999", within: range) == 149_999)
   for wrong in ["-1", "90", ":12", "1:60", "0.0001", "9223372036854775807:59", "100:50:32"] {
     #expect(ListeningTime.destination(wrong, within: range) == nil)
+  }
+  #expect(ListeningTime.timerCount(" ３６０ ", maximum: 360) == 360)
+  #expect(ListeningTime.timerCount("۰۹", maximum: 9) == 9)
+  for invalid in ["０", "３６１", "²", "三", "1.5", "1:00", "+12", "１２ 分钟", String(repeating: "1", count: 100)] {
+    #expect(ListeningTime.timerCount(invalid, maximum: 360) == nil)
   }
 }
 

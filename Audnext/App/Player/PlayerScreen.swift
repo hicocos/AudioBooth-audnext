@@ -168,8 +168,9 @@ struct PlayerScreen: View {
             return
           }
           if reader.rules.collectionTracks == true {
-            guard let timeline = player.timeline else { return }
-            let track = timeline.track(at: min(player.positionMs, player.range.upperBound - 1))
+            // The resume cursor may already point into the next file at a
+            // chapter timer. Capture the track still visible to the reader.
+            guard let track = player.track else { return }
             capturedMember = CollectionMember(current.id, track: track.id)
             capturedTitle = current.title + " · " + track.title
           } else {

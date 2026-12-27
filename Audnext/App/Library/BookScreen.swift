@@ -175,7 +175,7 @@ struct BookScreen: View {
 
   private var currentMs: Int64 {
     if reader.player.book?.id == id, reader.player.timeline?.mediaVersionId == detail?.mediaVersionId {
-      return reader.player.positionMs
+      return reader.player.displayedMs
     }
     return savedMs
   }

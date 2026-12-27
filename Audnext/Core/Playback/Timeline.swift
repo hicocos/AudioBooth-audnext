@@ -178,13 +178,35 @@ enum ListeningTime {
 }
 
 extension ListeningTime {
+  /// The system keyboard and pasted text can contain full-width or other
+  /// decimal digits. Avoid treating non-decimal numerals as timer values.
+  private static func numericInput(_ input: String) -> String? {
+    guard input.utf8.count <= 64 else { return nil }
+    var normalized = ""
+    for scalar in input.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars {
+      switch scalar {
+      case ":", "：": normalized.append(":")
+      case ".", "。", "．", "٫": normalized.append(".")
+      default:
+        guard scalar.properties.generalCategory == .decimalNumber,
+          let digit = Character(String(scalar)).wholeNumberValue
+        else { return nil }
+        normalized += String(digit)
+      }
+    }
+    return normalized
+  }
+
+  static func timerCount(_ input: String, maximum: Int) -> Int? {
+    guard let text = numericInput(input), let count = Int(text), count > 0, count <= maximum else { return nil }
+    return count
+  }
+
   /// Accept seconds, minutes:seconds or hours:minutes:seconds, optionally
   /// with a millisecond fraction. A seek must land inside the selected audio.
   static func destination(_ input: String, within range: ClosedRange<Int64>) -> Int64? {
-    guard input.utf8.count <= 64, range.lowerBound >= 0, range.upperBound > range.lowerBound else { return nil }
-    let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-      .replacingOccurrences(of: "：", with: ":")
-      .replacingOccurrences(of: "。", with: ".")
+    guard range.lowerBound >= 0, range.upperBound > range.lowerBound, let text = numericInput(input)
+    else { return nil }
     let sections = text.split(separator: ".", omittingEmptySubsequences: false)
     guard (1...2).contains(sections.count) else { return nil }
     let fields = sections[0].split(separator: ":", omittingEmptySubsequences: false)

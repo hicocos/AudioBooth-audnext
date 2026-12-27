@@ -383,7 +383,7 @@ private struct CaptionAdjustment: View {
           Text("声音比字幕早时，选择提前。校时不会改变音频进度。")
         }
         if let first = document.lines.first {
-          Button("让第一句对齐当前播放位置") { offset = reader.player.positionMs - first.start }
+          Button("让第一句对齐当前播放位置") { offset = reader.player.displayedMs - first.start }
         }
         if !document.allows(offset) { StatusLine("此偏移会让全部字幕超出音频范围。") }
       }.readerPage("校准字幕")

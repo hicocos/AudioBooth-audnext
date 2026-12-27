@@ -52,8 +52,7 @@ struct SleepPanel: View {
   private var chapterLimit: Int { player.sleepChapterLimit }
   private let presets = [10, 15, 20, 30, 45, 60, 90, 120]
   private var valid: Int? {
-    guard let count = Int(custom), count > 0, count <= (byTime ? 360 : chapterLimit) else { return nil }
-    return count
+    ListeningTime.timerCount(custom, maximum: byTime ? 360 : chapterLimit)
   }
 
   var body: some View {
