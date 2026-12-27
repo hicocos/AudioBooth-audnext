@@ -25,7 +25,7 @@ struct SimulatorPreview: View {
     .task {
       guard reader == nil, mode != "login" else { return }
       do {
-        let fixture = try PreviewTransport(longIntroduction: mode == "intro")
+        let fixture = try PreviewTransport(longIntroduction: mode == "intro", completed: mode == "history")
         let site = Site(origin: try Origin("https://reader.example.invalid"), store: PreviewStore(), transport: fixture)
         let api = ReaderAPI(site: site, tokens: try Credentials(fixture.login, origin: site.origin), remember: false)
         let rules = try await site.rules()
@@ -97,7 +97,12 @@ struct SimulatorPreview: View {
             window.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
           }
         }
-        if mode == "audio" { await SimulatorMediaCheck(covers: view.covers).run(site, login: fixture.login) }
+        if mode == "audio" {
+          await SimulatorMediaCheck(covers: view.covers, cover: fixture.samples.last?.cover).run(
+            site,
+            login: fixture.login
+          )
+        }
       } catch { self.error = error.localizedDescription }
     }
   }
@@ -198,7 +203,7 @@ private struct PreviewTransport: Transport {
   let samples: [BookSummary]
 
   @MainActor
-  init(longIntroduction: Bool = false) throws {
+  init(longIntroduction: Bool = false, completed: Bool = false) throws {
     let device = ReaderID()
     let user = ReaderID()
     let fields: [String: Any] = [
@@ -221,8 +226,8 @@ private struct PreviewTransport: Transport {
         narrators: ["江潮"],
         hasAudio: true,
         favorite: n == 0,
-        completed: false,
-        progressMs: n == 0 ? 1_172_000 : nil,
+        completed: completed,
+        progressMs: completed ? 5_400_000 : (n == 0 ? 1_172_000 : nil),
         seriesVolume: nil
       )
       let summary = BookSummary(

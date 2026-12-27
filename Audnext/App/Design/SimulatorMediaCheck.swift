@@ -6,6 +6,9 @@ import Foundation
 @MainActor
 final class SimulatorMediaCheck {
   private let output: AudioPlayer
+  private let covers: CoverStore
+  private let cover: Cover?
+  private weak var reader: ReaderPlayer?
   private let directory = FileManager.default.temporaryDirectory
   private var failure: String?
   private var active: ReaderID?
@@ -15,7 +18,9 @@ final class SimulatorMediaCheck {
   private var step = "start"
   private var report: [String] = []
 
-  init(covers: CoverStore) {
+  init(covers: CoverStore, cover: Cover?) {
+    self.covers = covers
+    self.cover = cover
     output = AudioPlayer(covers: covers)
     output.event = { [weak self] id, event in
       guard let self else { return }
@@ -87,7 +92,7 @@ final class SimulatorMediaCheck {
     step = label
     for _ in 0..<200 {
       if failure != nil { throw ReaderError.unavailable }
-      if complete() { report.append("\(label) \(output.mediaMs ?? latest) ms"); return }
+      if complete() { report.append("\(label) \(reader?.positionMs ?? output.mediaMs ?? latest) ms"); return }
       try await Task.sleep(for: .milliseconds(50))
     }
     throw ReaderError.unavailable
@@ -125,7 +130,9 @@ final class SimulatorMediaCheck {
     let bytes = Self.silence()
     let hash = Wire.digest(bytes)
     let tag = "\"\(hash)\""
-    let version = ReaderID()
+    guard let cover else { throw ReaderError.invalidResponse }
+    _ = try await covers.image(cover, size: 120)
+    let version = cover.mediaVersionId
     let tracks = [
       Track(trackId: ReaderID(), ordinal: 1, offsetMs: 0, durationMs: 12_000, label: "第一轨"),
       Track(trackId: ReaderID(), ordinal: 2, offsetMs: 12_000, durationMs: 12_000, label: "第二轨"),
@@ -148,7 +155,7 @@ final class SimulatorMediaCheck {
       availability: "available",
       mediaVersionId: version,
       durationMs: timeline.durationMs,
-      cover: nil,
+      cover: cover,
       authors: [],
       narrators: [],
       series: [],
@@ -208,6 +215,7 @@ final class SimulatorMediaCheck {
     progress.connected = false
     await api.setConnectivity(false)
     let player = ReaderPlayer(api: api, sessions: sessions, progress: progress, output: output, downloads: downloads)
+    reader = player
     let onEvent = output.event
     var recent: [String] = []
     output.event = { [weak player] id, event in
@@ -233,6 +241,13 @@ final class SimulatorMediaCheck {
     player.restoreQueue(from: files)
     player.play(PlayRequest(book.id, title: book.title, position: timeline.position(at: 1_700), download: version))
     await player.operation?.value
+    step = "system thumbnail"
+    guard output.hasSimulatorArtwork else { throw ReaderError.invalidResponse }
+    player.privateLockScreen = true
+    _ = try await covers.image(cover, size: 480)
+    guard !output.hasSimulatorArtwork else { throw ReaderError.invalidResponse }
+    player.privateLockScreen = false
+    try await wait("artwork restored after privacy") { output.hasSimulatorArtwork }
     player.setSleep(chapters: 1)
     try await wait("offline initial playback") { player.state == .playing && player.positionMs >= 1800 }
     try await wait("offline chapter sleep") { player.state == .paused && player.resumeAtChapter }

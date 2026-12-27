@@ -21,6 +21,12 @@ final class NowPlayingManager {
 
   init(covers: CoverStore) { self.covers = covers }
 
+  #if AUDNEXT_SCREENSHOTS && DEBUG && targetEnvironment(simulator)
+  var hasSimulatorArtwork: Bool {
+    artwork?.image(at: CGSize(width: 120, height: 120)) != nil
+  }
+  #endif
+
   func clear() {
     guard current != nil || !handlers.isEmpty else { return }
     current = nil

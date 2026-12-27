@@ -14,6 +14,9 @@ final class AudioPlayer: AudioOutput {
   var control: ((SystemControl) -> Void)?
   private var player = AudioPlayer.makePlayer()
   private let nowPlaying: NowPlayingManager
+  #if AUDNEXT_SCREENSHOTS && DEBUG && targetEnvironment(simulator)
+  var hasSimulatorArtwork: Bool { nowPlaying.hasSimulatorArtwork }
+  #endif
   private var currentId: ReaderID?
   private var localFile = false
   private var upcoming: (ReaderID, AVPlayerItem)?
