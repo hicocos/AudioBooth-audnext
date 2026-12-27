@@ -3,6 +3,7 @@ import SwiftUI
 struct PreferencesScreen: View {
   @Environment(ReaderContext.self) private var reader
   @State private var speedPanel = false
+  @State private var effects = false
   @State private var confirmMix = false
 
   var body: some View {
@@ -36,6 +37,11 @@ struct PreferencesScreen: View {
             Spacer()
             Text(settings.speed.formatted() + "×")
           }
+        }
+        Button {
+          effects = true
+        } label: {
+          LabeledContent("音效", value: settings.preset.title + (settings.fastPace ? " · 快节奏" : ""))
         }
         Toggle(
           "与其他应用同时播放",
@@ -94,6 +100,7 @@ struct PreferencesScreen: View {
     } message: {
       Text("其他应用开始播放时可能同时听到两种声音。来电仍可能中断播放，耳机断开会暂停。混音时部分系统媒体控件可能不可用。")
     }
+    .sheet(isPresented: $effects) { EffectsPanel() }
     .sheet(isPresented: $speedPanel) { SpeedPanel() }
   }
 }

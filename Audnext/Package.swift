@@ -14,6 +14,7 @@ let package = Package(
       dependencies: [.target(name: "CSHA", condition: .when(platforms: [.linux]))],
       path: "Core"
     ),
-    .testTarget(name: "AudnextTests", dependencies: ["AudnextCore"], path: "Tests"),
+    .target(name: "AudnextDSP", path: "DSP", publicHeadersPath: "include", linkerSettings: [.linkedLibrary("m")]),
+    .testTarget(name: "AudnextTests", dependencies: ["AudnextCore", "AudnextDSP"], path: "Tests"),
   ]
 )

@@ -26,6 +26,7 @@ final class ReaderPlayer {
   var state: PlayerState = .idle
   var resumeChoice: OfflineResumeChoice?
   var positionMs: Int64 = 0
+  var processing: ProcessingState = .inactive
   var speed: Double = 1
   var preference: PlaybackPreference = .automatic
   var skipStore: SkipStore?
@@ -278,6 +279,7 @@ final class ReaderPlayer {
   }
 
   func clearOutput() {
+    processing = .inactive
     outputId = nil
     stallTask?.cancel()
     authorizationTimer?.cancel()

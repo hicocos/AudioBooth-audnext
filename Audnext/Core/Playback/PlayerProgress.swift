@@ -20,6 +20,7 @@ extension ReaderPlayer {
       state = .buffering
       publish()
       watchStall()
+    case .processing(let availability): processing = availability
     case .time(let ms):
       guard state == .playing, wantsPlayback else { return }
       observeTime(min(range.upperBound, slice.bookTime(ms)))

@@ -13,6 +13,7 @@ final class ReaderSettings {
   var glass: Bool { didSet { store.set(glass, forKey: key + "glass") } }
   var finishChapter: Bool { didSet { store.set(finishChapter, forKey: key + "finishChapter") } }
   var mixAudio: Bool { didSet { store.set(mixAudio, forKey: key + "mixAudio") } }
+  var preset: SoundPreset { didSet { store.set(preset.rawValue, forKey: key + "preset") } }
   var fastPace: Bool { didSet { store.set(fastPace, forKey: key + "fastPace") } }
   var reduceMotion: Bool { didSet { store.set(reduceMotion, forKey: key + "reduceMotion") } }
   var showList: Bool { didSet { store.set(showList, forKey: key + "showList") } }
@@ -38,6 +39,7 @@ final class ReaderSettings {
     glass = store.object(forKey: key + "glass") as? Bool ?? true
     finishChapter = store.bool(forKey: key + "finishChapter")
     mixAudio = store.bool(forKey: key + "mixAudio")
+    preset = SoundPreset(rawValue: store.integer(forKey: key + "preset")) ?? .original
     fastPace = store.bool(forKey: key + "fastPace")
     reduceMotion = store.bool(forKey: key + "reduceMotion")
     showList = store.bool(forKey: key + "showList")

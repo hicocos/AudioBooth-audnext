@@ -28,6 +28,12 @@ final class AudioPlayer: AudioOutput {
   private var wantsPlayback = false
   private var sessionActive = false
   private var mixing = false
+  private var preset = SoundPreset.original
+  private var fastPace = false
+  private var boosted = false
+  private var effects: ItemEffects?
+  private var nextEffects: ItemEffects?
+  private var reported: ProcessingState?
   private var startMs: Int64 = 0
   private var rate: Float = 1
 
@@ -85,6 +91,8 @@ final class AudioPlayer: AudioOutput {
     if case .file = source { localFile = true }
     item.audioTimePitchAlgorithm = .timeDomain
     currentId = id
+    effects = ItemEffects(item: item, source: source)
+    setEffects(preset, fast: fastPace)
     preparing = true
     startMs = ms
     observeSystemEvents()
@@ -97,6 +105,7 @@ final class AudioPlayer: AudioOutput {
       currentId != nil, upcoming == nil
     else { return false }
     currentId = nil
+    effects?.reset()
     pause()
     detachItem()
     item.cancelPendingSeeks()
@@ -113,6 +122,8 @@ final class AudioPlayer: AudioOutput {
     let item = AVPlayerItem(asset: asset)
     item.audioTimePitchAlgorithm = .timeDomain
     guard player.canInsert(item, after: current) else { return false }
+    nextEffects = ItemEffects(item: item, source: source)
+    nextEffects?.configure(preset, fast: fastPace)
     player.insert(item, after: current)
     upcoming = (id, item)
     return true
@@ -125,11 +136,46 @@ final class AudioPlayer: AudioOutput {
     if player.currentItem !== item { player.advanceToNextItem() }
     guard player.currentItem === item else { return false }
     currentId = id
+    effects?.cancel()
+    effects = nextEffects
+    nextEffects = nil
+    boosted = false
+    reported = nil
+    reportProcessing()
     startMs = 0
     preparing = true
     positioning = false
     observeItem(item, id: id)
     return true
+  }
+
+  func setEffects(_ value: SoundPreset, fast: Bool) {
+    preset = value
+    fastPace = fast
+    effects?.configure(value, fast: fast)
+    nextEffects?.configure(value, fast: fast)
+    reportProcessing()
+    if !fast && boosted {
+      boosted = false
+      if wantsPlayback && player.rate > 0 { player.rate = rate }
+    }
+  }
+
+  private func reportProcessing() {
+    guard let currentId, let status = effects?.state, reported != status else { return }
+    reported = status
+    event?(currentId, .processing(status))
+  }
+
+  private func pace(at time: Int64) {
+    guard wantsPlayback, !preparing, player.timeControlStatus == .playing,
+      player.rate > 0, let item = player.currentItem
+    else { return }
+    let quiet = fastPace && item.canPlayFastForward && effects?.quiet(at: time) == true
+    guard quiet != boosted else { return }
+    boosted = quiet
+    // Rate changes preserve AVPlayer's media clock. Never seek past speech.
+    player.rate = quiet ? min(3.5, max(2, rate * 1.8)) : rate
   }
 
   func mixWithOthers(_ enabled: Bool) {
@@ -148,6 +194,7 @@ final class AudioPlayer: AudioOutput {
   func play(rate: Double) throws {
     guard let id = currentId else { throw ReaderError.unavailable }
     wantsPlayback = true
+    boosted = false
     self.rate = Float(rate)
     player.defaultRate = self.rate
     if sessionActive {
@@ -181,6 +228,12 @@ final class AudioPlayer: AudioOutput {
 
   func clear() {
     currentId = nil
+    effects?.cancel()
+    nextEffects?.cancel()
+    effects = nil
+    nextEffects = nil
+    boosted = false
+    reported = nil
     localFile = false
     pause()
     preparing = false
@@ -239,11 +292,13 @@ private extension AudioPlayer {
       },
     ]
     observer = player.addPeriodicTimeObserver(
-      forInterval: CMTime(value: 1, timescale: 4),
+      forInterval: CMTime(value: 1, timescale: 8),
       queue: .main
     ) { @Sendable [weak self] _ in
       Task { @MainActor [weak self] in
         guard let self, currentId == id, let time = mediaMs else { return }
+        reportProcessing()
+        pace(at: time)
         event?(id, .time(time))
       }
     }

@@ -97,6 +97,7 @@ final class ReaderContext {
     player.switchOnDisconnect = settings.switchOnDisconnect
     player.networkAvailable = !offlineOnly
     player.output.mixWithOthers(settings.mixAudio)
+    player.output.setEffects(settings.preset, fast: settings.fastPace)
     player.finishChapter = settings.finishChapter
     player.speed = settings.speed
     player.preference = settings.preference
