@@ -67,7 +67,7 @@ struct BookScreen: View {
                 completed: completion?.completed == true
               )
               if reader.online {
-                BookDownload(book: book, usingLocal: localCopy != nil)
+                BookDownload(book: book, usingLocal: localCopy != nil, startMs: savedMs)
               } else {
                 if let parts = localCopy?.selection {
                   Label("离线收听 · 本机已下载 \(parts.ready.count) 集", systemImage: "iphone")
@@ -169,7 +169,9 @@ struct BookScreen: View {
         case .skip: SkipEditor(item: id, downloaded: localCopy?.skip)
         case .list: AddToCollection(members: [CollectionMember(id)])
         case .tracks:
-          if let timeline = book.timeline { TrackPicker(book: book, timeline: timeline, preferLocal: localDirectory) }
+          if let timeline = book.timeline {
+            TrackPicker(book: book, timeline: timeline, preferLocal: localDirectory, startMs: currentMs)
+          }
         }
       }
     }

@@ -68,7 +68,13 @@ struct ChapterSheet: View {
           .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "章节名、集数或范围，如 5-12")
           .readerPage("目录 · \(timeline.sections.count) 集")
           .sheet(isPresented: $choosing) {
-            TrackPicker(book: book, timeline: timeline, preferLocal: localOnly, completed: { dismiss() })
+            TrackPicker(
+              book: book,
+              timeline: timeline,
+              preferLocal: localOnly,
+              startMs: position,
+              completed: { dismiss() }
+            )
           }
       }
     }
@@ -209,7 +215,9 @@ struct TrackPicker: View {
   var destination: BookCollection?
   var downloading = false
   var preferLocal = false
+  var startMs: Int64? = nil
   var completed: (() -> Void)?
+  @State private var reviewing = false
   @State private var localChoice: Bool?
   private var localOnly: Bool {
     !downloading && destination == nil && (!reader.online || (localChoice ?? preferLocal))
@@ -289,9 +297,12 @@ struct TrackPicker: View {
               ForEach(shown) { track in row(track) }
             }
           } header: {
-            HStack {
+            HStack(spacing: 12) {
               Text("\(shown.count) 集")
-              Spacer()
+              Spacer(minLength: 0)
+              if timeline.tracks.count > 5, let results, applied == filter {
+                QuickTrackSelection(results: results, start: term.isEmpty ? startOrdinal : 1, selection: $selection)
+              }
               Button(checked && !matching.isEmpty ? "取消全选结果" : "全选结果") {
                 if checked { selection.subtract(matching) } else { selection.formUnion(matching) }
               }.disabled(matching.isEmpty || applied != filter)
@@ -320,8 +331,10 @@ struct TrackPicker: View {
           selection = selection.intersection(timeline.tracks.lazy.filter { permitted.contains($0.ordinal) }.map(\.id))
         }
         #if AUDNEXT_SCREENSHOTS && DEBUG && targetEnvironment(simulator)
-        if downloading, applied == nil, ProcessInfo.processInfo.environment["AUDNEXT_SCREEN"] == "choose-download" {
+        let screen = ProcessInfo.processInfo.environment["AUDNEXT_SCREEN"]
+        if downloading, applied == nil, screen == "choose-download" || screen == "review-tracks" {
           selection = Set(found.tracks.prefix(2).map(\.id))
+          if screen == "review-tracks" { reviewing = true }
         }
         #endif
         included = existing
@@ -353,6 +366,20 @@ struct TrackPicker: View {
     }
     .interactiveDismissDisabled(saving)
     .sheet(isPresented: $add) { AddToCollection(members: members) }
+    .sheet(isPresented: $reviewing) {
+      TrackSelectionReview(timeline: timeline, sizes: sizes, selection: $selection)
+    }
+  }
+
+  private var startOrdinal: Int {
+    if reader.player.book?.id == book.id, reader.player.timeline?.mediaVersionId == timeline.mediaVersionId,
+      let current = reader.player.track
+    {
+      return current.ordinal
+    }
+    let local = reader.downloads.positions[timeline.mediaVersionId]?.position.bookMs
+    let time = startMs ?? local ?? 0
+    return timeline.track(at: time).ordinal
   }
 
   private func row(_ track: Track) -> some View {
@@ -383,8 +410,19 @@ struct TrackPicker: View {
   private var actions: some View {
     VStack(spacing: 8) {
       HStack {
-        Text(selectionLabel).font(.caption).foregroundStyle(Color.muted)
-        Spacer()
+        if selection.isEmpty {
+          Text(selectionLabel).font(.caption).foregroundStyle(Color.muted)
+        } else {
+          Button {
+            reviewing = true
+          } label: {
+            HStack(spacing: 4) {
+              Text(selectionLabel)
+              Image(systemName: "chevron.right").imageScale(.small)
+            }.font(.caption.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle())
+          }.accessibilityHint("查看和取消已选单集")
+        }
+        Spacer(minLength: 0)
         if saving {
           ProgressView()
         } else if downloading {

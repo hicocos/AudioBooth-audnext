@@ -134,3 +134,45 @@ extension BookCollection {
     return result
   }
 }
+
+extension TrackResults {
+  /// Offer at most 50 new entries in album order. The current search,
+  /// availability filter and the destination's existing IDs all apply.
+  /// An explicit starting point never wraps around to episode one.
+  func upcoming(from ordinal: Int, excluding selected: Set<ReaderID>) -> [Track] {
+    guard ordinal >= 1 else { return [] }
+    var low = 0
+    var high = tracks.count
+    while low < high {
+      let mid = low + (high - low) / 2
+      if tracks[mid].ordinal < ordinal { low = mid + 1 } else { high = mid }
+    }
+    var found: [Track] = []
+    for track in tracks.dropFirst(low) where ids.contains(track.id) && !selected.contains(track.id) {
+      found.append(track)
+      if found.count == 50 { break }
+    }
+    return found
+  }
+}
+
+struct TrackReview: Sendable {
+  let tracks: [Track]
+  let durationMs: Int64
+  let bytes: Int64?
+
+  init(timeline: Timeline, selected: Set<ReaderID>, sizes: [ReaderID: Int64]) {
+    let entries = timeline.tracks.filter { selected.contains($0.id) }
+    tracks = entries
+    durationMs = entries.reduce(0) { $0 + $1.durationMs }
+    var total: Int64 = 0
+    for entry in entries {
+      guard let size = sizes[entry.id], size > 0, total <= Int64.max - size else {
+        bytes = nil
+        return
+      }
+      total += size
+    }
+    bytes = entries.isEmpty ? nil : total
+  }
+}

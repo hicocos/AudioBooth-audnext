@@ -547,3 +547,32 @@ private func samples(_ count: Int) -> [BookSummary] {
   await store.load(more: true) { _ in Page(items: [Row(id: 1)], nextCursor: nil) }
   #expect(store.items.map(\.id) == [0, 1] && store.problem == nil)
 }
+
+@Test func quickSelectionsRespectOriginalOrderAvailabilityAndExistingItems() async throws {
+  let tracks = (1...150).map { ordinal in
+    Track(trackId: ReaderID(), ordinal: ordinal, offsetMs: Int64(ordinal - 1) * 9000, durationMs: 9000, label: nil)
+  }
+  let timeline = try Timeline(mediaVersionId: ReaderID(), durationMs: 150 * 9000, tracks: tracks)
+  let included: Set<ReaderID> = [tracks[19].id, tracks[22].id]
+  let selected: Set<ReaderID> = [tracks[21].id, tracks[0].id]
+  let all = try await TrackResults.matching("", in: timeline, excluding: included)
+  let next = all.upcoming(from: 20, excluding: selected)
+  #expect(next.count == 50 && next.prefix(5).map(\.ordinal) == [21, 24, 25, 26, 27])
+  #expect(all.upcoming(from: 149, excluding: []).map(\.ordinal) == [149, 150])
+  #expect(all.upcoming(from: 151, excluding: []).isEmpty)
+  let filtered = try await TrackResults.matching(
+    "2-8、21-25",
+    in: timeline,
+    excluding: included,
+    available: [1, 3, 6, 8, 9, 20, 21, 22, 23, 24]
+  )
+  let picks = filtered.upcoming(from: 5, excluding: selected)
+  #expect(picks.map(\.ordinal) == [6, 8, 21, 24])
+  let chosen = selected.union(picks.map(\.id))
+  let sizes = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, Int64($0.ordinal) * 1024) })
+  let review = TrackReview(timeline: timeline, selected: chosen, sizes: sizes)
+  #expect(review.tracks.map(\.ordinal) == [1, 6, 8, 21, 22, 24])
+  #expect(review.bytes == 82 * 1024 && review.durationMs == 54_000)
+  #expect(TrackReview(timeline: timeline, selected: chosen, sizes: [:]).bytes == nil)
+  #expect(TrackReview(timeline: timeline, selected: [], sizes: sizes).bytes == nil)
+}

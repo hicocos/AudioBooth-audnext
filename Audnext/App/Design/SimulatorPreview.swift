@@ -25,7 +25,11 @@ struct SimulatorPreview: View {
     .task {
       guard reader == nil, mode != "login" else { return }
       do {
-        let fixture = try PreviewTransport(longIntroduction: mode == "intro", completed: mode == "history")
+        let fixture = try PreviewTransport(
+          longIntroduction: mode == "intro",
+          completed: mode == "history",
+          extendedTracks: mode == "choose-download" || mode == "review-tracks"
+        )
         let site = Site(origin: try Origin("https://reader.example.invalid"), store: PreviewStore(), transport: fixture)
         let api = ReaderAPI(site: site, tokens: try Credentials(fixture.login, origin: site.origin), remember: false)
         let rules = try await site.rules()
@@ -45,7 +49,7 @@ struct SimulatorPreview: View {
         if mode == "sleep" { view.settings.theme = "dark" }
         if [
           "player", "night", "effects", "repeat", "speed", "sleep", "captions", "chapters", "wide", "large", "queue",
-          "skip", "choose-download", "undo",
+          "skip", "choose-download", "review-tracks", "undo",
         ].contains(
           mode
         ) {
@@ -183,7 +187,7 @@ struct SimulatorPreview: View {
         NavigationStack { BookScreen(id: copy.book.id, version: copy.id) }
       }
     case "large-downloads": NavigationStack { DownloadsScreen() }.dynamicTypeSize(.accessibility1)
-    case "choose-download":
+    case "choose-download", "review-tracks":
       if let book = reader.player.book, let timeline = book.timeline {
         TrackPicker(book: book, timeline: timeline, downloading: true)
       }
@@ -264,7 +268,7 @@ private struct PreviewTransport: Transport {
   let samples: [BookSummary]
 
   @MainActor
-  init(longIntroduction: Bool = false, completed: Bool = false) throws {
+  init(longIntroduction: Bool = false, completed: Bool = false, extendedTracks: Bool = false) throws {
     let device = ReaderID()
     let user = ReaderID()
     let fields: [String: Any] = [
@@ -307,15 +311,19 @@ private struct PreviewTransport: Transport {
     }
     let lead = cards[0]
     book = lead.id
-    let layout = try Timeline(
-      mediaVersionId: lead.mediaVersionId!,
-      durationMs: 5_400_000,
-      tracks: [
-        Track(trackId: track, ordinal: 1, offsetMs: 0, durationMs: 1_800_000, label: "第一集 · 潮汐寄来的信"),
-        Track(trackId: ReaderID(), ordinal: 2, offsetMs: 1_800_000, durationMs: 1_800_000, label: "第二集 · 远方的渡轮"),
-        Track(trackId: ReaderID(), ordinal: 3, offsetMs: 3_600_000, durationMs: 1_800_000, label: "第三集 · 海岸尽头"),
-      ]
-    )
+    var labels = ["第一集 · 潮汐寄来的信", "第二集 · 远方的渡轮", "第三集 · 海岸尽头"]
+    if extendedTracks { labels += ["第四集 · 贝壳与旧船票", "第五集 · 灯火渐明", "第六集 · 回程"] }
+    let span = Int64(5_400_000 / labels.count)
+    let tracks = labels.enumerated().map { index, label in
+      Track(
+        trackId: index == 0 ? track : ReaderID(),
+        ordinal: index + 1,
+        offsetMs: Int64(index) * span,
+        durationMs: span,
+        label: label
+      )
+    }
+    let layout = try Timeline(mediaVersionId: lead.mediaVersionId!, durationMs: 5_400_000, tracks: tracks)
     let detail = BookDetail(
       itemId: lead.id,
       libraryId: nil,
@@ -402,7 +410,7 @@ private struct PreviewTransport: Transport {
         trackIds: [track.id],
         url: "/api/v1/media/\(layout.mediaVersionId)/downloads/\(resource)",
         contentType: "audio/mpeg",
-        lengthBytes: Int64(28_230_000 + 766_240 * track.ordinal),
+        lengthBytes: Int64(28_230_000 + 766_240 * track.ordinal) / (extendedTracks ? 2 : 1),
         etag: "\"\(hash)\"",
         sha256: hash
       )

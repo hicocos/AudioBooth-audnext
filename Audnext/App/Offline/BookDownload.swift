@@ -4,6 +4,7 @@ struct BookDownload: View {
   @Environment(ReaderContext.self) private var reader
   let book: BookDetail
   var usingLocal = false
+  var startMs: Int64? = nil
   @State private var starting = false
   @State private var picking = false
 
@@ -43,7 +44,9 @@ struct BookDownload: View {
       .font(.subheadline.weight(.medium))
       .frame(maxWidth: .infinity, minHeight: 44)
       .sheet(isPresented: $picking) {
-        if let timeline = book.timeline { TrackPicker(book: book, timeline: timeline, downloading: true) }
+        if let timeline = book.timeline {
+          TrackPicker(book: book, timeline: timeline, downloading: true, startMs: startMs)
+        }
       }
     }
   }
