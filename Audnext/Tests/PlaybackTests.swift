@@ -28,6 +28,7 @@ import Testing
   let marks = meter.sample(at: 80_000, now: now.advanced(by: .seconds(11)))
   #expect(marks.map(\.action) == [.listen, .seek])
   #expect(marks.compactMap(\.listenedMs) == [10_000])
+  #expect(marks.compactMap(\.heardRange) == [1000..<21_000])
 }
 
 @Test @MainActor func automaticTrackChangeAndRelease() async throws {

@@ -14,7 +14,7 @@ struct BedtimeRecord: Equatable, Codable, Sendable {
   let stop: Int64?
   let earlier: [Position]
 
-  init?(start: Start, item: ReaderID, timeline: Timeline, at ms: Int64) {
+  init?(start: Start, item: ReaderID, timeline: Timeline, at ms: Int64, heard: [Range<Int64>]) {
     self.start = start
     guard start.item == item, timeline.contains(start.position), ms >= start.position.bookMs else {
       stop = nil
@@ -25,7 +25,8 @@ struct BedtimeRecord: Equatable, Codable, Sendable {
     stop = min(ms, timeline.durationMs)
     earlier = [5, 10, 15, 30].compactMap { minutes in
       let target = min(ms, timeline.durationMs) - Int64(minutes * 60_000)
-      return target > start.position.bookMs ? timeline.position(at: target) : nil
+      guard target > start.position.bookMs, heard.contains(where: { $0.contains(target) }) else { return nil }
+      return timeline.position(at: target)
     }
   }
 
@@ -68,10 +69,26 @@ extension ReaderPlayer {
     )
   }
 
+  // A gap in a non-sequential list, a seek, or a skipped intro is not
+  // listening. Keep only the ranges actually played during this timer in
+  // memory. Only the four optional replay points go into the saved record.
+  func rememberBedtimeSegment(_ segment: Range<Int64>) {
+    guard let start = sleepOrigin, start.item == book?.id,
+      start.position.mediaVersionId == timeline?.mediaVersionId, !segment.isEmpty
+    else { return }
+    if let last = bedtimeHeard.last, last.upperBound >= segment.lowerBound, last.lowerBound <= segment.upperBound {
+      bedtimeHeard[bedtimeHeard.count - 1] =
+        min(last.lowerBound, segment.lowerBound)..<max(last.upperBound, segment.upperBound)
+    } else {
+      bedtimeHeard.append(segment)
+    }
+  }
+
   func finishBedtime() {
     defer { sleepOrigin = nil }
     guard sleep != nil, settings?.rememberBedtime == true, let start = sleepOrigin, let book, let timeline,
-      let record = BedtimeRecord(start: start, item: book.id, timeline: timeline, at: positionMs), record.valid
+      let record = BedtimeRecord(start: start, item: book.id, timeline: timeline, at: positionMs, heard: bedtimeHeard),
+      record.valid
     else { return }
     do {
       try queueFiles?.save(record, as: BedtimeRecord.name)

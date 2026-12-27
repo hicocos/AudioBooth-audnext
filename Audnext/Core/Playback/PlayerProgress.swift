@@ -170,7 +170,10 @@ extension ReaderPlayer {
   }
 
   private func save(_ marks: [ListeningMeter.Mark]) {
-    for mark in marks { record(mark.action, at: mark.bookMs, listenedMs: mark.listenedMs) }
+    for mark in marks {
+      if let segment = mark.heardRange, sleepOrigin != nil { rememberBedtimeSegment(segment) }
+      record(mark.action, at: mark.bookMs, listenedMs: mark.listenedMs)
+    }
   }
 
   func settle(readOutput: Bool = true) {

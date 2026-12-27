@@ -359,11 +359,61 @@ private struct PlaybackRig {
     position: timeline.position(at: 120_000),
     createdAt: Date()
   )
-  let point = try #require(BedtimeRecord(start: origin, item: origin.item, timeline: timeline, at: 1_020_000))
+  let all = [Int64(120_000)..<1_020_000]
+  let point = try #require(
+    BedtimeRecord(start: origin, item: origin.item, timeline: timeline, at: 1_020_000, heard: all)
+  )
   #expect(point.valid && point.earlier.map(\.bookMs) == [720_000, 420_000])
-  #expect(BedtimeRecord(start: origin, item: origin.item, timeline: timeline, at: 120_000) == nil)
-  let another = try #require(BedtimeRecord(start: origin, item: ReaderID(), timeline: timeline, at: 1_020_000))
+  #expect(BedtimeRecord(start: origin, item: origin.item, timeline: timeline, at: 120_000, heard: []) == nil)
+  let another = try #require(
+    BedtimeRecord(start: origin, item: ReaderID(), timeline: timeline, at: 1_020_000, heard: all)
+  )
   #expect(another.valid && another.earlier.isEmpty && another.stop == nil)
+  let skipped = try #require(
+    BedtimeRecord(
+      start: origin,
+      item: origin.item,
+      timeline: timeline,
+      at: 1_020_000,
+      heard: [120_000..<420_000, 720_000..<1_020_000]
+    )
+  )
+  #expect(skipped.valid && skipped.earlier.map(\.bookMs) == [720_000])
+  let jumped = try #require(
+    BedtimeRecord(
+      start: origin,
+      item: origin.item,
+      timeline: timeline,
+      at: 1_020_000,
+      heard: [120_000..<150_000, 920_000..<1_020_000]
+    )
+  )
+  #expect(jumped.valid && jumped.earlier.isEmpty && jumped.start == origin)
+}
+
+@Test @MainActor func bedtimeRangesMergeContinuousListeningButLeaveSkippedMinutesOut() async throws {
+  let rig = try PlaybackRig()
+  let suite = ReaderID().description
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { rig.clean(); defaults.removePersistentDomain(forName: suite) }
+  let player = rig.player
+  player.settings = ReaderSettings(scope: "bedtime", store: defaults)
+  player.play(rig.whole)
+  await player.operation?.value
+  player.setSleep(minutes: 10)
+  rig.output.tick(900)
+  player.checkpoint()
+  rig.output.tick(1800)
+  player.seek(60_000)
+  await player.operation?.value
+  rig.output.tick(1000)
+  player.checkpoint()
+  #expect(player.bedtimeHeard == [0..<1800, 60_000..<61_000])
+  player.extendSleep(minutes: 5)
+  #expect(player.bedtimeHeard.count == 2)
+  player.cancelSleep()
+  #expect(player.bedtimeHeard.isEmpty)
+  await player.shutDown()
 }
 
 @Test @MainActor func perAlbumRateAndRemoteRateDoNotOverwriteTheDefault() async throws {

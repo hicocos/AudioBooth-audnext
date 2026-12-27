@@ -15,7 +15,10 @@ final class ReaderPlayer {
   var journal: ListeningJournal?
   var settings: ReaderSettings?
   var bedtime: BedtimeRecord?
-  @ObservationIgnored var sleepOrigin: BedtimeRecord.Start?
+  @ObservationIgnored var sleepOrigin: BedtimeRecord.Start? {
+    didSet { if oldValue != sleepOrigin { bedtimeHeard = [] } }
+  }
+  @ObservationIgnored var bedtimeHeard: [Range<Int64>] = []
   @ObservationIgnored var sleepDeadline: ContinuousClock.Instant?
   @ObservationIgnored var lastGain: Float = 1
   let output: any AudioOutput
