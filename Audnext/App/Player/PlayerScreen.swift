@@ -24,19 +24,23 @@ struct PlayerScreen: View {
     Group {
       if let current = player.current {
         GeometryReader { geometry in
-          let landscape = vertical == .compact && !type.isAccessibilitySize && geometry.size.width > 620
+          let landscape = vertical == .compact && !type.isAccessibilitySize && geometry.size.width > 560
           let width = geometry.size.width
           let height = geometry.size.height
           let compact = height < 645 || width < 370
           ScrollView {
             VStack(spacing: compact ? 6 : 9) {
-              topBar
               if landscape {
-                HStack(spacing: 26) {
-                  artwork(current, width: max(130, min(height - 75, width * 0.3)))
+                let artWidth = max(130, min((height - 65) / 1.05, width * 0.32))
+                HStack(spacing: width < 660 ? 16 : 26) {
+                  VStack(spacing: 4) {
+                    topBar
+                    artwork(current, width: artWidth)
+                  }.frame(width: max(205, artWidth))
                   controls(current, compact: true)
                 }
               } else {
+                topBar
                 let allowance: CGFloat = compact ? 379 : 444
                 let size = min(325, width * 0.68, max(134, (height - allowance) / 1.05))
                 Spacer(minLength: 5)
@@ -46,7 +50,7 @@ struct PlayerScreen: View {
               }
             }
             .padding(.horizontal, width < 370 ? 16 : 23)
-            .padding(.bottom, 15)
+            .padding(.bottom, landscape ? 6 : 15)
             .frame(maxWidth: 910, minHeight: height)
             .frame(maxWidth: .infinity)
           }
@@ -55,7 +59,12 @@ struct PlayerScreen: View {
         }
         .background { PlayerBackdrop() }
       } else {
-        EmptyPlayer()
+        GeometryReader { geometry in
+          ScrollView {
+            EmptyPlayer()
+              .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+          }.scrollBounceBehavior(.basedOnSize)
+        }
       }
     }
     .toolbar(.hidden, for: .navigationBar)

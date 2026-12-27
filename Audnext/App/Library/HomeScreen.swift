@@ -97,7 +97,7 @@ struct HomeScreen: View {
     HStack(spacing: 8) {
       Image("CloudMark").resizable().scaledToFit().frame(width: 38).accessibilityHidden(true)
       Text("Audnext").font(.system(.title2, design: .rounded, weight: .semibold)).foregroundStyle(Color.forest)
-        .lineLimit(1).minimumScaleFactor(0.75)
+        .lineLimit(1).minimumScaleFactor(0.75).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
       Spacer(minLength: 2)
       NavigationLink(value: ReaderRoute.downloads) {
         Image(systemName: reader.downloads.active == nil ? "arrow.down.circle" : "arrow.down.circle.fill")
@@ -108,11 +108,13 @@ struct HomeScreen: View {
           .overlay(alignment: .topTrailing) { InboxBadge() }
       }.accessibilityLabel("消息中心，\(reader.unread) 条未读" + (reader.hasNewAnnouncement ? "，有新公告" : ""))
       NavigationLink(value: ReaderRoute.search) {
-        HStack(spacing: 5) {
-          Image(systemName: "magnifyingglass"); Text("找书").lineLimit(1)
+        ViewThatFits(in: .horizontal) {
+          Label("找书", systemImage: "magnifyingglass")
+            .font(.subheadline.weight(.medium)).fixedSize().padding(.horizontal, 12)
+          Image(systemName: "magnifyingglass").frame(width: 44)
         }
-        .font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 44).readerSurface(radius: 22)
-      }
+        .frame(minHeight: 44).readerSurface(radius: 22)
+      }.accessibilityLabel("找书")
     }
     .foregroundStyle(Color.forest)
   }

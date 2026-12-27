@@ -17,7 +17,10 @@ for name in ("iPhone 17", "iPhone 16", "iPhone 16 Pro", "iPhone 15"):
         phones = preferred
         break
 if not phones: raise SystemExit("iOS simulator runtime unavailable")
-print(phones[-1]["udid"])
+chosen = phones[-1]
+runtime = next(key for key, group in devices.items() if chosen in group)
+print("Primary runtime", runtime, chosen["name"], file=sys.stderr)
+print(chosen["udid"])
 PY
 )"
 small="$(python3 - "$work/devices.json" <<'PY'
@@ -73,19 +76,23 @@ if len({hashlib.sha256(f.read_bytes()).digest() for f in files}) != len(files):
 PY
 
 # Check actual AVQueuePlayer behavior separately from the layout fixtures.
-data="$(xcrun simctl get_app_container "$device" com.audnext.preview data)"
-report="$data/tmp/audnext-media-check.txt"
-rm -f "$report"
-SIMCTL_CHILD_AUDNEXT_SCREEN=audio xcrun simctl launch --terminate-running-process "$device" com.audnext.preview
-for ((i=0; i<75; i++)); do
-  [[ -s "$report" ]] && break
-  sleep 1
-done
-[[ -s "$report" ]] || { echo "No simulator media report"; exit 1; }
-cat "$report"
-echo
-grep -qx 'PASS' "$report"
-xcrun simctl terminate "$device" com.audnext.preview
+check_audio() {
+  local target="$1" data report i
+  data="$(xcrun simctl get_app_container "$target" com.audnext.preview data)"
+  report="$data/tmp/audnext-media-check.txt"
+  rm -f "$report"
+  SIMCTL_CHILD_AUDNEXT_SCREEN=audio xcrun simctl launch --terminate-running-process "$target" com.audnext.preview
+  for ((i=0; i<75; i++)); do
+    [[ -s "$report" ]] && break
+    sleep 1
+  done
+  [[ -s "$report" ]] || { echo "No simulator media report"; exit 1; }
+  cat "$report"
+  echo
+  grep -qx 'PASS' "$report"
+  xcrun simctl terminate "$target" com.audnext.preview
+}
+check_audio "$device"
 
 if [[ -n "$small" ]]; then
   if [[ "$booted" = true ]]; then
@@ -98,11 +105,12 @@ if [[ -n "$small" ]]; then
   xcrun simctl bootstatus "$small" -b
   xcrun simctl install "$small" "$app"
   xcrun simctl status_bar "$small" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
-  for screen in home player sleep search journal login; do
+  for screen in home player sleep search journal login wide; do
     SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$small" com.audnext.preview \
       -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
     if [[ "$screen" == "home" ]]; then sleep 12; else sleep 5; fi
     xcrun simctl io "$small" screenshot "$out/small-$screen.png"
     xcrun simctl terminate "$small" com.audnext.preview
   done
+  check_audio "$small"
 fi
