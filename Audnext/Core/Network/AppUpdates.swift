@@ -24,7 +24,7 @@ struct AppVersion: Hashable, Comparable, Sendable, CustomStringConvertible {
   static func < (lhs: Self, rhs: Self) -> Bool { lhs.numbers.lexicographicallyPrecedes(rhs.numbers) }
   var description: String { numbers.map(String.init).joined(separator: ".") }
   static var installed: String {
-    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.2"
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.3"
   }
 }
 
