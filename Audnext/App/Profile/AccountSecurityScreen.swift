@@ -14,6 +14,13 @@ struct AccountSecurityScreen: View {
         Button("修改密码", systemImage: "lock") { editing = true }
         if reader.library.account?.administrator == false {
           NavigationLink(value: ReaderRoute.email) { Label("邮箱与提醒", systemImage: "envelope") }
+          if reader.rules.bot != nil {
+            NavigationLink {
+              TelegramReminderScreen()
+            } label: {
+              Label("Telegram 提醒", systemImage: "bell")
+            }
+          }
         }
         NavigationLink(value: ReaderRoute.exportRecords) { Label("导出个人记录", systemImage: "square.and.arrow.down") }
         NavigationLink(value: ReaderRoute.devices) { Label("管理登录设备", systemImage: "desktopcomputer") }

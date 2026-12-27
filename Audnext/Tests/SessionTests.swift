@@ -143,3 +143,75 @@ import Testing
   try await api.logoutOtherDevices()
   #expect(await stub.all().count == 3)
 }
+
+@Test func telegramOnlyChangesTheChosenReminderAndPreservesServerPolicy() async throws {
+  let stub = Stub { request, count in
+    #expect(request.url?.path == "/api/v1/me/telegram")
+    if count == 1 {
+      #expect(request.httpMethod == "GET")
+    } else {
+      #expect(request.httpMethod == "PUT" && request.value(forHTTPHeaderField: "Origin") == Fixture.origin.value)
+      let body = try JSONSerialization.jsonObject(with: #require(request.httpBody))
+      let fields = try #require(body as? [String: NSNumber])
+      #expect(fields["revision"]?.intValue == 8)
+      if count == 2 {
+        #expect(Set(fields.keys) == ["revision", "subscribed", "series"])
+        #expect(fields["subscribed"]?.boolValue == true && fields["series"]?.boolValue == true)
+      } else if count == 3 {
+        #expect(Set(fields.keys) == ["revision", "announcements"] && fields["announcements"]?.boolValue == false)
+      } else {
+        #expect(Set(fields.keys) == ["revision", "subscribed"] && fields["subscribed"]?.boolValue == false)
+        return Response(409, data: Data(#"{"code":"TELEGRAM_CHANGED"}"#.utf8))
+      }
+    }
+    return Response(
+      200,
+      data: Data(
+        """
+        {"revision":8,"registered_at":"2026-03-02T05:50:12Z","username":"Reader_bot",
+        "subscribed":true,"schedule":{"lead_days":5,"hour":9,"end_hour":24,"days":[7,3,1,0]},
+        "series":\(count > 1),"announcements":\(count < 3),"announcements_available":true,"auto_renew_limit":20}
+        """.utf8
+      )
+    )
+  }
+  let api = try Fixture.client(stub)
+  let profile = try await api.telegramReminders()
+  #expect(profile.supportsSeries && profile.series == false)
+  let next = try await api.updateTelegram(profile, change: .repeatReminder(true))
+  #expect(next.series == true && next.announcements == true)
+  let saved = try await api.updateTelegram(next, change: .announcement(false))
+  #expect(saved.announcements == false && saved.series == true && saved.subscribed)
+  await #expect(throws: ReaderError.server(409, "TELEGRAM_CHANGED")) {
+    try await api.updateTelegram(saved, change: .expiry(false))
+  }
+  #expect(await stub.all().count == 4)
+}
+
+@Test func telegramAcceptsSingleRemindersAndRejectsInvalidOrUnavailableOptions() throws {
+  func status(_ schedule: String, revision: Int64 = 1, name: String = "Voice_Reader") throws -> TelegramReminders {
+    let text = """
+      {"revision":\(revision),"registered_at":"2026-01-01T08:00:00Z","username":"\(name)",
+      "subscribed":true,"schedule":\(schedule)}
+      """
+    return try Wire.decode(TelegramReminders.self, from: Data(text.utf8)).checked()
+  }
+  let old = try status(#"{"lead_days":5,"hour":8,"end_hour":18}"#)
+  #expect(old.schedule?.hour == 8 && !old.supportsSeries)
+  #expect(throws: ReaderError.self) { try old.payload(for: .repeatReminder(true)) }
+  #expect(throws: ReaderError.self) { try old.payload(for: .announcement(true)) }
+  let suspended = try status("null")
+  let body = try JSONSerialization.jsonObject(with: suspended.payload(for: .expiry(false)))
+  #expect((body as? [String: NSNumber])?["subscribed"]?.boolValue == false)
+  #expect(throws: ReaderError.self) { try suspended.payload(for: .expiry(true)) }
+  #expect(throws: ReaderError.invalidResponse) { try status("null", revision: 0) }
+  #expect(throws: ReaderError.invalidResponse) { try status("null", name: "bot/extra") }
+  for invalid in [
+    #"{"lead_days":0,"hour":0,"end_hour":20}"#,
+    #"{"lead_days":3,"hour":15,"end_hour":15}"#,
+    #"{"lead_days":3,"hour":0,"end_hour":20,"days":[1,1]}"#,
+    #"{"lead_days":3,"hour":0,"end_hour":20,"days":[31]}"#,
+  ] {
+    #expect(throws: ReaderError.invalidResponse) { try status(invalid) }
+  }
+}

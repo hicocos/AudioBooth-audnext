@@ -101,6 +101,7 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
       case "GEETEST_UNAVAILABLE": return "验证服务暂时不可用，请稍后重试。"
       case "TELEGRAM_BINDING_REQUIRED": return "请填写机器人私聊提供的 Telegram 绑定码。"
       case "TELEGRAM_ALREADY_BOUND": return "此账号已绑定，请重新登录。"
+      case "TELEGRAM_CHANGED": return "站点的 Telegram 设置已变化，请刷新后再确认。"
       case "TELEGRAM_PROOF_INVALID": return "绑定码无效或已过期，请重新获取。"
       case "TELEGRAM_COMMUNITY_REQUIRED": return "请在 Telegram 机器人中加入指定社群，点「我已加入，重新检查」后重试。"
       case "QUOTA_EXCEEDED" where reason == "devices": return "登录设备已满，请在站点移除不用的设备后重试。"

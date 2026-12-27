@@ -93,6 +93,7 @@
 		A089CD680D5660623919A3EDC9481878 /* ReaderLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DCCFA0E8C6B53CCE643A3060E51763C /* ReaderLibrary.swift */; };
 		A0BAAE7EA4112DB0C37706017DB7B973 /* BookmarkOutbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F32AF3FE497D5A620A07C42C5A9DA76 /* BookmarkOutbox.swift */; };
 		A43DD0D8B3C528FBEB25FE66431BE108 /* LocalPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7FC86FE8E009442E53ACC74C609A8E3 /* LocalPlayback.swift */; };
+		A60AC3E59A704E5DB222D56E /* TelegramReminderScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E9157352BF1080FA1D2BCA /* TelegramReminderScreen.swift */; };
 		A95EC353545DD264541B5C0F /* PlaybackFavorites.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB6EDD5F2A332F9155D8DEBB /* PlaybackFavorites.swift */; };
 		B03EDF4D0D40401B57FF52F35E58F694 /* ReaderError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6920D1538B7EBD4DE749277104663247 /* ReaderError.swift */; };
 		B08E51BA2ED0242B979EB1728579781A /* PageStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0687F2E151ABD5096A684C648A1DAE99 /* PageStore.swift */; };
@@ -129,6 +130,7 @@
 		E9EDA5506BBDC47292606AE8 /* Membership.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDA2700B2E0AE390FEEF049E /* Membership.swift */; };
 		EAFE641CE5316163CBF2B4A5 /* ConnectionCheckScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A48281B35EBAF58C7A87359E /* ConnectionCheckScreen.swift */; };
 		EC69F19D077DDD70C79676056B2F0C97 /* SignInScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C064132F754078F814BD4F69538D8E9 /* SignInScreen.swift */; };
+		ED41D35B18ACBD5DB61D2B66 /* TelegramReminders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81608C4C861910F88EAA1A87 /* TelegramReminders.swift */; };
 		EDE435BC5B57F5F1B25A9F53EFD049B9 /* OfflineBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25ADC0F91E1F4E0CE6A50935D0A6498E /* OfflineBook.swift */; };
 		EFBA6EF5746617B40CCB28FE /* EmailScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16631CFB3D3F3414CF0CC0AD /* EmailScreen.swift */; };
 		F025E1D314686FA62D22792B /* NetworkState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84A1EE83AE316D0BDB224BF0 /* NetworkState.swift */; };
@@ -228,6 +230,7 @@
 		8013DB47A535A336D0EC589DDCF776AC /* ListeningScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ListeningScreen.swift; sourceTree = "<group>"; };
 		80D4E9B1EE60A59C5F9285EAFB40FD22 /* MPL-2.0.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = "MPL-2.0.txt"; sourceTree = "<group>"; };
 		80E89A8490B5DE580DDF66BFA8022678 /* ChapterSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChapterSheet.swift; sourceTree = "<group>"; };
+		81608C4C861910F88EAA1A87 /* TelegramReminders.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TelegramReminders.swift; sourceTree = "<group>"; };
 		84008BBE94AC3F011E6768FCE697D64B /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		84A1EE83AE316D0BDB224BF0 /* NetworkState.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NetworkState.swift; sourceTree = "<group>"; };
 		84C1CAF019D0E099ED0DEEAA /* Captions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Captions.swift; sourceTree = "<group>"; };
@@ -278,6 +281,7 @@
 		DB6EDD5F2A332F9155D8DEBB /* PlaybackFavorites.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlaybackFavorites.swift; sourceTree = "<group>"; };
 		DC5E55BD361D1660DDDC2548 /* Registration.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Registration.swift; sourceTree = "<group>"; };
 		DE931273B44E609C934C3FDC /* RecordExportScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecordExportScreen.swift; sourceTree = "<group>"; };
+		E1E9157352BF1080FA1D2BCA /* TelegramReminderScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TelegramReminderScreen.swift; sourceTree = "<group>"; };
 		E5B450BD60D74710022A1BC864CCE6E9 /* Theme.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		E5EF22F855F3AFA199802028 /* BookmarkIndexScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BookmarkIndexScreen.swift; sourceTree = "<group>"; };
 		EB821D2B3419E299AD86A8E8 /* SiteCode.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteCode.swift; sourceTree = "<group>"; };
@@ -401,6 +405,7 @@
 				3584B64F7B2ECE205F699AB6 /* AccountSecurity.swift */,
 				CDA2700B2E0AE390FEEF049E /* Membership.swift */,
 				734CF2AD517A0311D579EE1B /* BookmarkSearch.swift */,
+				81608C4C861910F88EAA1A87 /* TelegramReminders.swift */,
 			);
 			name = Books;
 			path = Books;
@@ -439,6 +444,7 @@
 				37AD6E998006A8FB7E6A3718 /* AccountSecurityScreen.swift */,
 				4BF4E0624199C1DEDC9A57BD /* MembershipScreen.swift */,
 				C1AB743414A7EA66AB9A83CC /* ReadingHistoryScreen.swift */,
+				E1E9157352BF1080FA1D2BCA /* TelegramReminderScreen.swift */,
 			);
 			name = Profile;
 			path = Profile;
@@ -834,6 +840,8 @@
 				E9EDA5506BBDC47292606AE8 /* Membership.swift in Sources */,
 				5ED4514284A8899F600F0785 /* BookmarkSearch.swift in Sources */,
 				1FE71FDCEB5B50D62AFB3126 /* ReadingHistoryScreen.swift in Sources */,
+				A60AC3E59A704E5DB222D56E /* TelegramReminderScreen.swift in Sources */,
+				ED41D35B18ACBD5DB61D2B66 /* TelegramReminders.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

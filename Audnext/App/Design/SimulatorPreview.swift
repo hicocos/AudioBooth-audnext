@@ -110,11 +110,14 @@ struct SimulatorPreview: View {
     case "sleep": SleepPanel()
     case "captions": CaptionScreen()
     case "journal": NavigationStack { ListeningJournalScreen() }
+    case "history": NavigationStack { ReadingHistoryScreen() }
     case "preferences": NavigationStack { PreferencesScreen() }
     case "playback-options": NavigationStack { PreferencesScreen(start: .player) }
     case "tools": NavigationStack { PreferencesScreen(start: .tools) }
     case "network": NavigationStack { PreferencesScreen(start: .network) }
     case "security": NavigationStack { AccountSecurityScreen() }
+    case "reminders": NavigationStack { TelegramReminderScreen() }
+    case "about": NavigationStack { AboutScreen() }
     case "membership": NavigationStack { MembershipScreen() }
     case "connection": NavigationStack { ConnectionCheckScreen(item: reader.library.home?.recentlyAdded.first?.id) }
     case "marks": NavigationStack { BookmarkIndexScreen() }
@@ -277,7 +280,7 @@ private struct PreviewTransport: Transport {
       [
         "name": "潮汐书房", "announcement": "欢迎回来", "setup_required": false, "maintenance": false,
         "web_playback": true, "web_download": true, "recent_item_sort": true, "track_favorites": true,
-        "collection_tracks": true, "site_messages": true,
+        "collection_tracks": true, "site_messages": true, "telegram_service": "Example_reader_bot",
       ] as [String: Any]
     )
     index["me"] = try json(
@@ -291,6 +294,13 @@ private struct PreviewTransport: Transport {
       ["event_id": 5, "action": "email_verified", "occurred_at": "2026-12-20T03:10:00Z"] as [String: Any],
       ["event_id": 4, "action": "password_changed", "occurred_at": "2026-12-18T11:20:16Z"] as [String: Any],
     ])
+    index["me/telegram"] = Data(
+      """
+      {"username":"Example_reader_bot","registered_at":"2026-03-02T05:50:12Z",
+      "revision":4,"subscribed":true,"series":true,"announcements":true,"announcements_available":true,
+      "schedule":{"lead_days":5,"days":[5,3,1,0],"hour":8,"end_hour":18}}
+      """.utf8
+    )
     index["me/membership-points"] = Data(
       """
       {"enabled":true,"points_per_day":3,"balance":125,"membership_status":"active",
