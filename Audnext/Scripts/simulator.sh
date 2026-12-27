@@ -90,14 +90,24 @@ check_audio() {
 check_audio "$device"
 
 capture_layouts() {
-  local target="$1" prefix="$2" screen name
+  local target="$1" prefix="$2" screen name data marker i
   shift 2
+  data="$(xcrun simctl get_app_container "$target" com.audnext.preview data)"
+  marker="$data/tmp/audnext-preview-ready.txt"
   local files=()
   for screen in "$@"; do
     name="$prefix$screen"
+    rm -f "$marker"
     SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$target" com.audnext.preview \
       -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
-    if [[ "$screen" == "home" ]]; then sleep 12; else sleep 5; fi
+    for ((i=0; i<160; i++)); do
+      [[ -s "$marker" ]] && break
+      sleep 0.2
+    done
+    [[ -s "$marker" && "$(cat "$marker")" == "$screen" ]] || {
+      echo "No rendered preview for $name"
+      exit 1
+    }
     xcrun simctl io "$target" screenshot "$out/$name.png"
     files+=("$name")
     xcrun simctl terminate "$target" com.audnext.preview

@@ -124,6 +124,17 @@ struct SimulatorPreview: View {
         }
       } catch { self.error = error.localizedDescription }
     }
+    .task(id: reader != nil || mode == "login") {
+      guard mode != "audio", reader != nil || mode == "login" else { return }
+      // Signal only from the actual screen, not from the startup placeholder.
+      // Leave a short window for image decoding, rotation and transitions.
+      do {
+        try await Task.sleep(for: .seconds(mode == "wide" || mode == "home" ? 3 : 2))
+        try Task.checkCancellation()
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent("audnext-preview-ready.txt")
+        try mode.write(to: marker, atomically: true, encoding: .utf8)
+      } catch {}
+    }
   }
 
   @ViewBuilder
