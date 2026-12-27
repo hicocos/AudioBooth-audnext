@@ -65,3 +65,32 @@ import Testing
     #expect(throws: ReaderError.self) { try CaptionParser.parse(Data(bad.utf8), filename: "字幕", scope: scope) }
   }
 }
+
+@Test func longFormTimestampsWordTimingAndMissingSRTSeparators() throws {
+  let track = Track(trackId: ReaderID(), ordinal: 1, offsetMs: 0, durationMs: 7_200_000, label: "长音轨")
+  let timeline = try Timeline(mediaVersionId: ReaderID(), durationMs: track.durationMs, tracks: [track])
+  let scope = CaptionScope(book: ReaderID(), timeline: timeline, singleAt: nil)
+  let data = Data("[01:01:02.300]<61:02.30>这一句<61:02.65>分两段\n[61:04:55]下一句".utf8)
+  let lrc = try CaptionParser.parse(data, filename: "test.lrc", scope: scope)
+  #expect(lrc.lines.map(\.start) == [3_662_300, 3_664_550])
+  #expect(lrc.lines.first?.text == "这一句分两段")
+  let srt = Data(
+    """
+    1
+    00:00:02,000 --> 00:00:04,000
+    第一行
+    2
+    00:00:08,000 --> 00:00:12,000
+    第二行
+    """.utf8
+  )
+  var captions = try CaptionParser.parse(srt, filename: "test.srt", scope: scope)
+  #expect(captions.lines.map(\.text) == ["第一行", "第二行"])
+  #expect(captions.location(at: 100)?.nearby == 0)
+  #expect(captions.location(at: 4_800)?.nearby == 0)
+  #expect(captions.location(at: 7_000)?.nearby == 1)
+  #expect(captions.active(at: 7_000) == nil)
+  captions.shift = -2_000
+  #expect(captions.active(at: 7_000) == 1)
+  #expect(captions.location(at: 19_000)?.nearby == 1)
+}

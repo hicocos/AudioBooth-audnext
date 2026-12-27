@@ -108,6 +108,13 @@ struct PreferencesScreen: View {
         Text("下次起播生效。自动选择会优先播放原音，必要时由站点重封装或转码。仅直放要求整本书的音轨都与设备兼容。")
       }
       Section {
+        CaptionPreferences()
+      } header: {
+        Text("字幕跟读")
+      } footer: {
+        Text("仅在前台显示字幕并播放时保持亮屏，暂停或离开字幕页会恢复系统设置。")
+      }
+      Section {
         Button("清除本机字幕副本", role: .destructive) { clearingCaptions = true }
         Button("清除封面和首页缓存") {
           Task {

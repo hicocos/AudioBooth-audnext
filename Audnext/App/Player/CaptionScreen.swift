@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct CaptionScreen: View {
@@ -12,6 +13,23 @@ struct CaptionScreen: View {
   @State private var removing = false
   @State private var problem: String?
   @State private var calibrating = false
+  @Environment(\.scenePhase) private var phase
+  @State private var previousIdleSetting: Bool?
+
+  private var awake: Bool {
+    phase == .active && reader.active && reader.settings.captionAwake && document != nil
+      && reader.player.state == .playing && !calibrating && !importing && !busy && proposal == nil
+  }
+
+  private func keepAwake(_ enabled: Bool) {
+    if enabled, previousIdleSetting == nil {
+      previousIdleSetting = UIApplication.shared.isIdleTimerDisabled
+      UIApplication.shared.isIdleTimerDisabled = true
+    } else if !enabled, let previousIdleSetting {
+      UIApplication.shared.isIdleTimerDisabled = previousIdleSetting
+      self.previousIdleSetting = nil
+    }
+  }
 
   private var source: CaptionScope? {
     let player = reader.player
@@ -54,6 +72,8 @@ struct CaptionScreen: View {
         ToolbarItem(placement: .topBarTrailing) {
           if let scope = source {
             Menu {
+              CaptionPreferences()
+              Divider()
               Button("导入字幕", systemImage: "doc.badge.plus") { choose(scope) }
               if document?.scope == scope {
                 Button("校准时间", systemImage: "clock") { calibrating = true }
@@ -65,6 +85,8 @@ struct CaptionScreen: View {
           }
         }
       }
+      .onChange(of: awake, initial: true) { _, value in keepAwake(value) }
+      .onDisappear { keepAwake(false) }
       .task(id: source) { await reload() }
       .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
         guard case .success(let url) = result, let picking else { self.picking = nil; return }
@@ -188,9 +210,16 @@ private struct CaptionViewer: View {
   @State private var results: [CaptionLine]?
   @State private var searching = false
 
-  private var highlighted: Int64? {
-    document.active(at: reader.player.positionMs).map { document.lines[$0].id }
+  @State private var location: CaptionFile.Location?
+  @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+  private func lineId(_ index: Int?) -> Int64? {
+    guard let index, document.lines.indices.contains(index) else { return nil }
+    return document.lines[index].id
   }
+  private var highlighted: Int64? { lineId(location?.selected) }
+  private var nearby: Int64? { lineId(location?.nearby) }
+  @State private var locateAfterSearch: Int64?
+  @State private var loopProblem: String?
 
   var body: some View {
     ScrollViewReader { proxy in
@@ -202,13 +231,24 @@ private struct CaptionViewer: View {
             Button("清空", systemImage: "xmark.circle.fill") { query = "" }.labelStyle(.iconOnly)
           }
           Button(following ? "跟读中" : "定位", systemImage: "scope") {
-            query = ""
-            results = nil
             following = true
-            if let highlighted { proxy.scrollTo(highlighted, anchor: .center) }
-          }.font(.subheadline).disabled(highlighted == nil)
+            if !query.isEmpty {
+              locateAfterSearch = nearby
+              query = ""
+            } else if let nearby {
+              proxy.scrollTo(nearby, anchor: .center)
+            }
+          }.font(.subheadline).disabled(nearby == nil)
         }.padding(.horizontal, 18).frame(minHeight: 40)
         let active = highlighted
+        if let loop = reader.player.loop {
+          HStack {
+            Label(loop.label, systemImage: "repeat")
+            Spacer()
+            Button("结束复听") { reader.player.loop = nil }
+          }.font(.subheadline).padding(.horizontal, 18).frame(minHeight: 44)
+        }
+        if let loopProblem { StatusLine(loopProblem).padding(.horizontal) }
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 5) {
             if let results, results.isEmpty && !searching { ContentUnavailableView.search(text: query) }
@@ -225,9 +265,26 @@ private struct CaptionViewer: View {
           withAnimation(motion ? .easeInOut(duration: 0.18) : nil) { proxy.scrollTo(value, anchor: .center) }
         }
       }
+      .background { CaptionClock(document: document, location: $location) }
+      .onChange(of: results == nil) { _, cleared in
+        if cleared, let target = locateAfterSearch {
+          locateAfterSearch = nil
+          proxy.scrollTo(target, anchor: .center)
+        }
+      }
       .task(id: query) {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if term.isEmpty { results = nil; searching = false; return }
+        if term.isEmpty {
+          results = nil
+          searching = false
+          if let target = locateAfterSearch {
+            await Task.yield()
+            guard !Task.isCancelled, locateAfterSearch != nil else { return }
+            locateAfterSearch = nil
+            proxy.scrollTo(target, anchor: .center)
+          }
+          return
+        }
         following = false
         searching = true
         do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
@@ -255,18 +312,40 @@ private struct CaptionViewer: View {
         document.scope.book == reader.player.book?.id, reachable
       else { return }
       following = true
+      if !query.isEmpty { locateAfterSearch = line.id }
       query = ""
       reader.player.seek(position)
       if !reader.player.wantsPlayback { reader.player.resume() }
     } label: {
       VStack(alignment: .leading, spacing: 6) {
         Text(ListeningTime.clock(position)).font(.caption2.monospacedDigit()).foregroundStyle(Color.muted)
-        Text(line.text).font(.body.weight(selected ? .semibold : .regular)).multilineTextAlignment(.leading)
+        Text(line.text)
+          .font(.system(size: CGFloat(reader.settings.captionSize) * scale, weight: selected ? .semibold : .regular))
+          .multilineTextAlignment(.leading)
           .foregroundStyle(selected ? Color.forest : Color.ink).lineSpacing(4)
       }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
         .background(selected ? Color.foam : .clear, in: RoundedRectangle(cornerRadius: 14))
         .contentShape(Rectangle())
     }.buttonStyle(.plain).disabled(!reachable)
+      .contextMenu {
+        if reachable, let scope = reader.player.repeatScope {
+          let end = min(scope.bounds.upperBound, document.scope.upper, line.end + document.shift)
+          if end - position >= ListeningLoop.minimum {
+            ForEach([3, 5, 0], id: \.self) { count in
+              Button(count > 0 ? "本句复听 \(count) 遍" : "循环本句", systemImage: "repeat") {
+                do {
+                  try reader.player.startLoop(from: position, to: end, count: count, for: scope)
+                  loopProblem = nil
+                  following = true
+                  locateAfterSearch = query.isEmpty ? nil : line.id
+                  query = ""
+                } catch { loopProblem = ReaderError.message(error) }
+              }
+            }
+          }
+        }
+        Button("复制本句", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.text }
+      }
       .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
@@ -320,5 +399,35 @@ private struct CaptionAdjustment: View {
           }
         }
     }.presentationDetents([.medium, .large])
+  }
+}
+
+/// Observe the media clock in a tiny child, invalidating the long scroll
+/// view only when the highlighted line or nearby search anchor changes.
+private struct CaptionClock: View {
+  @Environment(ReaderContext.self) private var reader
+  let document: CaptionFile
+  @Binding var location: CaptionFile.Location?
+
+  var body: some View {
+    Color.clear
+      .onChange(of: document.location(at: reader.player.displayedMs), initial: true) { _, next in
+        location = next
+      }
+      .allowsHitTesting(false)
+  }
+}
+
+struct CaptionPreferences: View {
+  @Environment(ReaderContext.self) private var reader
+
+  var body: some View {
+    @Bindable var settings = reader.settings
+    Picker("字幕字号", selection: $settings.captionSize) {
+      ForEach(ReaderSettings.captionSizes, id: \.self) { size in
+        Text(size == 19 ? "19 · 默认" : String(size)).tag(size)
+      }
+    }
+    Toggle("跟读时保持亮屏", isOn: $settings.captionAwake)
   }
 }

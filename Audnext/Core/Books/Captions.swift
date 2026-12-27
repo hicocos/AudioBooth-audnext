@@ -28,6 +28,10 @@ struct CaptionLine: Codable, Identifiable, Equatable, Sendable {
 }
 
 struct CaptionFile: Codable, Sendable {
+  struct Location: Equatable {
+    let selected: Int?
+    let nearby: Int
+  }
   let scope: CaptionScope
   let filename: String
   let lines: [CaptionLine]
@@ -51,7 +55,12 @@ struct CaptionFile: Codable, Sendable {
   }
 
   func active(at ms: Int64) -> Int? {
-    guard ms >= scope.lower && ms < scope.upper else { return nil }
+    location(at: ms)?.selected
+  }
+
+  /// A gap has no active cue, but "locate" should still have a destination.
+  func location(at ms: Int64) -> Location? {
+    guard !lines.isEmpty, ms >= scope.lower && ms < scope.upper else { return nil }
     let target = ms - shift
     var low = 0
     var high = lines.count
@@ -59,8 +68,11 @@ struct CaptionFile: Codable, Sendable {
       let mid = (low + high) / 2
       if lines[mid].start <= target { low = mid + 1 } else { high = mid }
     }
-    guard low > 0 && lines[low - 1].end > target else { return nil }
-    return low - 1
+    if low > 0 && lines[low - 1].end > target { return Location(selected: low - 1, nearby: low - 1) }
+    if low == 0 { return Location(selected: nil, nearby: 0) }
+    if low == lines.count { return Location(selected: nil, nearby: low - 1) }
+    let near = target - lines[low - 1].end < lines[low].start - target ? low - 1 : low
+    return Location(selected: nil, nearby: near)
   }
 
   func start(_ line: CaptionLine) -> Int64 {
@@ -117,7 +129,7 @@ enum CaptionParser {
     var result = content
     if content.contains("<") || content.contains("{") {
       result = content.replacingOccurrences(
-        of: #"</?[A-Za-z0-9][^<>]{0,150}>|\{\\[^}]{1,200}\}"#,
+        of: #"</?[A-Za-z0-9][^<>]{0,150}>|<\d{1,6}:\d{2}(?::\d{2})?[.,]\d{1,3}>|\{\\[^}]{1,200}\}"#,
         with: "",
         options: .regularExpression
       )
@@ -148,6 +160,7 @@ enum CaptionParser {
         let row = rows[i]
         i += 1
         if row.allSatisfy(\.isWhitespace) { break }
+        if !text.isEmpty, row.allSatisfy(\.isNumber), i < rows.count, rows[i].contains("-->") { break }
         if text.count < 2048 { text += String(row.prefix(2048)) + "\n" }
       }
       let content = plain(text)
@@ -175,7 +188,9 @@ enum CaptionParser {
       var rest = row.drop(while: \.isWhitespace)
       while rest.first == "[", let close = rest.prefix(32).firstIndex(of: "]") {
         var raw = String(rest[..<close].dropFirst())
-        if raw.filter({ $0 == ":" }).count == 2, let last = raw.lastIndex(of: ":") {
+        if !raw.contains(".") && !raw.contains(","), raw.filter({ $0 == ":" }).count == 2,
+          let last = raw.lastIndex(of: ":")
+        {
           raw.replaceSubrange(last...last, with: ".")
         }
         if let time = timestamp(raw) { times.append(time) }
@@ -197,7 +212,8 @@ enum CaptionParser {
     let text = raw.first == "\u{feff}" ? raw.dropFirst() : raw[...]
     guard text.utf8.lazy.filter({ $0 == 10 || $0 == 13 }).prefix(500001).count <= 500_000 else { throw tooLong }
     let rows = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-    let parsed = try text.contains("-->") ? timed(rows) : stamped(rows)
+    var parsed = try text.contains("-->") ? timed(rows) : []
+    if parsed.isEmpty { parsed = try stamped(rows) }
     guard !parsed.isEmpty else { throw invalid }
     let length = scope.upper - scope.lower
     let sorted = parsed.filter { $0.start < length }.sorted { $0.start < $1.start }
