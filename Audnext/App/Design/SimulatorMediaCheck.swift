@@ -329,6 +329,18 @@ final class SimulatorMediaCheck {
     guard player.state == .paused, !player.wantsPlayback, player.outputId == nil else { throw ReaderError.progress }
     player.handle(.play)
     try await wait("manual resume after service reset") { player.state == .playing && player.positionMs > 7_456 }
+    guard let stale = player.outputId else { throw ReaderError.progress }
+    let before = player.positionMs
+    player.setSleep(minutes: 15)
+    let plan = player.sleep
+    // Inject the stall event at the adapter boundary, then require actual
+    // AVQueuePlayer time on the replacement item without any new request.
+    player.receive(.failed(.transport), id: stale)
+    player.receive(.ended, id: stale)
+    try await wait("local retry with original clock") {
+      player.outputId != stale && player.state == .playing && player.positionMs > before
+    }
+    guard player.sleep == plan, player.track?.id == tracks[0].id else { throw ReaderError.progress }
     player.pause()
     let pausedAt = player.positionMs
     await player.shutDown()

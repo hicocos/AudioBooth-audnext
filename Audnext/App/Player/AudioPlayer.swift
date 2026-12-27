@@ -23,6 +23,7 @@ final class AudioPlayer: AudioOutput {
   private var observer: Any?
   private var itemObservation: NSKeyValueObservation?
   private var stateObservation: NSKeyValueObservation?
+  private var playerObservation: NSKeyValueObservation?
   private var itemNotifications: [NSObjectProtocol] = []
   private var audioNotifications: [NSObjectProtocol] = []
   private var activation: Task<Void, Never>?
@@ -88,8 +89,17 @@ final class AudioPlayer: AudioOutput {
     }
   }
 
+  private func rebuildPlayer() {
+    // AVPlayer's failed status is terminal. A fresh item alone cannot
+    // revive it. Keep the active timer's gain when replacing the engine.
+    let volume = player.volume
+    player = Self.makePlayer()
+    player.volume = volume
+  }
+
   func load(_ source: AudioSource, at ms: Int64, id: ReaderID) throws {
     clear()
+    if player.status == .failed { rebuildPlayer() }
     let item = AVPlayerItem(asset: try asset(source))
     if case .file = source { localFile = true }
     item.audioTimePitchAlgorithm = .timeDomain
@@ -104,7 +114,7 @@ final class AudioPlayer: AudioOutput {
   }
 
   func seekInItem(to ms: Int64, id: ReaderID) -> Bool {
-    guard let item = player.currentItem, item.status == .readyToPlay, ms >= 0,
+    guard player.status != .failed, let item = player.currentItem, item.status == .readyToPlay, ms >= 0,
       currentId != nil, upcoming == nil
     else { return false }
     if !localFile {
@@ -173,7 +183,9 @@ final class AudioPlayer: AudioOutput {
   }
 
   func advance(to id: ReaderID) -> Bool {
-    guard let (next, item) = upcoming, next == id, item.status != .failed else { return false }
+    guard player.status != .failed, let (next, item) = upcoming, next == id, item.status != .failed else {
+      return false
+    }
     detachItem()
     upcoming = nil
     if player.currentItem !== item { player.advanceToNextItem() }
@@ -305,6 +317,7 @@ final class AudioPlayer: AudioOutput {
 
   private func detachItem() {
     stateObservation = nil
+    playerObservation = nil
     itemObservation = nil
     for token in itemNotifications { NotificationCenter.default.removeObserver(token) }
     itemNotifications.removeAll()
@@ -330,6 +343,12 @@ private extension AudioPlayer {
   func observeItem(_ item: AVPlayerItem, id: ReaderID) {
     itemObservation = item.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] _, _ in
       Task { @MainActor [weak self] in self?.checkItem(id) }
+    }
+    playerObservation = player.observe(\.status, options: [.new]) { @Sendable [weak self] _, _ in
+      Task { @MainActor [weak self] in
+        guard let self, currentId == id, player.status == .failed else { return }
+        event?(id, .failed(Self.failure(player.error as NSError?)))
+      }
     }
     stateObservation = player.observe(\.timeControlStatus, options: [.new]) { @Sendable [weak self] _, _ in
       Task { @MainActor [weak self] in self?.checkState(id) }
@@ -450,7 +469,7 @@ private extension AudioPlayer {
         Task { @MainActor [weak self] in
           guard let self else { return }
           clear()
-          player = Self.makePlayer()
+          rebuildPlayer()
           sessionActive = false
           AudioSession.reset(mix: mixing)
           control?(.mediaServicesReset)

@@ -234,7 +234,37 @@ extension ReaderPlayer {
 
   func recover(_ failure: AudioFailure) {
     if offline != nil {
-      fail(ReaderError.explanation("本机音频无法解码，请检查下载或尝试在线播放。"))
+      settle()
+      guard wantsPlayback else {
+        // A late transport error must not turn a deliberate pause into a
+        // failure, or re-activate the audio session behind the user's back.
+        clearOutput()
+        state = .paused
+        publish()
+        return
+      }
+      guard localPlaybackAuthorized() else { return }
+      guard case .transport = failure else {
+        fail(ReaderError.explanation("本机音频无法解码，请检查下载或尝试在线播放。"))
+        return
+      }
+      if let slice, positionMs >= min(slice.endMs, range.upperBound) {
+        transition(to: positionMs)
+        return
+      }
+      guard recoveryCount == 0 else {
+        fail(ReaderError.explanation("本机音频连续中断，已保留位置。请重试或检查本机音频。"))
+        return
+      }
+      // Reopen only the already selected local track. loadFile checks the
+      // current grant and file identity again, without contacting a site.
+      let target = positionMs
+      recoveryCount = 1
+      stableAfter = target + 5_000
+      clearOutput()
+      state = .buffering
+      publish()
+      replace { player in try await player.select(at: target) }
       return
     }
     guard let lease = activeLease, let timeline else { return }
