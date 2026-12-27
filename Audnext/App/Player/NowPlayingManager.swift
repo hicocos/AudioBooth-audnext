@@ -55,10 +55,10 @@ final class NowPlayingManager {
     // controls on a scope change but leave the album image and download intact.
     let changed =
       current?.selection != info.selection || current?.sequenceID != info.sequenceID
-      || current?.seekStep != info.seekStep
+      || current?.seekStep != info.seekStep || current?.backStep != info.backStep
     if changed {
       unbindCommands()
-      bindCommands(step: info.seekStep)
+      bindCommands(step: info.seekStep, back: info.backStep)
     }
     if changed || current?.hasNext != info.hasNext {
       MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = info.hasNext
@@ -166,7 +166,7 @@ final class NowPlayingManager {
     }
   }
 
-  private func bindCommands(step: Int64) {
+  private func bindCommands(step: Int64, back: Int64) {
     let center = MPRemoteCommandCenter.shared()
     bind(center.playCommand, .play)
     bind(center.pauseCommand, .pause)
@@ -176,9 +176,9 @@ final class NowPlayingManager {
     bind(center.nextTrackCommand, .next)
     bind(center.previousTrackCommand, .previous)
     center.skipForwardCommand.preferredIntervals = [NSNumber(value: Double(step) / 1000)]
-    center.skipBackwardCommand.preferredIntervals = [NSNumber(value: Double(step) / 1000)]
+    center.skipBackwardCommand.preferredIntervals = [NSNumber(value: Double(back) / 1000)]
     bind(center.skipForwardCommand, .move(step))
-    bind(center.skipBackwardCommand, .move(-step))
+    bind(center.skipBackwardCommand, .move(-back))
     let token = binding
     let speed = center.changePlaybackRateCommand
     speed.isEnabled = true

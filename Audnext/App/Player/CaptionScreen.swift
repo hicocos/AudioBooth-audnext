@@ -145,7 +145,7 @@ struct CaptionScreen: View {
     return HStack {
       Text(ListeningTime.clock(player.clockMs)).font(.subheadline.monospacedDigit())
       Spacer()
-      SymbolButton("后退", "gobackward") { player.userSeek(player.positionMs - player.seekStep) }
+      SymbolButton("后退", "gobackward") { player.userSeek(player.positionMs - player.backStep) }
       SymbolButton(player.wantsPlayback ? "暂停" : "播放", player.wantsPlayback ? "pause.fill" : "play.fill") {
         player.toggle()
       }

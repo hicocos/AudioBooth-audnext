@@ -65,6 +65,14 @@ final class ReaderSettings {
   var reduceMotion: Bool { didSet { store.set(reduceMotion, forKey: key + "reduceMotion") } }
   var showList: Bool { didSet { store.set(showList, forKey: key + "showList") } }
   var speed: Double { didSet { store.set(speed, forKey: key + "speed") } }
+  // A zero backward override follows the existing shared interval, so an
+  // upgrade preserves both buttons without writing any new defaults.
+  var backOverride: Int64 { didSet { store.set(Int(backOverride), forKey: key + "backOverride") } }
+  var backStep: Int64 { backOverride > 0 ? backOverride : step }
+  var remoteSkips: Bool { didSet { store.set(remoteSkips, forKey: key + "remoteSkips") } }
+  var resumeOnOpen: Bool { didSet { store.set(resumeOnOpen, forKey: key + "resumeOnOpen") } }
+  var showSeekUndo: Bool { didSet { store.set(showSeekUndo, forKey: key + "showSeekUndo") } }
+  var quickBookmark: Bool { didSet { store.set(quickBookmark, forKey: key + "quickBookmark") } }
   var step: Int64 { didSet { store.set(Int(step), forKey: key + "step") } }
   var preference: PlaybackPreference { didSet { store.set(preference.rawValue, forKey: key + "playback") } }
   var wifiOnly: Bool { didSet { store.set(wifiOnly, forKey: key + "wifiOnly") } }
@@ -116,6 +124,12 @@ final class ReaderSettings {
     showList = store.bool(forKey: key + "showList")
     let saved = store.double(forKey: key + "speed")
     speed = (0.5...3).contains(saved) ? saved : 1
+    let back = store.integer(forKey: key + "backOverride")
+    backOverride = [5000, 10000, 15000, 30000, 60000].contains(back) ? Int64(back) : 0
+    remoteSkips = store.bool(forKey: key + "remoteSkips")
+    resumeOnOpen = store.object(forKey: key + "resumeOnOpen") as? Bool ?? true
+    showSeekUndo = store.bool(forKey: key + "showSeekUndo")
+    quickBookmark = store.bool(forKey: key + "quickBookmark")
     let jump = store.integer(forKey: key + "step")
     step = [5000, 10000, 15000, 30000, 60000].contains(jump) ? Int64(jump) : 15000
     preference = PlaybackPreference(rawValue: store.string(forKey: key + "playback") ?? "") ?? .automatic

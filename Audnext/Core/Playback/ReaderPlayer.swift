@@ -83,6 +83,7 @@ final class ReaderPlayer {
   var activeLease: PlaybackLease?
   var interruptionResume = false
   var privateLockScreen = false { didSet { publish() } }
+  var backStep: Int64 { settings?.backStep ?? seekStep }
   var seekStep: Int64 = 15_000 { didSet { if oldValue != seekStep { publish() } } }
 
   @ObservationIgnored var operation: Task<Void, Never>?
@@ -189,8 +190,10 @@ final class ReaderPlayer {
     case .pause, .unplug: pause()
     case .toggle: toggle()
     case .stop: stop()
-    case .previous: previous()
-    case .next: next()
+    case .previous:
+      if settings?.remoteSkips == true { userSeek(positionMs - backStep) } else { previous() }
+    case .next:
+      if settings?.remoteSkips == true { userSeek(positionMs + seekStep) } else { next() }
     case .favorite(let value, let target): hearts.set(value, for: target)
     case .move(let delta): userSeek(positionMs + max(-durationMs, min(delta, durationMs)))
     case .seek(let ms): userSeek(range.lowerBound + min(max(0, ms), range.upperBound - range.lowerBound))

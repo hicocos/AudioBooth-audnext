@@ -45,7 +45,11 @@ struct ReaderTabs: View {
       selection: Binding(
         get: { reader.tab },
         set: { tab in
-          if tab == .player { reader.openPlayer(resumePaused: reader.tab != .player) } else { reader.tab = tab }
+          if tab == .player {
+            reader.openPlayer(resumePaused: reader.tab != .player && reader.settings.resumeOnOpen)
+          } else {
+            reader.tab = tab
+          }
         }
       )
     ) {

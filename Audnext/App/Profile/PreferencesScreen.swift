@@ -137,13 +137,34 @@ struct PreferencesScreen: View {
         if settings.coverGestures {
           Text("双击封面左侧后退，右侧快进，中间播放或暂停。长按添加书签。")
             .font(.footnote).foregroundStyle(Color.muted)
+          Toggle("长按封面直接保存书签", isOn: $settings.quickBookmark)
         }
-        Picker("快进与后退", selection: $settings.step) {
+        Toggle("点开播放器时续播", isOn: $settings.resumeOnOpen)
+        Toggle("跳转后显示撤销按钮", isOn: $settings.showSeekUndo)
+      }
+      Section {
+        Picker("快进", selection: $settings.step) {
           ForEach([5, 10, 15, 30, 60], id: \.self) { seconds in
             Text("\(seconds) 秒").tag(Int64(seconds * 1000))
           }
         }
         .onChange(of: settings.step) { _, step in reader.player.seekStep = step }
+        Picker("后退", selection: $settings.backOverride) {
+          Text("跟随快进").tag(Int64(0))
+          ForEach([5, 10, 15, 30, 60], id: \.self) { seconds in
+            Text("\(seconds) 秒").tag(Int64(seconds * 1000))
+          }
+        }
+        .onChange(of: settings.backOverride) { reader.player.publish() }
+        Picker("耳机切换键", selection: $settings.remoteSkips) {
+          Text("上一集与下一集").tag(false)
+          Text("后退与快进").tag(true)
+        }
+        .onChange(of: settings.remoteSkips) { reader.player.publish() }
+      } header: {
+        Text("快进与后退")
+      } footer: {
+        Text("切换键设置也适用于系统播放器的上一首和下一首。应用内的上一集和下一集不受影响。")
       }
       Section {
         Picker("音频格式", selection: $settings.preference) {

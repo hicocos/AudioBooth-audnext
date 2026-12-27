@@ -28,11 +28,12 @@ struct PlayerTransport: View {
     let player = reader.player
     let jump = player.seekStep
     let seconds = jump / 1000
+    let back = player.backStep / 1000
     let busy = player.wantsPlayback && (player.state == .loading || player.state == .buffering)
     HStack(spacing: 0) {
       transport("上一集", "backward.end.fill") { player.previous() }.disabled(!player.canPrevious)
       Spacer(minLength: 0)
-      transport("后退 \(seconds) 秒", "gobackward.\(seconds)") { player.userSeek(player.positionMs - jump) }
+      transport("后退 \(back) 秒", "gobackward.\(back)") { player.userSeek(player.positionMs - player.backStep) }
         .disabled(player.timeline == nil)
       Spacer(minLength: 0)
       Button {
@@ -137,7 +138,7 @@ struct PlayerScrubber: View {
       .accessibilityLabel("播放进度")
       .accessibilityValue("\(ListeningTime.clock(elapsed))，共 \(ListeningTime.clock(total))")
       .accessibilityAdjustableAction { direction in
-        player.userSeek(player.positionMs + (direction == .increment ? player.seekStep : -player.seekStep))
+        player.userSeek(player.positionMs + (direction == .increment ? player.seekStep : -player.backStep))
       }
       HStack {
         Button(action: jump) {
@@ -283,6 +284,7 @@ struct CoverGestures: View {
   var body: some View {
     let step = reader.player.seekStep
     let seconds = String(step / 1000)
+    let back = reader.player.backStep
     surface
       .overlay { hint }
       .accessibilityElement(children: .ignore)
@@ -290,7 +292,7 @@ struct CoverGestures: View {
       .accessibilityAddTraits(.isButton)
       .accessibilityHint("轻点两下可播放或暂停")
       .accessibilityAction { reader.player.toggle() }
-      .accessibilityAction(named: Text("后退 " + seconds + " 秒")) { jump(-step) }
+      .accessibilityAction(named: Text("后退 " + String(back / 1000) + " 秒")) { jump(-back) }
       .accessibilityAction(named: Text("快进 " + seconds + " 秒")) { jump(step) }
       .accessibilityAction(named: Text("添加书签")) { bookmark() }
   }
@@ -323,7 +325,7 @@ struct CoverGestures: View {
   private func tapped(x: CGFloat, width: CGFloat) {
     let player = reader.player
     if x < width * 0.42 {
-      jump(-player.seekStep)
+      jump(-player.backStep)
     } else if x > width * 0.58 {
       jump(player.seekStep)
     } else {

@@ -43,7 +43,37 @@ final class BookmarkOutbox {
     pending.sort { $0.created > $1.created }
   }
 
+  @ObservationIgnored private var lastQuick: (point: Position, item: ReaderID, time: ContinuousClock.Instant)?
+
+  // Persist the captured position before the first suspension. A slow request
+  // cannot move the bookmark to a different chapter or a newly selected book.
+  func quick(book: BookDetail, point: Position, now: ContinuousClock.Instant = .now) throws -> Bool {
+    guard !stopped else { throw ReaderError.loginRequired }
+    guard let timeline = book.timeline, timeline.contains(point) else { throw ReaderError.mediaChanged }
+    if let previous = lastQuick, previous.item == book.id, previous.point.mediaVersionId == point.mediaVersionId,
+      previous.point.trackId == point.trackId, previous.time.duration(to: now) < .seconds(2),
+      abs(previous.point.bookMs - point.bookMs) < 6_000
+    {
+      return false
+    }
+    let name = timeline.chapter(at: point.bookMs)?.title ?? book.title
+    let heading = String(name.unicodeScalars.prefix(256)).trimmingCharacters(in: .whitespacesAndNewlines)
+    let label = heading.isEmpty ? "收听书签" : heading
+    let draft = try enqueue(book: book, point: point, note: label + " · " + ListeningTime.clock(point.bookMs))
+    lastQuick = (point, book.id, now)
+    if downloads.connected {
+      Task { [weak self] in await self?.submit(draft) }
+    }
+    return true
+  }
+
   func create(book: BookDetail, point: Position, note: String) async throws -> Bool {
+    let draft = try enqueue(book: book, point: point, note: note)
+    if downloads.connected { await submit(draft) }
+    return !pending.contains(draft)
+  }
+
+  private func enqueue(book: BookDetail, point: Position, note: String) throws -> PendingNote {
     guard !stopped else { throw ReaderError.loginRequired }
     let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
     guard (1...2048).contains(text.unicodeScalars.count), book.timeline?.contains(point) == true else {
@@ -60,8 +90,7 @@ final class BookmarkOutbox {
     )
     try files.save(draft, as: draft.file)
     pending.insert(draft, at: 0)
-    if downloads.connected { await submit(draft) }
-    return !pending.contains(draft)
+    return draft
   }
 
   func isWaiting(_ draft: PendingNote) -> Bool {

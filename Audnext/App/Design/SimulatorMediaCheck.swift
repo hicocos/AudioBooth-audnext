@@ -275,6 +275,23 @@ final class SimulatorMediaCheck {
       throw ReaderError.progress
     }
     let position = player.positionMs
+    player.settings?.backOverride = 5_000
+    player.settings?.remoteSkips = true
+    player.handle(.previous)
+    await player.operation?.value
+    guard let back = player.returnPoint, player.positionMs == position - 5_000, player.state == .paused else {
+      throw ReaderError.progress
+    }
+    player.undoSeek(back)
+    await player.operation?.value
+    guard player.state == .paused, player.positionMs == position, !player.wantsPlayback else {
+      throw ReaderError.progress
+    }
+    let marks = try BookmarkOutbox(api: api, files: files, downloads: downloads)
+    guard try marks.quick(book: book, point: timeline.position(at: player.displayedMs)),
+      marks.pending.first?.point.bookMs == position
+    else { throw ReaderError.progress }
+    report.append("remote skip, undo and quick bookmark at \(position) ms")
     await player.shutDown()
     let resume: LocalResume? = try files.load(copy.resumeFile)
     guard resume?.position.bookMs == position else { throw ReaderError.progress }

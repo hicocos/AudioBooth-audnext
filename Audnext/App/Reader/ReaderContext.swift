@@ -301,6 +301,18 @@ final class ReaderContext {
     play(entry, then: list.following, precededBy: list.preceding ?? [])
   }
 
+  func addQuickBookmark() {
+    guard active, let book = player.book, let timeline = player.timeline, player.current?.itemId == book.id else {
+      return
+    }
+    let point = timeline.position(at: player.displayedMs)
+    do {
+      guard try bookmarks.quick(book: book, point: point) else { return }
+      message = "已在 " + ListeningTime.clock(point.bookMs) + " 保存书签" + (online ? "" : "，联网后同步")
+      UINotificationFeedbackGenerator().notificationOccurred(.success)
+    } catch { message = ReaderError.message(error) }
+  }
+
   func openPlayer(resumePaused: Bool) {
     guard active else { return }
     if resumePaused && player.state == .paused && player.resumeChoice == nil && !player.interruptionResume {

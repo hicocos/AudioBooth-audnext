@@ -154,6 +154,11 @@ struct PlayerScreen: View {
       if reader.online && player.book != nil {
         Button("本书收听明细", systemImage: "clock.arrow.circlepath") { panel = .history }
       }
+      if let back = player.returnPoint {
+        Button("撤销跳转 · " + ListeningTime.clock(back.point.bookMs), systemImage: "arrow.uturn.backward") {
+          player.undoSeek(back)
+        }
+      }
       if let target = player.repeatScope {
         Button("片段复听", systemImage: "repeat") {
           repeatTarget = target; panel = .loop
@@ -246,8 +251,12 @@ struct PlayerScreen: View {
       .overlay {
         if reader.settings.coverGestures, let timeline = player.timeline {
           CoverGestures {
-            captured = timeline.position(at: player.displayedMs)
-            panel = .bookmarks
+            if reader.settings.quickBookmark {
+              reader.addQuickBookmark()
+            } else {
+              captured = timeline.position(at: player.displayedMs)
+              panel = .bookmarks
+            }
           }.id(current.id)
         }
       }
@@ -345,9 +354,11 @@ struct PlayerScreen: View {
         HStack(spacing: 10) {
           AudioRouteButton().frame(width: 44, height: 44)
           Spacer(minLength: 0)
-          if let back = player.returnPoint {
+          if reader.settings.showSeekUndo, let back = player.returnPoint {
             HStack(spacing: 0) {
-              Button { player.undoSeek(back) } label: {
+              Button {
+                player.undoSeek(back)
+              } label: {
                 Label("回到 " + ListeningTime.clock(back.point.bookMs), systemImage: "arrow.uturn.backward")
                   .font(.subheadline.weight(.semibold)).monospacedDigit()
                   .lineLimit(1).minimumScaleFactor(0.75)

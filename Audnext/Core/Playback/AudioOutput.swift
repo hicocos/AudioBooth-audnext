@@ -41,6 +41,7 @@ struct PlayingInfo: Sendable, Equatable {
   var positionMs: Int64
   let speed: Double
   let seekStep: Int64
+  let backStep: Int64
   let playing: Bool
   let online: Bool
   let cover: Cover?

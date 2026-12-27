@@ -8,7 +8,7 @@ struct MiniPlayer: View {
     if let current = player.current {
       HStack(spacing: 4) {
         Button {
-          reader.openPlayer(resumePaused: true)
+          reader.openPlayer(resumePaused: reader.settings.resumeOnOpen)
         } label: {
           HStack(spacing: 12) {
             BookArtwork(cover: player.book?.cover, title: current.title, size: 120, radius: 9)

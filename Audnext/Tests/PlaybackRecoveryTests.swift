@@ -188,3 +188,69 @@ import Testing
   #expect(player.positionMs == 60_000 && player.state == .playing)
   await player.shutDown()
 }
+
+@Test @MainActor func independentSkipsRespectLegacyValuesAndDoNotChangeChapterButtons() async throws {
+  let rig = try PlaybackRig()
+  let name = ReaderID().description
+  let store = try #require(UserDefaults(suiteName: name))
+  defer { rig.clean(); store.removePersistentDomain(forName: name) }
+  store.set(30_000, forKey: "user.step")
+  let settings = ReaderSettings(scope: "user", store: store)
+  #expect(settings.step == 30_000 && settings.backStep == 30_000)
+  #expect(settings.resumeOnOpen && !settings.showSeekUndo && !settings.remoteSkips && !settings.quickBookmark)
+  settings.backOverride = 5000
+  settings.remoteSkips = true
+  settings.resumeOnOpen = false
+  settings.quickBookmark = true
+  let player = rig.player
+  player.settings = ReaderSettings(scope: "user", store: store)
+  player.seekStep = settings.step
+  player.play(rig.whole)
+  await player.operation?.value
+  #expect(rig.output.info?.backStep == 5000 && rig.output.info?.seekStep == 30_000)
+  #expect(player.settings?.resumeOnOpen == false && player.settings?.quickBookmark == true)
+  rig.output.control?(.next)
+  #expect(player.positionMs == 30_000 && player.chapter?.title == "二")
+  rig.output.control?(.previous)
+  #expect(player.positionMs == 25_000 && player.chapter?.title == "二")
+  player.next()
+  await player.operation?.value
+  #expect(player.positionMs == 60_000 && !player.canNext && rig.output.info?.hasNext == true)
+  player.settings?.remoteSkips = false
+  player.publish()
+  #expect(rig.output.info?.hasNext == false)
+  rig.output.control?(.previous)
+  await player.operation?.value
+  #expect(player.positionMs == 25_000)
+  let other = ReaderSettings(scope: "other", store: store)
+  #expect(other.backStep == 15_000 && !other.quickBookmark)
+  await player.shutDown()
+}
+
+@Test @MainActor func quickBookmarkSurvivesOfflineRestartAndIgnoresDuplicateHolds() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  let downloads = try Downloads(api: player.api, files: rig.files, sessions: player.sessions, progress: player.progress)
+  downloads.connectivity(false, permitsDownloads: true)
+  let box = try BookmarkOutbox(api: player.api, files: rig.files, downloads: downloads)
+  let book = try await player.api.book(rig.edition.item)
+  let now = ContinuousClock.now
+  let point = rig.layout.position(at: 24_225)
+  #expect(try box.quick(book: book, point: point, now: now))
+  #expect(try !box.quick(book: book, point: rig.layout.position(at: 24_800), now: now.advanced(by: .seconds(1))))
+  #expect(try box.quick(book: book, point: rig.layout.position(at: 68_000), now: now.advanced(by: .seconds(1))))
+  #expect(box.pending.count == 2 && box.pending.last?.point == point)
+  #expect(box.pending.last?.text.contains("一") == true)
+  box.stop()
+  let restored = try BookmarkOutbox(api: player.api, files: rig.files, downloads: downloads)
+  #expect(Set(restored.pending.map(\.id)) == Set(box.pending.map(\.id)))
+  #expect(throws: ReaderError.mediaChanged) {
+    try restored.quick(
+      book: book,
+      point: Position(mediaVersionId: ReaderID(), trackId: point.trackId, trackMs: 24_225, bookMs: 24_225)
+    )
+  }
+  #expect(restored.pending.count == 2)
+  await player.shutDown()
+}
