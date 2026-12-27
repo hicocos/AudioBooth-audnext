@@ -16,7 +16,8 @@ enum AudioEvent: Sendable {
 }
 
 enum SystemControl: Sendable {
-  case play, pause, toggle, stop, previous, next, bookmark
+  case play, pause, toggle, stop, previous, next
+  case favorite(Bool, FavoriteTarget)
   case move(Int64)
   case seek(Int64)
   case rate(Double)
@@ -38,6 +39,10 @@ struct PlayingInfo: Sendable {
   let seekStep: Int64
   let playing: Bool
   let cover: Cover?
+  let favoriteTarget: FavoriteTarget?
+  let favorite: Bool
+  let queueIndex: Int
+  let queueCount: Int
 }
 
 /// Adapted from AudioBooth's AudioPlayer event boundary. The AVFoundation
@@ -48,6 +53,7 @@ protocol AudioOutput: AnyObject {
   var control: ((SystemControl) -> Void)? { get set }
   var mediaMs: Int64? { get }
 
+  func mixWithOthers(_ enabled: Bool)
   func load(_ source: AudioSource, at ms: Int64, id: ReaderID) throws
   func seekInFile(to ms: Int64, id: ReaderID) -> Bool
   func stage(_ source: AudioSource, id: ReaderID) -> Bool
@@ -60,6 +66,7 @@ protocol AudioOutput: AnyObject {
 }
 
 extension AudioOutput {
+  func mixWithOthers(_ enabled: Bool) {}
   func seekInFile(to ms: Int64, id: ReaderID) -> Bool { false }
   func stage(_ source: AudioSource, id: ReaderID) -> Bool { false }
   func advance(to id: ReaderID) -> Bool { false }
@@ -71,6 +78,10 @@ struct PlayRequest: Codable, Sendable, Equatable, Identifiable {
   let selection: TrackSelection?
   let position: Position?
   let download: ReaderID?
+  /// Optional for queues saved before directory selection was distinguished
+  /// from an exact bookmark, shared position or manual seek.
+  private let directory: Bool?
+  var startsChapter: Bool { directory == true || position == nil }
   var id: CollectionMember { CollectionMember(itemId, track: selection?.track.id) }
 
   init(
@@ -78,13 +89,15 @@ struct PlayRequest: Codable, Sendable, Equatable, Identifiable {
     title: String,
     selection: TrackSelection? = nil,
     position: Position? = nil,
-    download: ReaderID? = nil
+    download: ReaderID? = nil,
+    fromDirectory: Bool = false
   ) {
     itemId = item
     self.title = title
     self.selection = selection
     self.position = position
     self.download = download
+    directory = fromDirectory ? true : nil
   }
 
   func start(in timeline: Timeline) throws -> Int64? {
@@ -99,7 +112,14 @@ struct PlayRequest: Codable, Sendable, Equatable, Identifiable {
   }
 
   func onDevice(_ version: ReaderID) -> Self {
-    Self(itemId, title: title, selection: selection, position: position, download: version)
+    Self(
+      itemId,
+      title: title,
+      selection: selection,
+      position: position,
+      download: version,
+      fromDirectory: directory == true
+    )
   }
 
   func resuming(_ position: Position) -> Self {

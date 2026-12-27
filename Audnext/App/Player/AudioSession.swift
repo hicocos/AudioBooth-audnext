@@ -8,20 +8,24 @@ import Foundation
 enum AudioSession {
   private static let queue = DispatchQueue(label: "com.audnext.reader.audio", qos: .userInitiated)
 
-  private static func configure(_ session: AVAudioSession) throws {
+  private static func configure(_ session: AVAudioSession, mix: Bool) throws {
+    if mix {
+      try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+      return
+    }
     try session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio, options: [])
   }
 
-  static func reset() {
-    queue.async { try? configure(AVAudioSession.sharedInstance()) }
+  static func reset(mix: Bool) {
+    queue.async { try? configure(AVAudioSession.sharedInstance(), mix: mix) }
   }
 
-  static func activate() async -> Bool {
+  static func activate(mix: Bool) async -> Bool {
     await withCheckedContinuation { continuation in
       queue.async {
         do {
           let session = AVAudioSession.sharedInstance()
-          try configure(session)
+          try configure(session, mix: mix)
           try session.setActive(true)
           continuation.resume(returning: true)
         } catch {

@@ -6,6 +6,9 @@ final class ReaderPlayer {
   let api: ReaderAPI
   let sessions: PlaybackSessions
   let progress: ProgressQueue
+  let hearts: PlaybackFavorites
+  var supportsFavorites = false { didSet { if oldValue != supportsFavorites { publish() } } }
+  var sequenceOffset = 0
   var journal: ListeningJournal?
   let output: any AudioOutput
   let downloads: Downloads?
@@ -25,11 +28,14 @@ final class ReaderPlayer {
   var positionMs: Int64 = 0
   var speed: Double = 1
   var preference: PlaybackPreference = .automatic
+  var skipStore: SkipStore?
   var skip: SkipSettings?
   var sleep: SleepPlan?
+  var finishChapter = false
+  @ObservationIgnored var resumeAtChapter = false
   var wantsPlayback = false
   var waitingForConnection = false
-  var networkAvailable = true
+  var networkAvailable = true { didSet { if networkAvailable != oldValue { publish() } } }
   var preferDownloaded = false
   var switchOnDisconnect = true
   var notice: String?
@@ -40,7 +46,6 @@ final class ReaderPlayer {
   var privateLockScreen = false { didSet { publish() } }
   var seekStep: Int64 = 15_000 { didSet { if oldValue != seekStep { publish() } } }
 
-  @ObservationIgnored var saveBookmark: (@MainActor (BookDetail, Position) -> Void)?
   @ObservationIgnored var operation: Task<Void, Never>?
   @ObservationIgnored var renewal: Task<Void, Never>?
   @ObservationIgnored var releaseTimer: Task<Void, Never>?
@@ -75,8 +80,13 @@ final class ReaderPlayer {
     self.api = api
     self.sessions = sessions
     self.progress = progress
+    self.hearts = PlaybackFavorites(api: api)
     self.output = output
     self.downloads = downloads
+    hearts.changed = { [weak self] message in
+      if let message { self?.notice = message }
+      self?.publish()
+    }
     output.event = { [weak self] id, event in self?.receive(event, id: id) }
     output.control = { [weak self] command in self?.handle(command) }
   }
@@ -105,8 +115,7 @@ final class ReaderPlayer {
     case .stop: stop()
     case .previous: previous()
     case .next: next()
-    case .bookmark:
-      if let book, let timeline, hasSession { saveBookmark?(book, timeline.position(at: positionMs)) }
+    case .favorite(let value, let target): hearts.set(value, for: target)
     case .move(let delta): seek(positionMs + delta)
     case .seek(let ms): seek(range.lowerBound + min(max(0, ms), range.upperBound - range.lowerBound))
     case .rate(let speed): setSpeed(speed)
@@ -167,6 +176,8 @@ final class ReaderPlayer {
       return
     }
     let old = retire()
+    resumeAtChapter = false
+    sequenceOffset = 0
     resumeChoice = nil
     pausedSeek = nil
     let previousList = current == nil && savedQueue?.current.id == entry.id ? savedQueue?.following : nil
@@ -221,7 +232,7 @@ final class ReaderPlayer {
     book = detail
     timeline = layout
     positionMs = requested ?? range.lowerBound
-    async let settings = try? api.skipSettings(item: entry.itemId)
+    async let settings = fetchSkip(entry.itemId)
 
     // With a single slot, the release has completed before reaching here.
     // Give a previous branch of this same book a chance to save its position.
@@ -251,9 +262,7 @@ final class ReaderPlayer {
     skip = fetched
     var start = positionMs
     if start >= range.upperBound { start = range.lowerBound }
-    if requested == nil, let skip, initial.timeline.chapter(at: start)?.startMs == start {
-      start = skip.start(in: initial.timeline, at: start)
-    }
+    if entry.startsChapter { start = chapterStart(start) }
     if start != positionMs {
       positionMs = start
       record(.seek)
@@ -261,6 +270,11 @@ final class ReaderPlayer {
     } else {
       try await prepare(initial, at: start)
     }
+  }
+
+  private func fetchSkip(_ item: ReaderID) async -> SkipSettings? {
+    if let skipStore { return await skipStore.read(item, online: networkAvailable) }
+    return try? await api.skipSettings(item: item)
   }
 
   func clearOutput() {
@@ -294,6 +308,7 @@ final class ReaderPlayer {
     playback = nil
     mode = nil
     clearOutput()
+    hearts.reset()
     output.update(nil)
     return old
   }
@@ -407,8 +422,12 @@ final class ReaderPlayer {
     guard localPlaybackAuthorized() else { return }
     wantsPlayback = true
     playEventNeeded = true
+    let boundary = resumeAtChapter
+    resumeAtChapter = false
     if positionMs >= range.upperBound, timeline != nil {
-      if !queue.isEmpty { advanceQueue() } else { seek(range.lowerBound) }
+      if !queue.isEmpty { advanceQueue() } else { seek(chapterStart(range.lowerBound)) }
+    } else if boundary {
+      transition(to: positionMs)
     } else if let slice, positionMs >= slice.endMs {
       transition(to: positionMs)
     } else if let lease = activeLease, lease.activeUntil <= Date() {
@@ -454,7 +473,18 @@ final class ReaderPlayer {
     sleep = .until(Date().addingTimeInterval(Double(seconds)))
     sleepTask = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-      self?.endSleep()
+      self?.timerExpired()
+    }
+  }
+
+  func timerExpired() {
+    guard case .until = sleep else { return }
+    if finishChapter, wantsPlayback, let chapter, positionMs < min(chapter.endMs, range.upperBound) {
+      cancelSleep()
+      sleep = .chapter(min(chapter.endMs, range.upperBound))
+      notice = "定时已到，本章结束后暂停。"
+    } else {
+      endSleep()
     }
   }
 
@@ -473,23 +503,36 @@ final class ReaderPlayer {
 
   func cancelSleep() {
     sleepTask?.cancel()
+    sleepTask = nil
     sleep = nil
   }
 
   func endSleep() {
+    if case .chapter = sleep { resumeAtChapter = true }
+    if case .episodes = sleep { resumeAtChapter = true }
+    if resumeAtChapter { clearOutput() }
     cancelSleep()
     pause()
     notice = "定时已结束，已暂停播放。"
   }
 
+  /// Applies only at an actual boundary. Never adjust an explicit seek.
+  func chapterStart(_ time: Int64) -> Int64 {
+    guard let timeline, let skip, skip.itemId == current?.itemId,
+      timeline.chapter(at: time)?.startMs == time
+    else { return time }
+    let target = skip.start(in: timeline, at: time)
+    return target < range.upperBound ? target : time
+  }
+
   func previous() {
     guard let timeline else { return }
-    seek(max(range.lowerBound, timeline.previous(before: positionMs)))
+    seek(chapterStart(max(range.lowerBound, timeline.previous(before: positionMs))))
   }
 
   func next() {
     guard canNext else { return }
-    if let nextPosition { seek(nextPosition) } else { advanceQueue() }
+    if let nextPosition { seek(chapterStart(nextPosition)) } else { advanceQueue() }
   }
 
   /// Adjacent selections of one edition share the same validated timeline,
@@ -507,12 +550,15 @@ final class ReaderPlayer {
     guard let next = queue.first else { stop(); return }
     guard let episode = nextEpisode, let timeline else {
       let plan = sleep
+      let completed = sequenceOffset + 1
       play(next, then: Array(queue.dropFirst()))
+      sequenceOffset = completed
       if case .episodes = plan, next.selection != nil { sleep = plan }
       return
     }
     settle()
     if case .chapter = sleep { cancelSleep() }
+    sequenceOffset += 1
     current = offline.map { next.onDevice($0.version) } ?? next
     queue.removeFirst()
     forcedTrack = nil
@@ -527,6 +573,7 @@ final class ReaderPlayer {
 
   func seek(_ ms: Int64) {
     guard let timeline, let current else { return }
+    resumeAtChapter = false
     let target = max(range.lowerBound, min(ms, range.upperBound - 1))
     guard hasSession else {
       if !wantsPlayback && !opening && state == .paused {

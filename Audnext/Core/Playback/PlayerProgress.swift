@@ -34,6 +34,15 @@ extension ReaderPlayer {
   func publish() {
     guard let book, hasSession else { return }
     lastNowPlayingSecond = positionMs / 1000
+    if supportsFavorites && networkAvailable, let timeline {
+      let track = timeline.track(at: min(positionMs, range.upperBound - 1)).id
+      hearts.select(item: book.id, version: timeline.mediaVersionId, track: track)
+    } else if hearts.target != nil {
+      hearts.reset()
+    }
+    let grouped = current?.selection != nil || !queue.isEmpty || sequenceOffset > 0
+    let index = grouped ? sequenceOffset : timeline?.chapterIndex(at: positionMs) ?? 0
+    let count = grouped ? sequenceOffset + queue.count + 1 : timeline?.sections.count ?? 1
     output.update(
       PlayingInfo(
         item: book.id,
@@ -45,7 +54,11 @@ extension ReaderPlayer {
         speed: speed,
         seekStep: seekStep,
         playing: state == .playing,
-        cover: privateLockScreen ? nil : book.cover
+        cover: privateLockScreen ? nil : book.cover,
+        favoriteTarget: privateLockScreen ? nil : hearts.target,
+        favorite: !privateLockScreen && hearts.active == true,
+        queueIndex: privateLockScreen ? 0 : index,
+        queueCount: privateLockScreen ? 1 : count
       )
     )
   }

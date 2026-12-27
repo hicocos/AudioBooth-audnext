@@ -76,23 +76,30 @@ extension ReaderAPI {
 
   func skipSettings(item: ReaderID) async throws -> SkipSettings {
     let settings: SkipSettings = try await get("items/\(item)/skip-settings")
-    guard settings.itemId == item else { throw ReaderError.invalidResponse }
+    guard settings.itemId == item && settings.valid else { throw ReaderError.invalidResponse }
     return settings
   }
 
-  func saveSkipSettings(_ original: SkipSettings, intro: Int, outro: Int) async throws -> SkipSettings {
+  func saveSkipSettings(
+    _ original: SkipSettings,
+    intro: Int,
+    outro: Int,
+    key: ReaderID = ReaderID()
+  ) async throws -> SkipSettings {
     struct Change: Encodable {
       let expectedRevision: Int64
       let introSeconds: Int
       let outroSeconds: Int
     }
-    guard (0...180).contains(intro), (0...180).contains(outro) else {
+    guard original.valid, (0...180).contains(intro), (0...180).contains(outro) else {
       throw ReaderError.explanation("片头和片尾各可设置 0 至 180 秒。")
     }
     let update = Change(expectedRevision: original.revision, introSeconds: intro, outroSeconds: outro)
     let path = "items/\(original.itemId)/skip-settings"
-    let result: SkipSettings = try await idempotent(Request(.put, path, body: Wire.encode(update), key: ReaderID()))
-    guard result.itemId == original.itemId, result.revision > original.revision else {
+    let result: SkipSettings = try await idempotent(Request(.put, path, body: Wire.encode(update), key: key))
+    guard result.itemId == original.itemId, result.valid, result.revision == original.revision + 1,
+      result.introSeconds == intro, result.outroSeconds == outro
+    else {
       throw ReaderError.invalidResponse
     }
     return result

@@ -1,17 +1,37 @@
 import SwiftUI
 
 struct ChapterRow: View {
+  @Environment(ReaderContext.self) private var reader
+  @Environment(\.readerMotion) private var motion
+  let book: BookDetail
   let chapter: Chapter
-  let selected: Bool
+  let number: Int
+  let progress: Int64
 
   var body: some View {
+    let player = reader.player
+    let same = book.id == player.book?.id && book.mediaVersionId == player.timeline?.mediaVersionId
+    let ms = same ? player.positionMs : progress
+    let selected = (ms > 0 || same) && book.timeline?.chapter(at: ms)?.id == chapter.id
+    let playing = same && player.state == .playing && player.chapter?.id == chapter.id
     HStack(spacing: 10) {
-      Image(systemName: selected ? "waveform" : "play.circle")
-        .font(.system(size: 18)).frame(width: 24)
-        .foregroundStyle(selected ? Color.forest : Color.muted).accessibilityHidden(true)
-      Text(chapter.title).font(.subheadline.weight(selected ? .semibold : .regular))
-        .lineLimit(2).multilineTextAlignment(.leading)
-        .foregroundStyle(selected ? Color.forest : Color.ink)
+      Group {
+        if playing {
+          Image(systemName: "waveform").font(.system(size: 18))
+            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: motion)
+            .accessibilityLabel("正在播放")
+        } else {
+          Text("\(number)").font(.caption.monospacedDigit()).minimumScaleFactor(0.65)
+        }
+      }.frame(width: 32).foregroundStyle(selected ? Color.forest : Color.muted)
+      VStack(alignment: .leading, spacing: 5) {
+        Text(chapter.title).font(.subheadline.weight(selected ? .semibold : .regular))
+          .lineLimit(2).multilineTextAlignment(.leading)
+          .foregroundStyle(selected ? Color.forest : Color.ink)
+        if selected && ms > chapter.startMs {
+          ProgressView(value: ListeningTime.fraction(ms - chapter.startMs, of: chapter.durationMs))
+        }
+      }
       Spacer()
       Text(ListeningTime.clock(chapter.durationMs))
         .font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
@@ -28,25 +48,32 @@ struct ChapterSheet: View {
   @Environment(\.dismiss) private var dismiss
   let book: BookDetail
   let position: Int64
+  @Environment(\.readerMotion) private var motion
   @State private var text = ""
   @State private var reverse = false
 
   var body: some View {
     NavigationStack {
       if let timeline = book.timeline {
-        let selected = timeline.chapter(at: position)?.id
+        let same =
+          reader.player.book?.id == book.id && reader.player.timeline?.mediaVersionId == timeline.mediaVersionId
+        let selected = timeline.chapter(at: same ? reader.player.positionMs : position)?.id
         let chapters = matches(timeline)
         ScrollViewReader { proxy in
           ScrollView {
             LazyVStack(spacing: 4) {
               if chapters.isEmpty { ContentUnavailableView.search(text: text) }
-              ForEach(chapters) { chapter in
+              ForEach(chapters, id: \.self) { index in
+                let chapter = timeline.sections[index]
                 Button {
                   dismiss()
                   let point = timeline.position(at: chapter.startMs)
-                  reader.play(PlayRequest(book.id, title: book.title, position: point))
+                  let local = reader.online ? nil : timeline.mediaVersionId
+                  reader.play(
+                    PlayRequest(book.id, title: book.title, position: point, download: local, fromDirectory: true)
+                  )
                 } label: {
-                  ChapterRow(chapter: chapter, selected: chapter.id == selected)
+                  ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position)
                 }
                 .buttonStyle(.plain)
                 .disabled(!book.canPlay || !reader.rules.webPlayback)
@@ -67,7 +94,7 @@ struct ChapterSheet: View {
               }
               .accessibilityLabel(reverse ? "正序" : "倒序")
               Button {
-                if let selected { withAnimation { proxy.scrollTo(selected, anchor: .center) } }
+                if let selected { withAnimation(motion ? .default : nil) { proxy.scrollTo(selected, anchor: .center) } }
               } label: {
                 Image(systemName: "scope")
               }
@@ -81,17 +108,14 @@ struct ChapterSheet: View {
     .presentationDetents([.large])
   }
 
-  private func matches(_ timeline: Timeline) -> [Chapter] {
+  private func matches(_ timeline: Timeline) -> [Int] {
     let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    var chapters = timeline.sections
-    if !query.isEmpty {
-      let ordinal = Int(query)
-      chapters = chapters.enumerated().compactMap { index, chapter in
-        index + 1 == ordinal || chapter.title.localizedCaseInsensitiveContains(query) ? chapter : nil
-      }
+    let ordinal = Int(query)
+    var indices = timeline.sections.indices.filter { i in
+      query.isEmpty || i + 1 == ordinal || timeline.sections[i].title.localizedStandardContains(query)
     }
-    if reverse { chapters.reverse() }
-    return chapters
+    if reverse { indices.reverse() }
+    return indices
   }
 }
 

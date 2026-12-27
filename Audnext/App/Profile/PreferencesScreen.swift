@@ -3,6 +3,7 @@ import SwiftUI
 struct PreferencesScreen: View {
   @Environment(ReaderContext.self) private var reader
   @State private var speedPanel = false
+  @State private var confirmMix = false
 
   var body: some View {
     @Bindable var settings = reader.settings
@@ -36,6 +37,18 @@ struct PreferencesScreen: View {
             Text(settings.speed.formatted() + "×")
           }
         }
+        Toggle(
+          "与其他应用同时播放",
+          isOn: Binding(
+            get: { settings.mixAudio },
+            set: { requested in
+              if requested { confirmMix = true } else { settings.mixAudio = false }
+            }
+          )
+        )
+        .onChange(of: settings.mixAudio) { _, flag in reader.player.output.mixWithOthers(flag) }
+        Toggle("定时到点播完本章再停", isOn: $settings.finishChapter)
+          .onChange(of: settings.finishChapter) { _, flag in reader.player.finishChapter = flag }
         Picker("快进与后退", selection: $settings.step) {
           ForEach([5, 10, 15, 30, 60], id: \.self) { seconds in
             Text("\(seconds) 秒").tag(Int64(seconds * 1000))
@@ -76,6 +89,11 @@ struct PreferencesScreen: View {
     }
     .scrollContentBackground(.hidden)
     .readerPage("播放与外观")
+    .confirmationDialog("允许与其他应用同时播放？", isPresented: $confirmMix, titleVisibility: .visible) {
+      Button("开启混音") { settings.mixAudio = true }
+    } message: {
+      Text("其他应用开始播放时可能同时听到两种声音。来电仍可能中断播放，耳机断开会暂停。混音时部分系统媒体控件可能不可用。")
+    }
     .sheet(isPresented: $speedPanel) { SpeedPanel() }
   }
 }

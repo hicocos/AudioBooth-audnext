@@ -100,10 +100,10 @@ struct ProfileScreen: View {
 
   private var syncLabel: String {
     if !reader.progress.unsaved.isEmpty { return "本机写入失败" }
-    if reader.progress.damaged || reader.bookmarks.damaged { return "有记录需检查" }
+    if reader.progress.damaged || reader.bookmarks.damaged || reader.skips.damaged { return "有记录需检查" }
     if reader.progress.conflicts > 0 { return "\(reader.progress.conflicts) 项冲突" }
     if reader.progress.syncing { return "正在同步" }
-    let count = reader.progress.pending + reader.bookmarks.pending.count
+    let count = reader.progress.pending + reader.bookmarks.pending.count + reader.skips.pending
     if count > 0 { return "\(count) 条待同步" }
     return "已同步"
   }

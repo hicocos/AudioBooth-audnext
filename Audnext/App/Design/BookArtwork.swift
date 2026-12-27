@@ -136,7 +136,7 @@ struct BookRow: View {
             if let time, let duration, duration > 0 {
               HStack {
                 ProgressView(value: ListeningTime.fraction(time, of: duration)).frame(maxWidth: 100)
-                Text("\(Int(ListeningTime.fraction(time, of: duration) * 100))%")
+                Text(ListeningTime.percent(time, of: duration))
                   .font(.caption2.monospacedDigit()).foregroundStyle(Color.muted)
               }
             }

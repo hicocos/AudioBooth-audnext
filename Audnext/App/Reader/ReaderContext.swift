@@ -15,6 +15,7 @@ final class ReaderContext {
   let sessions: PlaybackSessions
   let settings: ReaderSettings
   let downloads: Downloads
+  let skips: SkipStore
   let journal: ListeningJournal
   let bookmarks: BookmarkOutbox
   var tab: ReaderTab = .home
@@ -54,6 +55,7 @@ final class ReaderContext {
     progress = try ProgressQueue(api: api, files: files)
     sessions = try PlaybackSessions(api: api, files: files)
     downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+    skips = try SkipStore(api: api, files: files)
     journal = ListeningJournal(files: files)
     bookmarks = try BookmarkOutbox(api: api, files: files, downloads: downloads)
     covers = CoverStore(api: api, downloads: downloads, disk: library.cache)
@@ -64,6 +66,13 @@ final class ReaderContext {
       output: AudioPlayer(covers: covers),
       downloads: downloads
     )
+    player.skipStore = skips
+    skips.changed = { [weak self] value, result in
+      guard let self, active else { return }
+      if player.book?.id == value.itemId { player.skip = value }
+      if result == .saved || result == .conflict { downloads.cacheSkipSettings(value) }
+      if result == .conflict || result == .local { message = result?.message }
+    }
     player.journal = journal
     bookmarks.journal = journal
     downloads.journal = journal
@@ -85,19 +94,15 @@ final class ReaderContext {
     player.preferDownloaded = settings.preferDownloaded
     player.switchOnDisconnect = settings.switchOnDisconnect
     player.networkAvailable = !offlineOnly
+    player.output.mixWithOthers(settings.mixAudio)
+    player.finishChapter = settings.finishChapter
     player.speed = settings.speed
     player.preference = settings.preference
     player.seekStep = settings.step
-    player.saveBookmark = { [weak self] book, point in
-      guard let self, active else { return }
-      let note = book.timeline?.chapter(at: point.bookMs)?.title ?? book.title
-      Task { [weak self] in
-        guard let self, active else { return }
-        do {
-          let saved = try await bookmarks.create(book: book, point: point, note: note)
-          message = saved ? "已添加书签。" : "书签已保存在本机。"
-        } catch { message = ReaderError.message(error) }
-      }
+    player.supportsFavorites = rules.trackFavorites == true
+    player.hearts.saved = { [weak self] in self?.library.tracksChanged += 1 }
+    library.trackChange = { [weak self] value, item, track in
+      self?.player.hearts.received(value, item: item, track: track)
     }
   }
 
@@ -170,6 +175,7 @@ final class ReaderContext {
       try? downloads.files.save(latest, as: "site.json")
     }
     guard active else { return }
+    player.supportsFavorites = rules.trackFavorites == true
     if !rules.webPlayback, player.current != nil {
       player.stop()
       message = ReaderError.server(403, "APP_PLAYBACK_REQUIRED").errorDescription
@@ -198,6 +204,7 @@ final class ReaderContext {
       await downloads.recoverTransfer()
       progress.retryAll()
       bookmarks.retry()
+      skips.retry()
     }
     await libraries
     await inbox
@@ -214,7 +221,7 @@ final class ReaderContext {
     if let point = entry.position, entry.id == player.current?.id, player.hasSession,
       player.timeline?.contains(point) == true
     {
-      player.seek(point.bookMs)
+      player.seek(entry.startsChapter ? player.chapterStart(point.bookMs) : point.bookMs)
       if !player.wantsPlayback { player.resume() }
     } else {
       player.play(entry, then: queue)
@@ -257,6 +264,7 @@ final class ReaderContext {
     active = false
     network.changed = nil
     bookmarks.stop()
+    skips.close()
     async let transfer: Void = downloads.shutdown()
     await player.shutDown()
     await transfer

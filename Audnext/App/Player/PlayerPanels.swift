@@ -77,6 +77,19 @@ struct SleepPanel: View {
             }
           }
         }
+        Section {
+          Toggle(
+            "到时播完本章再停",
+            isOn: Binding(
+              get: { reader.settings.finishChapter },
+              set: {
+                reader.settings.finishChapter = $0; reader.player.finishChapter = $0
+              }
+            )
+          )
+        } footer: {
+          Text("只影响按时间定时，切换时保留当前倒计时。")
+        }
         if reader.player.timeline != nil {
           Section("按章节") {
             ForEach([1, 2, 3], id: \.self) { count in

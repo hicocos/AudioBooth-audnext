@@ -80,7 +80,7 @@ struct PlayerScreen: View {
       case .history:
         if let book = player.book { ListeningHistorySheet(book: book) }
       case .skip:
-        if reader.online, let item = player.book?.id { SkipEditor(item: item) }
+        if let item = player.book?.id { SkipEditor(item: item) }
       case .addBook:
         if let item = player.book?.id { AddToCollection(members: [CollectionMember(item)]) }
       case .addTrack:
@@ -123,7 +123,6 @@ struct PlayerScreen: View {
               selectedTrack = track; panel = .addTrack
             }
           }
-          Button("跳过片头片尾", systemImage: "forward.end") { panel = .skip }
           let favorite = reader.library.favorites[book.id] ?? book.favorite
           Button(favorite ? "取消整书收藏" : "收藏整本书", systemImage: "books.vertical") {
             Task {
@@ -140,6 +139,7 @@ struct PlayerScreen: View {
             Text(mode == .direct ? "原音直放" : mode == .remux ? "重封装" : "转码播放")
           }
         }
+        if player.book != nil { Button("跳过片头片尾", systemImage: "forward.end") { panel = .skip } }
         Divider()
         Button(player.offline == nil ? "停止并释放名额" : "停止播放", systemImage: "stop.fill", role: .destructive) {
           player.stop()
@@ -189,8 +189,8 @@ struct PlayerScreen: View {
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        if reader.online, reader.rules.trackFavorites == true, let book = player.book {
-          FavoriteTrackButton(book: book)
+        if reader.online, reader.rules.trackFavorites == true, player.book != nil {
+          FavoriteTrackButton()
         }
       }
       if case .failed(let text) = player.state {

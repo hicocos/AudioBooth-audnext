@@ -14,6 +14,7 @@ final class NowPlayingManager {
   private var artwork: MPMediaItemArtwork?
   private var artworkTask: Task<Void, Never>?
   private var binding = ReaderID()
+  private var likeHandler: Any?
 
   init(covers: CoverStore) { self.covers = covers }
 
@@ -28,6 +29,7 @@ final class NowPlayingManager {
       command.isEnabled = false
     }
     handlers.removeAll()
+    bindFavorite(nil)
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
   }
 
@@ -45,6 +47,8 @@ final class NowPlayingManager {
         }
       }
     }
+    if current?.favoriteTarget != info.favoriteTarget { bindFavorite(info.favoriteTarget) }
+    if info.favoriteTarget != nil { MPRemoteCommandCenter.shared().likeCommand.isActive = info.favorite }
     current = info
     publish()
   }
@@ -53,6 +57,8 @@ final class NowPlayingManager {
     guard let current else { return }
     var info: [String: Any] = [
       MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+      MPNowPlayingInfoPropertyPlaybackQueueIndex: current.queueIndex,
+      MPNowPlayingInfoPropertyPlaybackQueueCount: current.queueCount,
       MPMediaItemPropertyMediaType: MPMediaType.audioBook.rawValue,
       MPMediaItemPropertyTitle: current.chapter ?? current.title,
       MPMediaItemPropertyAlbumTitle: current.title,
@@ -79,13 +85,33 @@ final class NowPlayingManager {
     handlers.append((remote, handler))
   }
 
+  private func bindFavorite(_ address: FavoriteTarget?) {
+    let like = MPRemoteCommandCenter.shared().likeCommand
+    if let likeHandler { like.removeTarget(likeHandler) }
+    likeHandler = nil
+    like.isActive = false
+    like.isEnabled = address != nil
+    guard let address else { return }
+    like.localizedTitle = "收藏本集"
+    like.localizedShortTitle = "收藏"
+    let token = binding
+    likeHandler = like.addTarget { @Sendable [weak self] event in
+      guard let feedback = event as? MPFeedbackCommandEvent else { return .commandFailed }
+      let desired = !feedback.isNegative
+      Task { @MainActor [weak self] in
+        guard let self, binding == token, current?.favoriteTarget == address else { return }
+        command?(.favorite(desired, address))
+      }
+      return .success
+    }
+  }
+
   private func bindCommands(step: Int64) {
     let center = MPRemoteCommandCenter.shared()
     bind(center.playCommand, .play)
     bind(center.pauseCommand, .pause)
     bind(center.stopCommand, .stop)
-    center.bookmarkCommand.localizedTitle = "添加书签"
-    bind(center.bookmarkCommand, .bookmark)
+    center.bookmarkCommand.isEnabled = false
     bind(center.togglePlayPauseCommand, .toggle)
     bind(center.nextTrackCommand, .next)
     bind(center.previousTrackCommand, .previous)

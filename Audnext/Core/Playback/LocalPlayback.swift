@@ -49,12 +49,12 @@ extension ReaderPlayer {
     book = saved.book
     let layout = try saved.book.checkedTimeline()
     timeline = layout
-    skip = saved.skip
+    skip = skipStore?.local(entry.itemId, fallback: saved.skip) ?? saved.skip
     positionMs = saved.position.bookMs
     if saved.sync == nil { notice = "离线同步尚未就绪，本次仅保存本机位置。" }
     playEventNeeded = true
-    if requested == nil, let skip, layout.chapter(at: positionMs)?.startMs == positionMs {
-      let start = skip.start(in: layout, at: positionMs)
+    if entry.startsChapter {
+      let start = chapterStart(positionMs)
       if start != positionMs { positionMs = start; record(.seek) }
     }
     try await loadFile(saved, at: positionMs)

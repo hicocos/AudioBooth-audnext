@@ -18,11 +18,11 @@ struct SkipEditor: View {
           Section {
             setting("片头", seconds: $intro)
             setting("片尾", seconds: $outro)
-            Button("恢复完整播放") {
+            Button("重置") {
               intro = 0; outro = 0
             }
           } footer: {
-            Text("只对这本书生效，设置会同步到其他设备。片头和片尾合计超过一集时长时，将完整播放该集。")
+            Text("仅对当前专辑生效。离线修改会在联网后同步，其他设备已修改时保留站点上的新设置。过短的章节会完整播放。")
           }
         } else if problem == nil {
           ProgressView()
@@ -33,7 +33,9 @@ struct SkipEditor: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
-          Button("保存") { Task { await save() } }.disabled(original == nil || busy)
+          Button("保存") { Task { await save() } }.disabled(
+            original == nil || busy || reader.skips.sending.contains(item)
+          )
         }
       }
       .task { await load() }
@@ -54,13 +56,12 @@ struct SkipEditor: View {
   }
 
   private func load() async {
-    do {
-      let current = try await reader.api.skipSettings(item: item)
-      original = current
-      intro = current.introSeconds
-      outro = current.outroSeconds
-      problem = nil
-    } catch { problem = ReaderError.message(error) }
+    let fallback = reader.player.book?.id == item ? reader.player.skip : nil
+    let current = await reader.skips.read(item, online: reader.online, fallback: fallback)
+    original = current
+    intro = current.introSeconds
+    outro = current.outroSeconds
+    problem = nil
   }
 
   private func save() async {
@@ -68,13 +69,9 @@ struct SkipEditor: View {
     busy = true
     defer { busy = false }
     do {
-      let value = try await reader.api.saveSkipSettings(original, intro: intro, outro: outro)
-      if reader.player.book?.id == item { reader.player.skip = value }
-      reader.downloads.cacheSkipSettings(value)
+      let outcome = try await reader.skips.save(original, intro: intro, outro: outro, online: reader.online)
+      reader.message = outcome.message
       dismiss()
-    } catch {
-      if (error as? ReaderError)?.code == "REVISION_MISMATCH" { await load() }
-      problem = ReaderError.message(error)
-    }
+    } catch { problem = ReaderError.message(error) }
   }
 }

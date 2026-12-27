@@ -27,6 +27,7 @@ final class AudioPlayer: AudioOutput {
   private var positioning = false
   private var wantsPlayback = false
   private var sessionActive = false
+  private var mixing = false
   private var startMs: Int64 = 0
   private var rate: Float = 1
 
@@ -131,6 +132,19 @@ final class AudioPlayer: AudioOutput {
     return true
   }
 
+  func mixWithOthers(_ enabled: Bool) {
+    guard mixing != enabled else { return }
+    mixing = enabled
+    activation?.cancel()
+    let active = sessionActive
+    sessionActive = false
+    if currentId != nil, wantsPlayback {
+      do { try play(rate: Double(rate)) } catch { control?(.audioUnavailable) }
+    } else if active {
+      AudioSession.deactivate()
+    }
+  }
+
   func play(rate: Double) throws {
     guard let id = currentId else { throw ReaderError.unavailable }
     wantsPlayback = true
@@ -141,8 +155,8 @@ final class AudioPlayer: AudioOutput {
       return
     }
     activation?.cancel()
-    activation = Task { [weak self] in
-      let active = await AudioSession.activate()
+    activation = Task { [weak self, mixing] in
+      let active = await AudioSession.activate(mix: mixing)
       guard let self, !Task.isCancelled, id == currentId, wantsPlayback else { return }
       if !active {
         control?(.audioUnavailable)
@@ -323,7 +337,7 @@ private extension AudioPlayer {
           clear()
           player = Self.makePlayer()
           sessionActive = false
-          AudioSession.reset()
+          AudioSession.reset(mix: mixing)
           control?(.mediaServicesReset)
         }
       },

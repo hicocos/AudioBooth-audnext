@@ -29,6 +29,7 @@ final class ReaderLibrary {
   private(set) var favorites: [ReaderID: Bool] = [:]
   private(set) var changing: Set<CollectionMember> = []
   var changes = 0
+  @ObservationIgnored var trackChange: (@MainActor (Bool, ReaderID, ReaderID) -> Void)?
   var tracksChanged = 0
   var collectionsChanged = 0
   @ObservationIgnored private var homeRequest = ReaderID()
@@ -149,5 +150,6 @@ final class ReaderLibrary {
     defer { changing.remove(key) }
     try await api.setTrackFavorite(value, item: item, track: track)
     tracksChanged += 1
+    trackChange?(value, item, track)
   }
 }

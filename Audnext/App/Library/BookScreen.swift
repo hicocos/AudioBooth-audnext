@@ -16,7 +16,6 @@ struct BookScreen: View {
   @State private var completion: Completion?
   @State private var problem: String?
   @State private var sheet: Options?
-  @State private var expanded = false
   @State private var changing = false
   private enum Options: String, Identifiable {
     case bookmarks, chapters, skip, list, tracks, history, feedback, share
@@ -34,16 +33,8 @@ struct BookScreen: View {
           }
           controls(book)
           BookDownload(book: book)
-          if let summary = book.description?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-              SectionTitle("简介")
-              Text(summary).font(.subheadline).foregroundStyle(Color.muted).lineSpacing(5)
-                .lineLimit(expanded ? nil : 4)
-                .textSelection(.enabled)
-              if summary.count > 92 || summary.contains("\n") {
-                Button(expanded ? "收起" : "展开全文") { expanded.toggle() }.font(.subheadline.weight(.medium))
-              }
-            }
+          if let summary = BookDetail.cleanIntroduction(book.description) {
+            BookIntroduction(text: summary)
           }
           if let timeline = book.timeline {
             contents(book, timeline: timeline)
@@ -201,12 +192,13 @@ struct BookScreen: View {
         Spacer()
         Button("全部章节") { sheet = .chapters }.font(.subheadline.weight(.medium))
       }.padding(.bottom, 6)
-      ForEach(timeline.sections[first...].prefix(6)) { chapter in
+      ForEach(first..<min(first + 6, timeline.sections.count), id: \.self) { index in
+        let chapter = timeline.sections[index]
         Button {
           let point = timeline.position(at: chapter.startMs)
-          reader.play(PlayRequest(id, title: book.title, position: point))
+          reader.play(PlayRequest(id, title: book.title, position: point, fromDirectory: true))
         } label: {
-          ChapterRow(chapter: chapter, selected: currentMs > 0 && timeline.chapter(at: currentMs)?.id == chapter.id)
+          ChapterRow(book: book, chapter: chapter, number: index + 1, progress: currentMs)
         }
         .buttonStyle(.plain)
         .disabled(!book.canPlay || !reader.rules.webPlayback)
@@ -329,6 +321,46 @@ private struct RelatedBooks: View {
         return
       }
       results = Array(page.items.filter { $0.id != book.id }.prefix(8))
+    }
+  }
+}
+
+private struct BookIntroduction: View {
+  @Environment(\.readerMotion) private var motion
+  let text: String
+  @State private var expanded = false
+  @State private var fullHeight: CGFloat = 0
+  @State private var shortHeight: CGFloat = 0
+
+  private var content: some View {
+    Text(text).font(.subheadline).foregroundStyle(Color.muted).lineSpacing(5)
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      SectionTitle("简介")
+      content.lineLimit(expanded ? nil : 4).textSelection(.enabled)
+        .background {
+          content.lineLimit(4).fixedSize(horizontal: false, vertical: true).hidden()
+            .onGeometryChange(for: CGFloat.self) {
+              $0.size.height
+            } action: {
+              shortHeight = $0
+            }
+        }.background {
+          content.fixedSize(horizontal: false, vertical: true).hidden()
+            .onGeometryChange(for: CGFloat.self) {
+              $0.size.height
+            } action: {
+              fullHeight = $0
+            }
+        }
+      if fullHeight > shortHeight + 1 {
+        Button(expanded ? "收起简介" : "展开简介", systemImage: expanded ? "chevron.up" : "chevron.down") {
+          withAnimation(motion ? .easeInOut(duration: 0.22) : nil) { expanded.toggle() }
+        }.font(.subheadline.weight(.medium)).frame(minHeight: 38)
+      }
     }
   }
 }

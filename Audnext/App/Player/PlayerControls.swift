@@ -128,10 +128,11 @@ struct PlayerScrubber: View {
           } label: {
             HStack(spacing: 5) {
               Text(reader.settings.showBookTime ? "整书" : "本集")
+              Text(ListeningTime.percent(start + elapsed, of: player.durationMs))
               Image(systemName: "arrow.left.arrow.right").font(.caption2)
             }.frame(minHeight: 34)
           }
-          .accessibilityLabel("切换整书与本集时间")
+          .accessibilityLabel("切换整书与本集时间，全书进度 \(ListeningTime.percent(start+elapsed,of:player.durationMs))")
         }
         Spacer()
         Text("−" + ListeningTime.clock(total - elapsed))
@@ -146,34 +147,20 @@ struct PlayerScrubber: View {
 
 struct FavoriteTrackButton: View {
   @Environment(ReaderContext.self) private var reader
-  let book: BookDetail
-  @State private var favorites = Set<ReaderID>()
-  @State private var ready = false
+  @Environment(\.readerMotion) private var motion
 
   var body: some View {
-    let trackId = reader.player.track?.id
-    let on = trackId.map { favorites.contains($0) } ?? false
+    let state = reader.player.hearts
+    let on = state.active == true
     SymbolButton(on ? "取消收藏本集" : "收藏本集", on ? "heart.fill" : "heart") {
-      guard let trackId else { return }
-      Task {
-        do {
-          try await reader.library.setTrackFavorite(!on, item: book.id, track: trackId)
-          if on { favorites.remove(trackId) } else { favorites.insert(trackId) }
-        } catch { reader.message = ReaderError.message(error) }
-      }
+      if let address = state.target { state.set(!on, for: address) }
     }
     .foregroundStyle(on ? Color.rust : Color.forest)
-    .disabled(!ready || trackId == nil || reader.library.changing.contains(CollectionMember(book.id, track: trackId)))
-    .task(id: "\(book.id)-\(reader.library.tracksChanged)") {
-      ready = false
-      do {
-        let state = try await reader.api.favoriteTracks(item: book.id)
-        guard !Task.isCancelled, state.mediaVersionId == book.mediaVersionId else { return }
-        favorites = Set(state.trackIds)
-        ready = true
-      } catch {
-        if !Task.isCancelled { reader.message = ReaderError.message(error) }
-      }
+    .contentTransition(.symbolEffect(.replace))
+    .animation(motion ? .snappy(duration: 0.2) : nil, value: on)
+    .disabled(state.target == nil || state.writing)
+    .overlay(alignment: .bottomTrailing) {
+      if state.requested != nil || state.writing { ProgressView().controlSize(.mini) }
     }
   }
 }

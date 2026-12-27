@@ -1,13 +1,21 @@
 name: Build Audnext IPA
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS image with Xcode 26.3
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+        default: macos-26
 
 permissions:
   contents: read
 
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 25
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer

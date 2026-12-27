@@ -12,6 +12,11 @@ struct SyncScreen: View {
     List {
       Section {
         LabeledContent("待同步事件", value: "\(queue.pending) 条")
+        if reader.skips.pending > 0 {
+          LabeledContent("待同步片头片尾", value: "\(reader.skips.pending) 本")
+          if let issue = reader.skips.problem { StatusLine(issue) }
+        }
+        if reader.skips.damaged { StatusLine("部分片头片尾设置无法读取，已保留原文件。") }
         if let time = queue.lastSaved {
           LabeledContent("最近确认") { Text(time, format: .dateTime.hour().minute().second()) }
         }
@@ -111,6 +116,7 @@ struct SyncScreen: View {
     problem = nil
     reader.player.checkpoint()
     reader.bookmarks.retry()
+    reader.skips.retry()
     for branch in reader.progress.pendingBranches {
       await reader.progress.flush(branch.id)
     }
