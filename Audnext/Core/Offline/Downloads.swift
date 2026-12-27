@@ -72,7 +72,9 @@ final class Downloads {
     } catch { damaged = true }
   }
 
-  var ordered: [OfflineBook] {
+  var ordered: [OfflineBook] { ordered(by: .recent) }
+
+  func ordered(by sort: DownloadSort) -> [OfflineBook] {
     let order = Dictionary(waiting.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
     return books.values.sorted {
       if $0.id == active { return $1.id != active }
@@ -80,8 +82,7 @@ final class Downloads {
       let left = order[$0.id] ?? Int.max
       let right = order[$1.id] ?? Int.max
       if left != right { return left < right }
-      if $0.checkedAt != $1.checkedAt { return $0.checkedAt > $1.checkedAt }
-      return $0.book.title.localizedStandardCompare($1.book.title) == .orderedAscending
+      return sort.precedes($0, $1)
     }
   }
 
@@ -262,7 +263,7 @@ final class Downloads {
   }
 
   func remove(_ version: ReaderID) async throws {
-    guard let saved = books[version], busy.insert(version).inserted else { return }
+    guard !shuttingDown, let saved = books[version], busy.insert(version).inserted else { return }
     defer { busy.remove(version) }
     pause(version)
     invalidations[version] = ReaderID()
@@ -450,6 +451,7 @@ final class Downloads {
       var copy = try currentCopy(version, since: token)
       copy.book = current
       copy.manifest = grant
+      copy.addedAt = copy.added
       copy.checkedAt = Date()
       if copy.status == .revoked || copy.status == .changed {
         copy.status = copy.downloaded == copy.total ? .ready : .incomplete

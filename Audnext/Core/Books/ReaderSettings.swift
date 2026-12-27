@@ -68,6 +68,7 @@ final class ReaderSettings {
   var step: Int64 { didSet { store.set(Int(step), forKey: key + "step") } }
   var preference: PlaybackPreference { didSet { store.set(preference.rawValue, forKey: key + "playback") } }
   var wifiOnly: Bool { didSet { store.set(wifiOnly, forKey: key + "wifiOnly") } }
+  var downloadSort: DownloadSort { didSet { store.set(downloadSort.rawValue, forKey: key + "downloadSort") } }
   var preferDownloaded: Bool { didSet { store.set(preferDownloaded, forKey: key + "preferDownloaded") } }
   var switchOnDisconnect: Bool { didSet { store.set(switchOnDisconnect, forKey: key + "switchOffline") } }
   var showBookTime: Bool { didSet { store.set(showBookTime, forKey: key + "whole") } }
@@ -77,6 +78,7 @@ final class ReaderSettings {
   init(scope: String, store: UserDefaults = .standard) {
     self.store = store
     key = scope + "."
+    downloadSort = DownloadSort(rawValue: store.string(forKey: key + "downloadSort") ?? "") ?? .recent
     titleSpeeds = store.dictionary(forKey: key + "titleSpeeds") as? [String: Double] ?? [:]
     let rewind = store.integer(forKey: key + "rewindSeconds")
     let timer = store.integer(forKey: key + "lastTimerMinutes")

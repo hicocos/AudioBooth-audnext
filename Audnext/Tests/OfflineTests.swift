@@ -600,3 +600,118 @@ private func authorizedBook(_ edition: Edition) throws -> OfflineBook {
   #expect(reopened.positions[copy.id]?.localOnly == (scenario == "laterLocalEdit"))
   if scenario == "active" { #expect(next.sync == nil) }
 }
+
+@Test @MainActor func downloadSortPreservesTransferPriorityAndOriginalDate() async throws {
+  let item = Edition()
+  var saved = try authorizedBook(item)
+  let now = Date()
+  saved.checkedAt = now.addingTimeInterval(-3_600)
+  let detail = try Wire.encode(saved.book)
+  let manifest = try Wire.encode(saved.manifest)
+  let stub = Stub { request, _ in
+    if request.url?.path.hasSuffix("/download") == true { return Response(200, data: manifest) }
+    return Response(200, data: detail)
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  let suite = ReaderID().description
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+    defaults.removePersistentDomain(forName: suite)
+  }
+  var later = try authorizedBook(Edition())
+  later.checkedAt = now
+  later.book = try Wire.decode(
+    from: Data(
+      String(decoding: Wire.encode(later.book), as: UTF8.self)
+        .replacingOccurrences(of: "海岸", with: "001").utf8
+    )
+  )
+  later.manifest = DownloadManifest(
+    itemId: later.book.id,
+    mediaVersionId: later.id,
+    timeline: later.manifest.timeline,
+    offlineValidUntil: now.addingTimeInterval(4 * 86_400),
+    files: later.manifest.files
+  )
+  var waiting = try authorizedBook(Edition())
+  waiting.status = .incomplete
+  waiting.downloaded = 1
+  for copy in [later, saved, waiting] { try files.save(copy, as: copy.file) }
+  let downloads = try Downloads(
+    api: api,
+    files: files,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files)
+  )
+  downloads.networkPolicy(wifiOnly: true, available: false)
+  #expect(!later.needsCheck(now: now))
+  #expect(later.needsCheck(now: now.addingTimeInterval(86_400)))
+  #expect(saved.needsCheck(now: now))
+  #expect(downloads.ordered(by: .expiry).map(\.id) == [saved.id, later.id, waiting.id])
+  #expect(downloads.ordered(by: .size).last?.id == waiting.id)
+  #expect(downloads.ordered(by: .title).first?.id == later.id)
+  #expect(downloads.ordered.downloadedBytes == 5)
+  #expect(downloads.books[saved.id]?.addedAt == nil)
+  try await downloads.renew(saved.id, reserve: false)
+  #expect(downloads.books[saved.id]?.addedAt != nil)
+  downloads.resume(waiting.id)
+  for mode in DownloadSort.allCases { #expect(downloads.ordered(by: mode).first?.id == waiting.id) }
+  #expect(downloads.ordered.map(\.id) == [waiting.id, later.id, saved.id])
+  let settings = ReaderSettings(scope: "first", store: defaults)
+  settings.downloadSort = .size
+  #expect(ReaderSettings(scope: "first", store: defaults).downloadSort == .size)
+  #expect(ReaderSettings(scope: "other", store: defaults).downloadSort == .recent)
+  await downloads.shutdown()
+}
+
+@Test @MainActor func storageCleanupRechecksPlayingQueuedAndRenewedBooks() async throws {
+  let copies = try (0..<4).map { _ in try authorizedBook(Edition()) }
+  let changed = copies[2]
+  let api = try Fixture.client(
+    Stub { request, _ in
+      if request.url?.path.hasSuffix("/download") == true {
+        return Response(200, data: try Wire.encode(changed.manifest))
+      }
+      return Response(200, data: try Wire.encode(changed.book))
+    }
+  )
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  for (index, var value) in copies.enumerated() {
+    value.checkedAt = Date().addingTimeInterval(-100)
+    if index == 1 { value.status = .incomplete }
+    try files.save(value, as: value.file)
+  }
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  let downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+  downloads.networkPolicy(wifiOnly: true, available: false)
+  let player = ReaderPlayer(
+    api: api,
+    sessions: sessions,
+    progress: progress,
+    output: OutputStub(),
+    downloads: downloads
+  )
+  let snapshot = downloads.ordered
+  #expect(snapshot.count == 4)
+  player.current = PlayRequest(copies[0].book.id, title: "当前书", download: copies[0].id)
+  downloads.resume(copies[1].id)
+  try await downloads.renew(changed.id, reserve: false)
+  let work = DownloadBatch()
+  await work.run(.remove, copies: snapshot, downloads: downloads, player: player)
+  #expect(!work.running && work.succeeded == 1 && work.handled == 4 && work.bytes == 2)
+  #expect(work.issues.count == 3 && downloads.books.count == 3)
+  #expect(downloads.books[copies[3].id] == nil)
+  #expect(downloads.waiting == [copies[1].id] && player.current?.download == copies[0].id)
+  let other = DownloadBatch()
+  other.stop()
+  await other.run(.remove, copies: downloads.ordered, downloads: downloads, player: player)
+  #expect(other.handled == 0 && downloads.books.count == 3)
+  await downloads.shutdown()
+  await player.shutDown()
+}

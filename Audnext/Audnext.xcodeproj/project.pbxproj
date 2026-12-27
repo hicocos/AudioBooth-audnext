@@ -64,6 +64,7 @@
 		6B5E3420F79B2779795CF04390EAF44F /* BookLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = B41DCFD16BF247BB9AB6633D71D3DF8B /* BookLink.swift */; };
 		6DC6EA2429B35B3BCE1522FCB922C25C /* MPL-2.0.txt in Resources */ = {isa = PBXBuildFile; fileRef = 80D4E9B1EE60A59C5F9285EAFB40FD22 /* MPL-2.0.txt */; };
 		724BCC5C41E7CC016B7ED7BD151CBC0B /* CollectionScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 557806BEF5A04707F7E7FAA9B2F6776C /* CollectionScreen.swift */; };
+		72B4CB0B1EA8C96A12E0B4B4 /* DownloadTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44A3C952F9448FD144B18CEB /* DownloadTools.swift */; };
 		745085022A394AC929E34B791A2E58A8 /* AccountAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CCC6C58C5014435495C3436256A1752 /* AccountAPI.swift */; };
 		7612D365FEB4604BDF62E688319BA220 /* AudioPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 854BAC3EB04294133042FC6D6288E5CD /* AudioPlayer.swift */; };
 		79150D9F8FBF36B78DFFF50504E38BCD /* PlayerMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = A770BEB11D55709039C3C3958B58E0C2 /* PlayerMedia.swift */; };
@@ -128,6 +129,7 @@
 		F41169DC47C5A229B6C471E054AD979A /* PlaybackAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D66F0D4B9E3DB52276EAEB6065182588 /* PlaybackAPI.swift */; };
 		F61D1FF4E408B86F801AE2D5B588829A /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD008A6D7424F69B40E9320F2E3D9BEB /* KeychainStore.swift */; };
 		F6925519021DC81AE5448E7B590DAC4E /* Bookmarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35F6994F5CA85A226AEAA4AA3CD78DFA /* Bookmarks.swift */; };
+		F9FC26478F31F6622284E6FF /* DownloadBatchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29D9E2BD937A3D927C703C55 /* DownloadBatchSheet.swift */; };
 		FA7B52A1C7E6A8EAB303E2C894C874A9 /* AboutScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB30F26E866E1388287264C34FCDF88D /* AboutScreen.swift */; };
 		FD84EFE9A682E41B94055CEE528F552C /* InboxScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C6162167CC9D6CCB4449248EF0E8953 /* InboxScreen.swift */; };
 		FFEB7AE5D33E49F4C2EC3166879671D3 /* ListeningScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8013DB47A535A336D0EC589DDCF776AC /* ListeningScreen.swift */; };
@@ -157,6 +159,7 @@
 		25ADC0F91E1F4E0CE6A50935D0A6498E /* OfflineBook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OfflineBook.swift; sourceTree = "<group>"; };
 		26BD8BD1DF776FCB7937254B51070021 /* DevicesScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DevicesScreen.swift; sourceTree = "<group>"; };
 		2861C84123344DEA99D54E15B41E074F /* PlayerProgress.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlayerProgress.swift; sourceTree = "<group>"; };
+		29D9E2BD937A3D927C703C55 /* DownloadBatchSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DownloadBatchSheet.swift; sourceTree = "<group>"; };
 		2B8D82852403E1A2E6BF3D100852A119 /* AudioOutput.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioOutput.swift; sourceTree = "<group>"; };
 		30A928B15A25E7BE49B2ACE2299A8842 /* Catalog.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Catalog.swift; sourceTree = "<group>"; };
 		31A31978D18EA03060C605EDA58AF50E /* Transport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Transport.swift; sourceTree = "<group>"; };
@@ -170,6 +173,7 @@
 		41A65DCCA6D8D508575F37022FD458A6 /* ReaderSettings.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReaderSettings.swift; sourceTree = "<group>"; };
 		428B9CB01AA45AFAABCCCD84244201B1 /* VerificationSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VerificationSheet.swift; sourceTree = "<group>"; };
 		44643CBE2520F97765DACB4E /* SimulatorPreview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SimulatorPreview.swift; sourceTree = "<group>"; };
+		44A3C952F9448FD144B18CEB /* DownloadTools.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DownloadTools.swift; sourceTree = "<group>"; };
 		49B2136A773205C7F1E28BACDF575A9D /* ListeningHistory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ListeningHistory.swift; sourceTree = "<group>"; };
 		4C889920A98F4B3173639D283E67AB57 /* PlaybackQueue.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlaybackQueue.swift; sourceTree = "<group>"; };
 		4D60ABB882201B578AD7F515 /* CatalogPages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CatalogPages.swift; sourceTree = "<group>"; };
@@ -299,6 +303,7 @@
 			children = (
 				20E993C7A7D2DD8D18C41DB8458632C3 /* BookDownload.swift */,
 				C968DA2CC38E4619654A25CE62E1F1F5 /* DownloadsScreen.swift */,
+				29D9E2BD937A3D927C703C55 /* DownloadBatchSheet.swift */,
 			);
 			name = Offline;
 			path = Offline;
@@ -444,6 +449,7 @@
 				C9656F3FAC5801F09C6A9A4C3CDE7F6F /* Downloads.swift */,
 				25ADC0F91E1F4E0CE6A50935D0A6498E /* OfflineBook.swift */,
 				CEFA63A32DC0831FDBA77502 /* SkipStore.swift */,
+				44A3C952F9448FD144B18CEB /* DownloadTools.swift */,
 			);
 			name = Offline;
 			path = Offline;
@@ -782,6 +788,8 @@
 				D6705DE0B0A6B78FD604C097 /* SimulatorMediaCheck.swift in Sources */,
 				D113EE221269262C47B1FD22 /* SleepTimer.swift in Sources */,
 				E778CBFD7605CDB16BACE85C /* SleepPanel.swift in Sources */,
+				F9FC26478F31F6622284E6FF /* DownloadBatchSheet.swift in Sources */,
+				72B4CB0B1EA8C96A12E0B4B4 /* DownloadTools.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -5,8 +5,7 @@ struct DownloadsScreen: View {
   @State private var removing: OfflineBook?
   @State private var search = ""
   @State private var problem: String?
-  @State private var refreshing = false
-  @State private var clearing: [ReaderID]?
+  @State private var batch: DownloadBatch.Mode?
 
   private var downloads: Downloads { reader.downloads }
   @State private var filter: Filter = .all
@@ -34,10 +33,8 @@ struct DownloadsScreen: View {
   }
 
   var body: some View {
-    let ordered = downloads.ordered
-    let expired = ordered.filter {
-      $0.status == .ready && $0.expires <= Date() && $0.id != downloads.active && !downloads.busy.contains($0.id)
-    }
+    let ordered = downloads.ordered(by: reader.settings.downloadSort)
+    let due = ordered.filter { $0.needsCheck() && $0.id != downloads.active && !downloads.busy.contains($0.id) }
     let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
     let books = ordered.filter { matches($0, term: term) }
     List {
@@ -52,25 +49,22 @@ struct DownloadsScreen: View {
           .font(.subheadline).foregroundStyle(Color.muted)
       }
       if downloads.damaged { StatusLine("部分下载记录无法读写，已保留原文件。") }
-      if !expired.isEmpty {
+      if !due.isEmpty {
         Section {
-          HStack {
-            VStack(alignment: .leading, spacing: 6) {
-              Text("许可已过期 · \(expired.count) 本").font(.subheadline.bold())
-              Text("本机占用 " + bytes(expired.downloadedBytes))
-                .font(.caption).foregroundStyle(Color.muted)
+          Button {
+            batch = .check
+          } label: {
+            HStack(spacing: 12) {
+              Image(systemName: "clock.badge.exclamationmark").font(.title3)
+              VStack(alignment: .leading, spacing: 5) {
+                Text("\(due.count) 本许可已过期或即将在 3 天内到期").font(.subheadline.bold())
+                Text(reader.online ? "联网复核，无需重新下载音频" : "联网后可复核，仍在有效期内的书可以继续收听")
+                  .font(.caption).foregroundStyle(Color.muted)
+              }
+              Spacer()
+              Image(systemName: "chevron.right").font(.caption)
             }
-            Spacer()
-            if reader.online {
-              Button("更新许可") {
-                let ids = expired.map(\.id)
-                Task { await checkAll(only: Set(ids)) }
-              }.disabled(refreshing)
-            }
-            Button("清理", role: .destructive) { clearing = expired.map(\.id) }.disabled(refreshing)
           }
-          .buttonStyle(.borderless)
-          .font(.subheadline.weight(.medium))
         }
       }
       if let problem { StatusLine(problem) }
@@ -97,15 +91,20 @@ struct DownloadsScreen: View {
           }
           ForEach(books) { copy in
             DownloadRow(copy: copy) { removing = copy }
-              .swipeActions {
+              .swipeActions(allowsFullSwipe: false) {
                 Button("移除", role: .destructive) { removing = copy }
               }
           }
         } header: {
           HStack {
-            Text("共 \(books.count) 本")
+            Text("\(books.count) 本 · " + bytes(books.downloadedBytes))
             Spacer()
-            Text("本机占用 " + bytes(books.downloadedBytes))
+            Menu {
+              sorting
+            } label: {
+              Label(reader.settings.downloadSort.label, systemImage: "arrow.up.arrow.down")
+                .font(.subheadline.weight(.medium)).frame(minHeight: 36)
+            }.accessibilityLabel("下载排序，" + reader.settings.downloadSort.label)
           }
         } footer: {
           Text("下载在前台进行，返回应用后会从断点继续。每次联网播放会检查站点授权。移除副本不会删除未同步的收听记录。")
@@ -125,11 +124,14 @@ struct DownloadsScreen: View {
           Button("全部暂停", systemImage: "pause") {
             downloads.pauseAll()
           }.disabled(downloads.active == nil && downloads.waiting.isEmpty)
-          Button("检查离线许可", systemImage: "checkmark.shield") {
-            Task { await checkAll() }
-          }.disabled(!reader.online || refreshing)
+          Divider()
+          sorting
+          Button("复核离线许可", systemImage: "checkmark.shield") { batch = .check }
+            .disabled(downloads.books.isEmpty)
+          Button("整理下载空间", systemImage: "internaldrive") { batch = .remove }
+            .disabled(downloads.books.isEmpty)
         } label: {
-          if refreshing { ProgressView() } else { Image(systemName: "ellipsis.circle") }
+          Image(systemName: "ellipsis.circle")
         }.accessibilityLabel("管理下载")
       }
     }
@@ -150,27 +152,15 @@ struct DownloadsScreen: View {
     } message: { copy in
       Text("将删除《\(copy.book.title)》的本机音频。站点上的书目和收藏会保留。")
     }
-    .confirmationDialog(
-      "清理许可过期的音频？",
-      isPresented: Binding(
-        get: { clearing != nil },
-        set: { if !$0 { clearing = nil } }
-      ),
-      titleVisibility: .visible,
-      presenting: clearing
-    ) { ids in
-      Button("移除 \(ids.count) 本过期副本", role: .destructive) {
-        Task {
-          for id in ids {
-            guard !Task.isCancelled else { return }
-            if let copy = downloads.books[id], copy.status == .ready, copy.expires <= Date() {
-              await remove(id)
-            }
-          }
-        }
-      }
-    } message: { _ in
-      Text("过期副本可以联网重新检查许可。清理后需重新下载音频，待同步的收听记录和书签草稿仍会保留。")
+    .sheet(item: $batch) { mode in
+      DownloadBatchSheet(mode: mode, reader: reader)
+    }
+  }
+
+  private var sorting: some View {
+    @Bindable var settings = reader.settings
+    return Picker("下载排序", selection: $settings.downloadSort) {
+      ForEach(DownloadSort.allCases, id: \.self) { sort in Text(sort.label).tag(sort) }
     }
   }
 
@@ -183,16 +173,6 @@ struct DownloadsScreen: View {
     } catch { problem = ReaderError.message(error) }
   }
 
-  private func checkAll(only ids: Set<ReaderID>? = nil) async {
-    guard !refreshing else { return }
-    refreshing = true
-    defer { refreshing = false }
-    problem = nil
-    for copy in downloads.ordered where copy.status != .incomplete && ids?.contains(copy.id) != false {
-      guard !Task.isCancelled else { return }
-      do { try await downloads.renew(copy.id, reserve: false) } catch { problem = ReaderError.message(error) }
-    }
-  }
 }
 
 private struct DownloadRow: View {
@@ -292,14 +272,6 @@ private struct DownloadRow: View {
   }
 }
 
-private extension Array where Element == OfflineBook {
-  var downloadedBytes: Int64 {
-    reduce(0) { sum, copy in
-      sum <= Int64.max - copy.downloaded ? sum + copy.downloaded : Int64.max
-    }
-  }
-}
-
-private func bytes(_ count: Int64) -> String {
+func bytes(_ count: Int64) -> String {
   ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
 }

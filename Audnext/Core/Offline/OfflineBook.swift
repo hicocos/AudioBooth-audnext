@@ -12,6 +12,8 @@ struct OfflineBook: Identifiable, Codable, Sendable {
   var completionRevision: Int64?
   var sync: PlaybackLease?
   var skip: SkipSettings?
+  var addedAt: Date?
+  var added: Date { addedAt ?? checkedAt }
   var id: ReaderID { manifest.mediaVersionId }
   var file: String { id.description + Self.suffix }
   var coverFile: String { id.description + ".thumbnail.json" }
@@ -23,6 +25,10 @@ struct OfflineBook: Identifiable, Codable, Sendable {
       && expires > Date() && checkedAt.timeIntervalSinceNow < 300
   }
   var fraction: Double { ListeningTime.fraction(downloaded, of: total) }
+
+  func needsCheck(now: Date = Date()) -> Bool {
+    status == .ready && (!valid || expires.timeIntervalSince(now) <= 3 * 86_400)
+  }
 
   func authorize() throws {
     switch status {
