@@ -28,8 +28,16 @@ struct AppVersion: Hashable, Comparable, Sendable, CustomStringConvertible {
   }
 }
 
+enum UpdateSource: String, Sendable {
+  case github = "GitHub"
+  case documentation = "文档站"
+}
+
 struct PublishedUpdate: Sendable, Identifiable {
   static let repo = "hicocos/AudioBooth-audnext"
+  static let mirrorFeed = "https://docs.audnext.com/downloads/ios/latest.json"
+  static let maximumPackageSize: Int64 = 32 * 1024 * 1024
+  let source: UpdateSource
   let version: AppVersion
   let notes: String
   let size: Int64
@@ -37,6 +45,13 @@ struct PublishedUpdate: Sendable, Identifiable {
   let page: URL
   let ipa: URL
   var id: String { version.description }
+  var filename: String { "Audnext-\(version)-unsigned.ipa" }
+  var mirror: URL? { URL(string: "https://docs.audnext.com/downloads/ios/\(version)/\(filename)") }
+  var canVerify: Bool { checksum != nil && size <= Self.maximumPackageSize }
+
+  private static func validDigest(_ digest: String) -> Bool {
+    digest.utf8.count == 64 && digest.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+  }
 
   init(_ data: Data) throws {
     struct Release: Decodable {
@@ -70,15 +85,14 @@ struct PublishedUpdate: Sendable, Identifiable {
       throw ReaderError.explanation("新版本尚未提供完整的 iPhone 安装包。")
     }
     if let digest = asset.digest {
-      guard digest.hasPrefix("sha256:"), digest.utf8.count == 71,
-        digest.utf8.dropFirst(7).allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
-      else {
+      guard digest.hasPrefix("sha256:"), Self.validDigest(String(digest.dropFirst(7))) else {
         throw ReaderError.invalidResponse
       }
       checksum = String(digest.dropFirst(7))
     } else {
       checksum = nil
     }
+    source = .github
     self.version = version
     self.page = page
     self.ipa = ipa
@@ -86,8 +100,40 @@ struct PublishedUpdate: Sendable, Identifiable {
     notes = ReleaseChanges.highlights(String((release.body ?? "").prefix(12_000)))
   }
 
-  // Keep one cookie-free session for the public release endpoint. It shares
-  // neither site credentials nor the lifetime of a signed-in reader.
+  /// The optional feed is published alongside the static documentation.
+  /// Never follow a URL supplied by its body. Both hosts and paths are
+  /// derived locally from a canonical three-part release version.
+  init(documentation data: Data) throws {
+    struct Feed: Decodable {
+      let format: Int
+      let platform: String
+      let repository: String
+      let version: String
+      let filename: String
+      let bytes: Int64
+      let sha256: String
+      let changes: [String]
+    }
+    guard data.count <= 64 * 1024 else { throw ReaderError.invalidResponse }
+    let feed = try Wire.decode(Feed.self, from: data)
+    guard feed.format == 1, feed.platform == "iphoneos", feed.repository == Self.repo,
+      let version = AppVersion(feed.version), feed.filename == "Audnext-\(version)-unsigned.ipa",
+      feed.bytes > 0, Self.validDigest(feed.sha256), (1...24).contains(feed.changes.count),
+      feed.changes.allSatisfy({ !$0.isEmpty && $0.count <= 600 && !$0.contains(where: \.isNewline) }),
+      let page = URL(string: "https://github.com/\(Self.repo)/releases/tag/v\(version)"),
+      let ipa = URL(string: "https://github.com/\(Self.repo)/releases/download/v\(version)/\(feed.filename)")
+    else { throw ReaderError.invalidResponse }
+    source = .documentation
+    self.version = version
+    self.page = page
+    self.ipa = ipa
+    checksum = feed.sha256
+    size = feed.bytes
+    notes = feed.changes.map { "• " + $0 }.joined(separator: "\n\n")
+  }
+
+  // Only manual checks or saving a package may contact the documentation
+  // site. Never attach the user's account, server origin or cookies.
   private static let releases = SiteTransport()
 
   static func latest(via transport: any Transport = releases) async throws -> Self {
@@ -105,6 +151,43 @@ struct PublishedUpdate: Sendable, Identifiable {
     }
     return try Self(response.data)
   }
+  static func documented(via transport: any Transport = releases) async throws -> Self {
+    guard let url = URL(string: mirrorFeed) else { throw ReaderError.invalidResponse }
+    var request = URLRequest(url: url)
+    request.timeoutInterval = 12
+    request.httpShouldHandleCookies = false
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+    request.setValue("Audnext-iOS", forHTTPHeaderField: "User-Agent")
+    let response = try await transport.send(request)
+    try Task.checkCancellation()
+    guard response.status == 200, response.mimeType == "application/json" else { throw ReaderError.invalidResponse }
+    return try Self(documentation: response.data)
+  }
+
+  /// Download only after an explicit tap. Export is offered only for the
+  /// exact byte count and SHA-256 announced by the chosen release source.
+  func verifiedPackage(via transport: any Transport = releases) async throws -> Data {
+    try Task.checkCancellation()
+    guard canVerify, let checksum, let mirror else { throw ReaderError.invalidResponse }
+    var request = URLRequest(url: mirror)
+    request.timeoutInterval = 35
+    request.httpShouldHandleCookies = false
+    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+    request.setValue("Audnext-iOS", forHTTPHeaderField: "User-Agent")
+    let response = try await transport.send(request)
+    try Task.checkCancellation()
+    guard response.status == 200 else {
+      throw ReaderError.explanation("文档站暂时无法提供此版本，请稍后重试或从 GitHub 下载。")
+    }
+    let bytes = response.data
+    guard bytes.count == size, bytes.starts(with: [0x50, 0x4B, 0x03, 0x04]), Wire.digest(bytes) == checksum else {
+      throw ReaderError.explanation("文件大小或 SHA-256 校验未通过，未保存安装包。请重新下载。")
+    }
+    try Task.checkCancellation()
+    return bytes
+  }
+
 }
 
 @MainActor @Observable
@@ -131,23 +214,33 @@ final class AppUpdates {
   func check(
     manual: Bool = false,
     now: Date = Date(),
-    fetch: @Sendable () async throws -> PublishedUpdate = { try await PublishedUpdate.latest() }
+    source: UpdateSource = .github,
+    fetch: (@Sendable () async throws -> PublishedUpdate)? = nil
   ) async {
-    guard !checking && (manual || automatic), let current = AppVersion(current) else { return }
+    guard !checking && (manual || (automatic && source == .github)), let current = AppVersion(current) else {
+      return
+    }
     if !manual, let last = defaults.object(forKey: "updates.checkedAt") as? Date,
       (0..<(6 * 3600.0)).contains(now.timeIntervalSince(last))
     {
       return
     }
-    defaults.set(now, forKey: "updates.checkedAt")
+    if source == .github { defaults.set(now, forKey: "updates.checkedAt") }
     checking = true
     defer { checking = false }
     status = nil
     do {
-      let result = try await fetch()
+      let result: PublishedUpdate
+      if let fetch {
+        result = try await fetch()
+      } else if source == .github {
+        result = try await PublishedUpdate.latest()
+      } else {
+        result = try await PublishedUpdate.documented()
+      }
       guard !Task.isCancelled, manual || automatic else { return }
       guard result.version > current else {
-        status = "当前已是最新版本。"
+        status = source == .github ? "当前已是最新版本。" : "文档站暂无更高版本。"
         return
       }
       status = "发现新版本 \(result.id)"
@@ -159,7 +252,9 @@ final class AppUpdates {
       }
       offered = result
     } catch {
-      if manual && !Task.isCancelled { status = "无法检查更新，请确认能连接 GitHub 后重试。" }
+      if manual && !Task.isCancelled {
+        status = source == .github ? "无法连接 GitHub，可改用文档站检查。" : "无法读取文档站版本，请稍后重试。"
+      }
     }
   }
 }

@@ -40,6 +40,8 @@ struct ResponseBuffer: Sendable {
         maximum = RecordVolume.maximum
       } else if url.host == "api.github.com", url.path.hasSuffix("/releases/latest") {
         maximum = 2 * 1024 * 1024
+      } else if url.absoluteString == PublishedUpdate.mirrorFeed {
+        maximum = 64 * 1024
       } else {
         maximum = 32 * 1024 * 1024
       }

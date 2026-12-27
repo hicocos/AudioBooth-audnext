@@ -139,6 +139,21 @@ struct SimulatorPreview: View {
     case "security": NavigationStack { AccountSecurityScreen() }
     case "reminders": NavigationStack { TelegramReminderScreen() }
     case "about": NavigationStack { AboutScreen() }
+    case "update":
+      // Pin the known 0.0.3 package only to test layout. No lookup or
+      // download runs for this screenshot, including during CI.
+      if let update = try? PublishedUpdate(
+        documentation: Data(
+          """
+          {"format":1,"repository":"hicocos/AudioBooth-audnext","platform":"iphoneos","version":"0.0.3",
+           "filename":"Audnext-0.0.3-unsigned.ipa","bytes":6447140,
+           "sha256":"845d8c1a9f936b02e96dbae63579e44e5327c4a796350cd019546ed9e6c53297",
+           "changes":["单书倍速与睡前回听。","支持字幕校时、批量选集和离线书架。"]}
+          """.utf8
+        )
+      ) {
+        UpdateScreen(update: update)
+      }
     case "membership": NavigationStack { MembershipScreen() }
     case "connection": NavigationStack { ConnectionCheckScreen(item: reader.library.home?.recentlyAdded.first?.id) }
     case "marks": NavigationStack { BookmarkIndexScreen() }
