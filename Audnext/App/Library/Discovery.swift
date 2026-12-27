@@ -4,6 +4,8 @@ struct SearchScreen: View {
   @Environment(ReaderContext.self) private var reader
   @State private var text = ""
   @State private var query = ""
+  @State private var localText = ""
+  @State private var localQuery = ""
   @State private var scope: Scope = .books
   @State private var filter = CatalogFilter()
   @State private var searching = false
@@ -15,6 +17,11 @@ struct SearchScreen: View {
     case local = "本机"
   }
 
+  private struct Input: Equatable {
+    let local: Bool
+    let text: String
+  }
+  private var localOnly: Bool { !reader.online || scope == .local }
   private var library: ReaderID? { reader.online ? reader.library.selectedLibrary : nil }
   private var localAvailable: Bool {
     reader.downloads.allowed
@@ -22,7 +29,9 @@ struct SearchScreen: View {
   }
 
   var body: some View {
-    let local = localAvailable
+    let local = localAvailable || scope == .local
+    let input = Input(local: localOnly, text: localOnly ? localText : text)
+    let term = localOnly ? localQuery : query
     VStack(spacing: 10) {
       if reader.online {
         Picker("搜索范围", selection: $scope) {
@@ -34,15 +43,15 @@ struct SearchScreen: View {
         Label("当前离线 · 仅查找许可有效的本机书目", systemImage: "wifi.slash")
           .font(.footnote).foregroundStyle(Color.muted).padding(.horizontal, 18)
       }
-      if searching && text.isEmpty && reader.settings.rememberSearches {
+      if searching && input.text.isEmpty && reader.settings.rememberSearches {
         recent
       }
-      if let link = BookLink(query) {
+      if let link = BookLink(term) {
         shared(link)
-      } else if query.contains("://") {
+      } else if term.contains("://") {
         StatusLine("无法识别这个链接。请粘贴完整的 Audnext 书籍分享链接。").padding(20)
       } else if !reader.online || scope == .local {
-        LocalBookResults(library: library, query: query)
+        LocalBookResults(library: library, query: localQuery)
       } else if scope == .authors || scope == .narrators {
         EntityResults(kind: scope == .authors ? .authors : .narrators, library: library, query: query)
       } else {
@@ -53,15 +62,17 @@ struct SearchScreen: View {
     .readerPage("找书")
     .toolbar { if reader.online { ToolbarItem(placement: .topBarTrailing) { LibraryPicker() } } }
     .searchable(
-      text: $text,
+      text: localOnly ? $localText : $text,
       isPresented: $searching,
       placement: .navigationBarDrawer(displayMode: .always),
       prompt: "搜索书名、作者或演播者"
     )
     .autocorrectionDisabled()
-    .onSubmit(of: .search) { commit(text) }
+    .onSubmit(of: .search) { commit(input.text) }
     .onChange(of: library, initial: true) { _, library in filter.library = library }
-    .onChange(of: local) { _, value in if !value && scope == .local { scope = .books } }
+    .onChange(of: reader.online, initial: true) {
+      if !reader.online { scope = .local }
+    }
     .onChange(of: reader.rules.recentItemSort, initial: true) {
       if query.isEmpty {
         filter.sort = browseSort
@@ -69,25 +80,25 @@ struct SearchScreen: View {
         filter.sort = .relevance
       }
     }
-    .task(id: text) {
-      let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard query != term else { return }
+    .task(id: input) {
+      let term = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard (input.local ? localQuery : query) != term else { return }
       if !term.isEmpty {
         do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
       }
-      guard !Task.isCancelled else { return }
-      apply(term)
+      guard !Task.isCancelled, input.local == localOnly else { return }
+      if input.local { localQuery = term } else { apply(term) }
     }
   }
 
   @ViewBuilder private var recent: some View {
-    let history = reader.settings.recentSearches(in: library)
+    let history = reader.settings.recentSearches(in: library, local: localOnly)
     if !history.isEmpty {
       VStack(spacing: 0) {
         HStack {
           Text("最近搜索").font(.subheadline.bold()).foregroundStyle(Color.ink)
           Spacer()
-          Button("清空") { reader.settings.removeSearch(in: library) }
+          Button("清空") { reader.settings.removeSearch(in: library, local: localOnly) }
             .font(.subheadline).frame(minHeight: 40)
         }
         ScrollView(.horizontal) {
@@ -98,7 +109,7 @@ struct SearchScreen: View {
                 .frame(minHeight: 40).background(Color.foam, in: Capsule())
                 .contextMenu {
                   Button("删除记录", systemImage: "trash", role: .destructive) {
-                    reader.settings.removeSearch(word, in: library)
+                    reader.settings.removeSearch(word, in: library, local: localOnly)
                   }
                 }
             }
@@ -125,9 +136,14 @@ struct SearchScreen: View {
 
   private func commit(_ value: String) {
     let term = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    text = term
-    apply(term)
-    reader.settings.remember(LibrarySearch(term, in: library))
+    if localOnly {
+      localText = term
+      localQuery = term
+    } else {
+      text = term
+      apply(term)
+    }
+    reader.settings.remember(LibrarySearch(term, in: library, local: localOnly))
   }
 
   private func apply(_ term: String) {
@@ -170,7 +186,7 @@ private struct LocalBookResults: View {
             duration: book.durationMs,
             playable: reader.rules.webPlayback,
             version: copy.id,
-            search: LibrarySearch(query, in: library)
+            search: LibrarySearch(query, in: library, local: true)
           )
         }
       }.padding(.horizontal, 18).padding(.bottom, 20)

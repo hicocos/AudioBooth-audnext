@@ -170,35 +170,41 @@ extension ReaderAPI {
 struct LibrarySearch: Hashable, Sendable {
   let library: ReaderID?
   let text: String
+  let local: Bool
 
-  init?(_ term: String, in library: ReaderID?) {
+  init?(_ term: String, in library: ReaderID?, local: Bool = false) {
     let value = term.trimmingCharacters(in: .whitespacesAndNewlines)
     guard (1...128).contains(value.count), !value.contains("://"), !value.contains("/app/"),
       !value.lowercased().hasPrefix("www."),
       !value.contains(where: { $0.isNewline || $0.isASCII && $0.asciiValue == 0 })
     else { return nil }
     self.library = library
+    self.local = local
     text = value
   }
 }
 
 extension ReaderSettings {
-  func recentSearches(in library: ReaderID?) -> [String] {
-    searches[library?.description ?? "*"] ?? []
+  private func searchScope(_ library: ReaderID?, local: Bool) -> String {
+    (local ? "local-" : "") + (library?.description ?? "*")
+  }
+
+  func recentSearches(in library: ReaderID?, local: Bool = false) -> [String] {
+    searches[searchScope(library, local: local)] ?? []
   }
 
   func remember(_ search: LibrarySearch?) {
     guard let search, rememberSearches else { return }
-    let key = search.library?.description ?? "*"
-    let remaining = recentSearches(in: search.library).filter {
+    let key = searchScope(search.library, local: search.local)
+    let remaining = recentSearches(in: search.library, local: search.local).filter {
       $0.localizedCaseInsensitiveCompare(search.text) != .orderedSame
     }
     let updated = [search.text] + remaining.prefix(11)
     if searches[key] != updated { searches[key] = updated }
   }
 
-  func removeSearch(_ term: String? = nil, in library: ReaderID?) {
-    let key = library?.description ?? "*"
+  func removeSearch(_ term: String? = nil, in library: ReaderID?, local: Bool = false) {
+    let key = searchScope(library, local: local)
     if let term { searches[key]?.removeAll { $0 == term } } else { searches[key] = nil }
   }
 }

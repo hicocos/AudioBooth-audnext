@@ -4,40 +4,51 @@ struct ReadingHistoryScreen: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.readerMotion) private var motion
   @State private var selection: Tab = .completed
-  @State private var text = ""
-  @State private var term = ""
+  @State private var drafts: [Tab: String] = [:]
+  @State private var terms: [Tab: String] = [:]
   private enum Tab: String, CaseIterable {
     case completed = "已听完"
     case active = "在听"
     case local = "本机记录"
   }
+  private struct Search: Equatable {
+    let tab: Tab
+    let text: String
+  }
 
   var body: some View {
+    let tab = reader.online ? selection : .local
+    let search = Search(tab: tab, text: drafts[tab, default: ""])
     VStack(spacing: 8) {
       if reader.online {
         Picker("记录来源", selection: $selection) {
           ForEach(Tab.allCases, id: \.self) { tab in Text(tab.rawValue).tag(tab) }
         }.pickerStyle(.segmented).padding(.horizontal, 18).padding(.top, 8)
         TabView(selection: $selection) {
-          ServerHistory(state: .completed, term: term).tag(Tab.completed)
-          ServerHistory(state: .inProgress, term: term).tag(Tab.active)
-          DeviceHistory(term: term).tag(Tab.local)
+          ServerHistory(state: .completed, term: terms[.completed, default: ""]).tag(Tab.completed)
+          ServerHistory(state: .inProgress, term: terms[.active, default: ""]).tag(Tab.active)
+          DeviceHistory(term: terms[.local, default: ""]).tag(Tab.local)
         }.tabViewStyle(.page(indexDisplayMode: .never))
           .animation(motion ? .easeOut(duration: 0.2) : nil, value: selection)
       } else {
         Label("当前离线 · 只显示这台 iPhone 的记录", systemImage: "wifi.slash")
           .font(.footnote).foregroundStyle(Color.muted).padding(.top, 10)
-        DeviceHistory(term: term)
+        DeviceHistory(term: terms[.local, default: ""])
       }
     }
     .readerPage("收听历史")
-    .searchable(text: $text, prompt: selection == .local || !reader.online ? "搜索本机书名或章节" : "搜索书名、作者或演播者")
+    .searchable(
+      text: Binding(get: { drafts[tab, default: ""] }, set: { drafts[tab] = $0 }),
+      prompt: tab == .local ? "搜索本机书名或章节" : "搜索书名、作者或演播者"
+    )
     .toolbar { NavigationLink("足迹日历", value: ReaderRoute.localHistory) }
-    .task(id: text) {
-      if !text.isEmpty {
+    .task(id: search) {
+      if !search.text.isEmpty {
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
       }
-      if !Task.isCancelled { term = text.trimmingCharacters(in: .whitespacesAndNewlines) }
+      // A page-style TabView may keep its neighbors alive. Local-only
+      // queries must never be sent by an off-screen server history page.
+      if !Task.isCancelled { terms[search.tab] = search.text.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
     .onChange(of: reader.online, initial: true) { if !reader.online { selection = .local } }
   }

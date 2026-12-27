@@ -352,13 +352,23 @@ private func samples(_ count: Int) -> [BookSummary] {
   }
   settings.remember(LibrarySearch("  Story  ", in: nil))
   settings.remember(LibrarySearch("story", in: nil))
+  settings.remember(LibrarySearch("词条 20", in: library, local: true))
+  settings.remember(LibrarySearch("仅本机", in: library, local: true))
+  settings.remember(LibrarySearch("离线", in: nil, local: true))
   let reopened = ReaderSettings(scope: "profile", store: storage)
   #expect(reopened.recentSearches(in: nil) == ["story"])
+  #expect(reopened.recentSearches(in: nil, local: true) == ["离线"])
+  #expect(reopened.recentSearches(in: library) == saved)
   #expect(ReaderSettings(scope: "second", store: storage).recentSearches(in: library).isEmpty)
   reopened.removeSearch("词条 20", in: library)
+  #expect(reopened.recentSearches(in: library, local: true) == ["仅本机", "词条 20"])
+  reopened.removeSearch(in: library, local: true)
+  #expect(reopened.recentSearches(in: library, local: true).isEmpty)
   #expect(reopened.recentSearches(in: library).first == "词条 19")
   reopened.rememberSearches = false
   reopened.remember(LibrarySearch("关闭后", in: nil))
+  reopened.remember(LibrarySearch("关闭后", in: nil, local: true))
   let cold = ReaderSettings(scope: "profile", store: storage)
   #expect(cold.recentSearches(in: library).isEmpty && cold.recentSearches(in: nil).isEmpty)
+  #expect(cold.recentSearches(in: nil, local: true).isEmpty)
 }
