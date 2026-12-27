@@ -1,0 +1,44 @@
+#!/bin/bash
+# Build a separate simulator target configuration using only an in-memory
+# example library. Never use this output for packaging.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+work="$(mktemp -d "${TMPDIR:-/tmp}/audnext-sim.XXXXXXXX")"
+out="$PWD/Audnext/build/screens"
+mkdir -p "$out"
+xcrun simctl list devices available -j > "$work/devices.json"
+device="$(python3 - "$work/devices.json" <<'PY'
+import json,sys
+devices = json.load(open(sys.argv[1]))["devices"]
+phones = [d for name,group in devices.items() if ".iOS-" in name for d in group if d["name"].startswith("iPhone") and d["isAvailable"]]
+for name in ("iPhone 17", "iPhone 16", "iPhone 16 Pro", "iPhone 15"):
+    preferred = [p for p in phones if p["name"] == name]
+    if preferred:
+        phones = preferred
+        break
+if not phones: raise SystemExit("iOS simulator runtime unavailable")
+print(phones[-1]["udid"])
+PY
+)"
+booted=false
+if xcrun simctl boot "$device"; then booted=true; fi
+cleanup() {
+  if [[ "$booted" = true ]]; then xcrun simctl shutdown "$device" || true; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+xcodebuild -quiet -workspace Audnext.xcworkspace -scheme Audnext \
+  -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \
+  -derivedDataPath "$work/DerivedData" CODE_SIGNING_ALLOWED=NO \
+  PRODUCT_BUNDLE_IDENTIFIER=com.audnext.preview \
+  SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG AUDNEXT_SCREENSHOTS" build
+app="$work/DerivedData/Build/Products/Debug-iphonesimulator/Audnext.app"
+xcrun simctl bootstatus "$device" -b
+xcrun simctl install "$device" "$app"
+for screen in login home discover search book player night effects profile; do
+  SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$device" com.audnext.preview \
+    -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+  sleep 4
+  xcrun simctl io "$device" screenshot "$out/$screen.png"
+  xcrun simctl terminate "$device" com.audnext.preview
+done

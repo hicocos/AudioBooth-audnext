@@ -58,6 +58,8 @@ final class ReaderPlayer {
   @ObservationIgnored var slice: (any AudioWindow)?
   @ObservationIgnored var access: MediaAccess?
   @ObservationIgnored var staged: StagedTrack?
+  @ObservationIgnored var prefetch: Task<Void, Never>?
+  @ObservationIgnored var advancedTarget = false
   @ObservationIgnored var triedStaging = false
   @ObservationIgnored var meter: ListeningMeter?
   @ObservationIgnored var recoveryCount = 0
@@ -280,6 +282,9 @@ final class ReaderPlayer {
 
   func clearOutput() {
     processing = .inactive
+    prefetch?.cancel()
+    prefetch = nil
+    advancedTarget = false
     outputId = nil
     stallTask?.cancel()
     authorizationTimer?.cancel()

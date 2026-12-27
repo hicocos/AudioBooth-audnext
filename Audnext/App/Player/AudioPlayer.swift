@@ -117,6 +117,22 @@ final class AudioPlayer: AudioOutput {
     return true
   }
 
+  func fullyBuffered(through endMs: Int64) -> Bool {
+    guard endMs > 0, let item = player.currentItem, item.status == .readyToPlay,
+      !item.isPlaybackBufferEmpty, item.isPlaybackLikelyToKeepUp, !preparing,
+      item.duration.isNumeric, let clock = mediaMs
+    else { return false }
+    let duration = item.duration.seconds
+    let expected = Double(endMs) / 1000
+    guard duration.isFinite && duration > 0, abs(duration - expected) < 0.45 else { return false }
+    // Independent ranges may have holes. The range containing our current
+    // position must also reach the end of a finite, finalized item.
+    return item.loadedTimeRanges.contains { sample in
+      let range = sample.timeRangeValue
+      return range.start.seconds <= Double(clock) / 1000 && range.end.seconds >= duration
+    }
+  }
+
   func stage(_ source: AudioSource, id: ReaderID) -> Bool {
     guard upcoming == nil, let current = player.currentItem, let asset = try? asset(source) else { return false }
     let item = AVPlayerItem(asset: asset)
@@ -138,6 +154,7 @@ final class AudioPlayer: AudioOutput {
     currentId = id
     effects?.cancel()
     effects = nextEffects
+    localFile = (item.asset as? AVURLAsset)?.url.isFileURL == true
     nextEffects = nil
     boosted = false
     reported = nil

@@ -17,6 +17,7 @@ final class ReaderContext {
   let settings: ReaderSettings
   let downloads: Downloads
   let skips: SkipStore
+  let captions: CaptionLibrary
   let journal: ListeningJournal
   let bookmarks: BookmarkOutbox
   var tab: ReaderTab = .home
@@ -58,6 +59,7 @@ final class ReaderContext {
     downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
     lists = ReadingLists(api: api, files: files, downloads: downloads)
     skips = try SkipStore(api: api, files: files)
+    captions = CaptionLibrary(files: files)
     journal = ListeningJournal(files: files)
     bookmarks = try BookmarkOutbox(api: api, files: files, downloads: downloads)
     covers = CoverStore(api: api, downloads: downloads, disk: library.cache)

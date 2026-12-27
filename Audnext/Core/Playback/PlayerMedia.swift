@@ -75,9 +75,12 @@ extension ReaderPlayer {
     settle()
     let ms = positionMs
     if ms >= slice.endMs { finishSlice(); return }
+    let changed = advancedTarget
     clearOutput()
     state = .buffering
-    replace { player in try await player.load(slice, at: ms, replacing: access) }
+    replace { player in
+      if changed { try await player.select(at: ms) } else { try await player.load(slice, at: ms, replacing: access) }
+    }
   }
 
   func scheduleRenewal(_ lease: PlaybackLease) {
@@ -174,7 +177,7 @@ extension ReaderPlayer {
     recoveryCount += 1
     stableAfter = positionMs + 5000
     if case .credentials = failure, access != nil { reloadCredentials(); return }
-    if case .decoding = failure, lease.trackSelection == true {
+    if case .decoding = failure, lease.trackSelection == true, preference != .direct {
       forcedTrack = timeline.track(at: positionMs).id
     }
     let ms = min(positionMs, range.upperBound - 1)
@@ -236,6 +239,7 @@ extension ReaderPlayer {
     guard start < range.upperBound else { advanceQueue(); return }
     if start == positionMs, advanceIfStaged(at: start) { return }
     if start != positionMs, repositionFile(at: start) { return }
+    let targetMayHaveChanged = advancedTarget
     clearOutput()
     if positionMs != start {
       positionMs = start
@@ -246,10 +250,12 @@ extension ReaderPlayer {
     replace { player in
       // A complete direct response already authorizes subsequent tracks.
       // Mixed formats and bounded HLS windows need a fresh selection.
-      if let target = player.playback, target.mode == .direct, let next = try target.slice(at: start) {
+      if !targetMayHaveChanged, let target = player.playback, target.mode == .direct,
+        let next = try target.slice(at: start)
+      {
         try await player.load(next, at: start)
       } else {
-        try await player.select(at: start, transition: true)
+        try await player.select(at: start, transition: !targetMayHaveChanged)
       }
     }
   }
@@ -257,51 +263,127 @@ extension ReaderPlayer {
 
 struct StagedTrack {
   let id: ReaderID
-  let slice: MediaSlice
-  let access: MediaAccess
+  let slice: any AudioWindow
+  let access: MediaAccess?
+  let playback: Playback?
 }
 
 extension ReaderPlayer {
-  /// Only an already authorized direct track may be read ahead. Choosing a
-  /// new target could invalidate the HLS segments that are still playing.
+  private func canStage(_ next: Int64) -> Bool {
+    guard let timeline, state == .playing, wantsPlayback, next < timeline.durationMs,
+      next > positionMs, next == slice?.endMs,
+      next < range.upperBound || nextEpisode?.offsetMs == next
+    else { return false }
+    if case .chapter(let end) = sleep, end <= next { return false }
+    if case .episodes(1) = sleep, next >= range.upperBound { return false }
+    if let skip, skip.introSeconds > 0 || skip.outroSeconds > 0,
+      timeline.chapterIndex(at: next - 1) != timeline.chapterIndex(at: next)
+    {
+      return false
+    }
+    return true
+  }
+
+  /// Existing direct resources do not change authorization. A new target can
+  /// revoke old HLS segments, so require a complete buffer and use the old
+  /// target ID as a server-side precondition before selecting another one.
   func prepareUpcoming() {
-    guard !triedStaging, staged == nil, let slice, let access, let playback,
-      playback.mode == .direct, state == .playing, networkAvailable,
-      slice.endMs - positionMs <= Int64(15_000 * speed), access.expiresAt.timeIntervalSinceNow > 45,
-      slice.endMs < range.upperBound || nextEpisode?.offsetMs == slice.endMs
+    guard !triedStaging, staged == nil, let slice, let timeline, let bound = outputId,
+      canStage(slice.endMs), slice.endMs - positionMs <= Int64(12_000 * speed)
     else { return }
-    triedStaging = true
-    if case .chapter(let end) = sleep, end <= slice.endMs { return }
-    if case .episodes(1) = sleep, slice.endMs >= range.upperBound { return }
     let next = slice.endMs
-    guard let resource = try? playback.slice(at: next), resource.originMs == next,
-      resource.resource.url.hasPrefix(access.path),
-      let url = try? api.identity.origin.url(path: resource.resource.url)
+    if let offline, let downloads {
+      let track = timeline.track(at: next)
+      guard track.offsetMs == next else { return }
+      triedStaging = true
+      prefetch = Task { [weak self] in
+        guard let url = try? await downloads.file(offline.version, track: track), !Task.isCancelled,
+          let self, outputId == bound, canStage(next), self.offline?.version == offline.version
+        else { return }
+        let id = ReaderID()
+        if output.stage(.file(url), id: id) {
+          staged = StagedTrack(id: id, slice: track, access: nil, playback: nil)
+        }
+      }
+      return
+    }
+    guard networkAvailable, let access, access.expiresAt.timeIntervalSinceNow > 45,
+      let playback, let lease = activeLease, lease.activeUntil.timeIntervalSinceNow > 20
     else { return }
-    let permission = MediaAccess(
-      url: url,
-      cookieValue: access.cookieValue,
-      expiresAt: access.expiresAt,
-      path: access.path,
-      local: access.local
-    )
+    if playback.mode == .direct, let resource = try? playback.slice(at: next),
+      resource.originMs == next, resource.resource.url.hasPrefix(access.path),
+      let url = try? api.identity.origin.url(path: resource.resource.url)
+    {
+      triedStaging = true
+      let permission = MediaAccess(
+        url: url,
+        cookieValue: access.cookieValue,
+        expiresAt: access.expiresAt,
+        path: access.path,
+        local: access.local
+      )
+      stage(resource, permission: permission, description: playback)
+      return
+    }
+    guard lease.trackSelection == true, output.fullyBuffered(through: slice.endMs - slice.originMs) else { return }
+    triedStaging = true
+    let point = timeline.position(at: next)
+    let transcode = point.trackId == forcedTrack
+    // Even when a response is lost the server may have moved its target.
+    // A later foreground request must not assume the old ID is still current.
+    advancedTarget = true
+    prefetch = Task { [weak self, api] in
+      do {
+        try Task.checkCancellation()
+        let selected = try await api.target(for: lease, at: point, ifCurrent: playback.targetId, forceHLS: transcode)
+        try Task.checkCancellation()
+        let ready = try await api.ready(selected)
+        guard !Task.isCancelled, ready.timeline == timeline, ready.session.matches(lease),
+          let resource = try ready.slice(at: next), resource.originMs == next
+        else { return }
+        let permission = try await api.mediaAccess(resource)
+        guard let self, !Task.isCancelled, networkAvailable, outputId == bound, canStage(next),
+          activeLease?.sessionId == lease.sessionId, self.playback?.targetId == playback.targetId
+        else { return }
+        stage(resource, permission: permission, description: ready)
+      } catch {
+        // A stale precondition or speculative fetch must not interrupt the
+        // current audio. Transition performs a normal selection if necessary.
+      }
+    }
+  }
+
+  private func stage(_ resource: MediaSlice, permission: MediaAccess, description: Playback) {
     let id = ReaderID()
     if output.stage(.stream(permission), id: id) {
-      staged = StagedTrack(id: id, slice: resource, access: permission)
+      staged = StagedTrack(id: id, slice: resource, access: permission, playback: description)
     }
   }
 
   private func advanceIfStaged(at ms: Int64) -> Bool {
-    guard let staged, staged.slice.originMs == ms, staged.access.expiresAt.timeIntervalSinceNow > 10,
-      output.advance(to: staged.id)
-    else { return false }
+    guard let staged, staged.slice.originMs == ms else { return false }
+    if let access = staged.access {
+      guard access.expiresAt.timeIntervalSinceNow > 10, access.local?.valid != false,
+        let lease = activeLease, lease.activeUntil > Date(), staged.playback?.session.matches(lease) == true
+      else { return false }
+    } else {
+      guard let offline, let downloads, downloads.allowed, downloads.books[offline.version]?.valid == true else {
+        return false
+      }
+    }
+    guard output.advance(to: staged.id) else { return false }
     self.staged = nil
+    prefetch = nil
+    advancedTarget = false
     triedStaging = false
     outputId = staged.id
     access = staged.access
     slice = staged.slice
+    playback = staged.playback
+    mode = staged.playback?.mode
+    if timeline?.track(at: ms).id != forcedTrack { forcedTrack = nil }
     state = wantsPlayback ? .buffering : .paused
-    scheduleAuthorization(staged.access, id: staged.id)
+    if let access = staged.access { scheduleAuthorization(access, id: staged.id) }
     if wantsPlayback {
       do { try output.play(rate: speed); watchStall() } catch { fail(error); return true }
     }

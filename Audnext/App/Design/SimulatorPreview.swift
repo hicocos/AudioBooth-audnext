@@ -1,0 +1,225 @@
+#if AUDNEXT_SCREENSHOTS && DEBUG && targetEnvironment(simulator)
+import SwiftUI
+
+/// Isolated sample library used for local and CI layout checks. This file has
+/// no code in device builds. The sample transport never contacts a server.
+@MainActor
+struct SimulatorPreview: View {
+  let mode: String
+  @Environment(AppModel.self) private var model
+  @State private var reader: ReaderContext?
+  @State private var error: String?
+
+  var body: some View {
+    Group {
+      if mode == "login" {
+        SignInScreen()
+      } else if let reader {
+        Group {
+          if mode == "effects" {
+            EffectsPanel()
+          } else if mode == "search" {
+            NavigationStack { SearchScreen() }
+          } else if mode == "book", let id = reader.library.home?.recentlyAdded.first?.id {
+            NavigationStack { BookScreen(id: id) }
+          } else {
+            ReaderTabs()
+          }
+        }.environment(reader).modifier(ReaderAppearance(settings: reader.settings))
+      } else {
+        Text(error ?? "正在读取示例书库…")
+      }
+    }
+    .task {
+      guard reader == nil, mode != "login" else { return }
+      do {
+        let fixture = try PreviewTransport()
+        let site = Site(origin: try Origin("https://reader.example.invalid"), store: PreviewStore(), transport: fixture)
+        let api = ReaderAPI(site: site, tokens: try Credentials(fixture.login, origin: site.origin), remember: false)
+        let rules = try await site.rules()
+        let view = try ReaderContext(api: api, site: site, rules: rules, network: model.network)
+        view.settings.blueAccent = mode == "search" || mode == "night"
+        view.settings.theme = mode == "night" ? "dark" : "light"
+        view.library.account = try await api.account()
+        view.unread = 2
+        await view.library.reloadHome()
+        if mode == "player" || mode == "night" || mode == "effects" {
+          view.tab = .player
+          let detail = try await api.book(fixture.book)
+          view.player.book = detail
+          view.player.timeline = detail.timeline
+          view.player.current = PlayRequest(detail.id, title: detail.title)
+          view.player.positionMs = 1_172_000
+          view.player.state = .paused
+        }
+        if mode == "discover" { view.tab = .discover }
+        if mode == "profile" { view.tab = .profile }
+        reader = view
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+}
+
+private struct PreviewStore: SecureStore {
+  func read(_ key: String) throws -> Data? { nil }
+  func write(_ data: Data?, for key: String) throws {}
+}
+
+private struct PreviewTransport: Transport {
+  let login: Response
+  let book: ReaderID
+  let responses: [String: Data]
+
+  @MainActor
+  init() throws {
+    let device = ReaderID()
+    let user = ReaderID()
+    let fields: [String: Any] = [
+      "user_id": user.description, "device": ["device_id": device.description], "transport": "web",
+      "access_expires_at": "2099-01-01T00:00:00Z", "refresh_expires_at": "2099-01-02T00:00:00Z",
+    ]
+    let cookies =
+      "\(Credentials.accessName)=\(String(repeating:"a",count:43)); Path=/api/v1; Secure; HttpOnly, \(Credentials.refreshName)=\(String(repeating:"b",count:43)); Path=/api/v1/auth/refresh; Secure; HttpOnly"
+    login = Response(200, data: try JSONSerialization.data(withJSONObject: fields), cookies: cookies)
+    let titles = ["海风来信", "时间的山谷", "月光航线", "岛屿漫游", "风停之前", "雾中灯塔", "远山来客", "沉睡的港口", "一路向南", "第七封信", "秋日札记", "星野手帖"]
+    let authors = ["林野", "星河", "顾远", "夏至", "许白", "南舟"]
+    var cards = [BookSummary]()
+    var index = [String: Data]()
+    let track = ReaderID()
+    for (n, title) in titles.enumerated() {
+      let version = ReaderID()
+      let cover = Cover(path: "/api/v1/media/\(version)/covers/\(ReaderID())")
+      let card = BookSummary.Card(
+        authors: [authors[n % authors.count]],
+        narrators: ["江潮"],
+        hasAudio: true,
+        favorite: n == 0,
+        completed: false,
+        progressMs: n == 0 ? 1_172_000 : nil,
+        seriesVolume: nil
+      )
+      let summary = BookSummary(
+        itemId: ReaderID(),
+        title: title,
+        availability: "available",
+        mediaVersionId: version,
+        durationMs: 5_400_000,
+        cover: cover,
+        card: card,
+        authors: nil
+      )
+      cards.append(summary)
+      let image = Self.art(n, title: title)
+      if let path = cover?.path { for size in [120, 240, 360, 480] { index[path + "/\(size)"] = image } }
+    }
+    let lead = cards[0]
+    book = lead.id
+    let layout = try Timeline(
+      mediaVersionId: lead.mediaVersionId!,
+      durationMs: 5_400_000,
+      tracks: [
+        Track(trackId: track, ordinal: 1, offsetMs: 0, durationMs: 1_800_000, label: "第一集 · 潮汐寄来的信"),
+        Track(trackId: ReaderID(), ordinal: 2, offsetMs: 1_800_000, durationMs: 1_800_000, label: "第二集 · 远方的渡轮"),
+        Track(trackId: ReaderID(), ordinal: 3, offsetMs: 3_600_000, durationMs: 1_800_000, label: "第三集 · 海岸尽头"),
+      ]
+    )
+    let detail = BookDetail(
+      itemId: lead.id,
+      libraryId: nil,
+      bibliography: nil,
+      title: lead.title,
+      availability: "available",
+      mediaVersionId: lead.mediaVersionId,
+      durationMs: lead.durationMs,
+      cover: lead.cover,
+      authors: [NamedEntity(id: ReaderID(), name: "林野", volume: nil)],
+      narrators: [NamedEntity(id: ReaderID(), name: "江潮", volume: nil)],
+      series: [],
+      tags: ["旅行", "散文"],
+      description: "傍晚的渡船即将离港。一封来自旧友的信，把他带回海风吹拂的小镇。\n沿着旧航线，他重新听见了童年的潮声。",
+      favorite: true,
+      permissions: .init(play: true, download: true),
+      timeline: layout
+    )
+    let page = try JSONSerialization.jsonObject(with: Wire.encode(cards))
+    let point = try JSONSerialization.jsonObject(with: Wire.encode(layout.position(at: 1_172_000)))
+    let first: [String: Any] = [
+      "item_id": lead.id.description, "title": lead.title, "position": point, "revision": 1,
+      "preview": ["playable": true, "duration_ms": 5_400_000, "cover_url": lead.cover!.url] as [String: Any],
+    ]
+    func json(_ object: Any) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
+    index["site"] = try json(
+      [
+        "name": "潮汐书房", "announcement": "欢迎回来", "setup_required": false, "maintenance": false,
+        "web_playback": true, "web_download": true, "recent_item_sort": true, "track_favorites": true,
+        "collection_tracks": true, "site_messages": true,
+      ] as [String: Any]
+    )
+    index["me"] = try json(
+      [
+        "username": "听海的人", "administrator": false,
+        "limits": ["device_limit": 5, "playback_limit": 2, "sync_batch": 100],
+      ] as [String: Any]
+    )
+    index["me/notifications/summary"] = try json(["unread": 2])
+    index["me/continue"] = try json(["items": [first]])
+    index["me/library-home"] = try json(
+      [
+        "counts": ["readable_items": 243, "in_progress_items": 7, "completed_items": 26],
+        "recently_added": page, "continue_series": [],
+      ] as [String: Any]
+    )
+    index["items"] = try json(
+      ["items": page, "current_page": 1, "total_pages": 12, "next_cursor": "more"] as [String: Any]
+    )
+    index["items/\(lead.id)"] = try Wire.encode(detail)
+    index["items/\(lead.id)/progress"] = try json(first)
+    index["items/\(lead.id)/completion"] = try json(
+      ["item_id": lead.id.description, "revision": 1, "completed": false] as [String: Any]
+    )
+    responses = index
+  }
+
+  func send(_ request: URLRequest) async throws -> Response {
+    let path = String((request.url?.path ?? "").dropFirst("/api/v1/".count))
+    guard let data = responses[path] else { return Response(404) }
+    return Response(200, data: data)
+  }
+
+  @MainActor
+  private static func art(_ index: Int, title: String) -> Data {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    let frame = CGRect(x: 0, y: 0, width: 480, height: 560)
+    return UIGraphicsImageRenderer(bounds: frame, format: format).jpegData(withCompressionQuality: 0.9) { canvas in
+      let hue = [0.53, 0.09, 0.65, 0.4, 0.01, 0.57][index % 6]
+      UIColor(hue: hue, saturation: 0.56, brightness: 0.67, alpha: 1).setFill()
+      canvas.fill(frame)
+      UIColor(red: 1, green: 0.88, blue: 0.64, alpha: 1).setFill()
+      canvas.cgContext.fillEllipse(in: CGRect(x: 306, y: 76, width: 112, height: 112))
+      for i in 0..<4 {
+        let layer = UIBezierPath()
+        let y = CGFloat(238 + i * 66)
+        layer.move(to: CGPoint(x: 0, y: 560))
+        for j in 0...10 {
+          let wave = CGFloat(sin(Double(j) * .pi / 5 + Double(i) + Double(index)))
+          layer.addLine(to: CGPoint(x: CGFloat(j * 48), y: y + wave * 56))
+        }
+        layer.addLine(to: CGPoint(x: 480, y: 560))
+        layer.close()
+        UIColor(hue: hue, saturation: 0.55, brightness: 0.48 - 0.06 * Double(i), alpha: 0.9).setFill()
+        layer.fill()
+      }
+      let name: [NSAttributedString.Key: Any] = [
+        .font: UIFont.systemFont(ofSize: 58, weight: .semibold), .foregroundColor: UIColor.white,
+      ]
+      (title as NSString).draw(at: CGPoint(x: 44, y: 400), withAttributes: name)
+      let number: [NSAttributedString.Key: Any] = [
+        .font: UIFont.monospacedDigitSystemFont(ofSize: 24, weight: .light), .foregroundColor: UIColor.white,
+      ]
+      ("AUDNEXT   /   0\(index+1)" as NSString).draw(at: CGPoint(x: 44, y: 60), withAttributes: number)
+    }
+  }
+}
+#endif

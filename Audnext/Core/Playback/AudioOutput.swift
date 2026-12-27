@@ -53,6 +53,7 @@ protocol AudioOutput: AnyObject {
   var event: ((ReaderID, AudioEvent) -> Void)? { get set }
   var control: ((SystemControl) -> Void)? { get set }
   var mediaMs: Int64? { get }
+  func fullyBuffered(through endMs: Int64) -> Bool
 
   func mixWithOthers(_ enabled: Bool)
   func setEffects(_ preset: SoundPreset, fast: Bool)
@@ -68,6 +69,7 @@ protocol AudioOutput: AnyObject {
 }
 
 extension AudioOutput {
+  func fullyBuffered(through endMs: Int64) -> Bool { false }
   func mixWithOthers(_ enabled: Bool) {}
   func setEffects(_ preset: SoundPreset, fast: Bool) {}
   func seekInFile(to ms: Int64, id: ReaderID) -> Bool { false }

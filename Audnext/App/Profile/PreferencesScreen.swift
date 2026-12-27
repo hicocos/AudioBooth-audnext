@@ -4,6 +4,7 @@ struct PreferencesScreen: View {
   @Environment(ReaderContext.self) private var reader
   @State private var speedPanel = false
   @State private var effects = false
+  @State private var clearingCaptions = false
   @State private var confirmMix = false
 
   var body: some View {
@@ -83,6 +84,7 @@ struct PreferencesScreen: View {
         Text("下次起播生效。自动选择会优先播放原音，必要时由站点重封装或转码。仅直放要求整本书的音轨都与设备兼容。")
       }
       Section {
+        Button("清除本机字幕副本", role: .destructive) { clearingCaptions = true }
         Button("清除封面和首页缓存") {
           Task {
             await reader.covers.clearAll()
@@ -99,6 +101,15 @@ struct PreferencesScreen: View {
       Button("开启混音") { settings.mixAudio = true }
     } message: {
       Text("其他应用开始播放时可能同时听到两种声音。来电仍可能中断播放，耳机断开会暂停。混音时部分系统媒体控件可能不可用。")
+    }
+    .confirmationDialog("清除此账号在本机保存的全部字幕副本？", isPresented: $clearingCaptions, titleVisibility: .visible) {
+      Button("清除字幕", role: .destructive) {
+        Task {
+          do { try await reader.captions.removeAll(); reader.message = "本机字幕副本已清除，原文件保留。" } catch {
+            reader.message = ReaderError.message(error)
+          }
+        }
+      }
     }
     .sheet(isPresented: $effects) { EffectsPanel() }
     .sheet(isPresented: $speedPanel) { SpeedPanel() }

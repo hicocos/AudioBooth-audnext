@@ -120,6 +120,9 @@ struct Playback: Decodable, Sendable {
     if resource.kind == .manifests {
       guard let limit = resource.windowEndMs, resource.resourceId == jobId,
         (0...timeline.durationMs).contains(resource.timeOriginMs),
+        resource.trackId == nil || resource.trackId == track.id,
+        session.trackSelection != true
+          || (position.trackId == track.id && resource.timeOriginMs >= track.offsetMs && limit <= track.endMs),
         limit <= timeline.durationMs, limit > resource.timeOriginMs
       else { throw ReaderError.invalidResponse }
       end = limit

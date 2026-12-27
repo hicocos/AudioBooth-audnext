@@ -11,7 +11,7 @@ struct PlayerScreen: View {
   @State private var capturedTitle: String?
   @State private var feedback: FeedbackTopic?
   private enum Panel: String, Identifiable {
-    case speed, sleep, effects, queue, bookmarks, chapters, skip, addTrack, history, feedback, share, jump
+    case speed, sleep, effects, captions, queue, bookmarks, chapters, skip, addTrack, history, feedback, share, jump
     var id: String { rawValue }
   }
 
@@ -73,6 +73,7 @@ struct PlayerScreen: View {
       case .feedback: FeedbackComposer(topic: feedback)
       case .speed: SpeedPanel()
       case .effects: EffectsPanel()
+      case .captions: CaptionScreen()
       case .sleep: SleepPanel()
       case .queue: PlaybackQueueSheet()
       case .chapters:
@@ -91,7 +92,7 @@ struct PlayerScreen: View {
     }
     .onChange(of: player.current?.id) {
       // The presented sheet owns the member captured on the button tap.
-      if panel != .addTrack { panel = nil }
+      if panel != .addTrack && panel != .captions { panel = nil }
     }
   }
 
@@ -128,6 +129,7 @@ struct PlayerScreen: View {
       if reader.online && player.book != nil {
         Button("本书收听明细", systemImage: "clock.arrow.circlepath") { panel = .history }
       }
+      if player.timeline != nil { Button("字幕跟读", systemImage: "captions.bubble") { panel = .captions } }
       if player.book != nil { Button("跳过片头片尾", systemImage: "forward.end") { panel = .skip } }
       if reader.online, let book = player.book {
         Button("加入书单", systemImage: "music.note.list") {
@@ -188,7 +190,17 @@ struct PlayerScreen: View {
     BookArtwork(cover: player.book?.cover, title: current.title, size: 480, radius: 23)
       .frame(width: width, height: width * 1.05)
       .shadow(color: Color.black.opacity(0.16), radius: 22, y: 14)
-      .accessibilityHidden(true)
+      .overlay(alignment: .bottomTrailing) {
+        if player.timeline != nil {
+          SymbolButton("字幕跟读", "captions.bubble.fill") { panel = .captions }
+            .foregroundStyle(.white).background(.black.opacity(0.48), in: Circle()).padding(9)
+        }
+      }
+      .onLongPressGesture {
+        guard let timeline = player.timeline else { return }
+        captured = timeline.position(at: player.positionMs)
+        panel = .bookmarks
+      }
   }
 
   private func controls(_ current: PlayRequest, compact: Bool) -> some View {

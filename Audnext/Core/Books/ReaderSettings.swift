@@ -5,6 +5,14 @@ import Observation
 final class ReaderSettings {
   private let key: String
   private let store: UserDefaults
+  private var captionVersions: [String] { didSet { store.set(captionVersions, forKey: key + "captionVersions") } }
+
+  func singleCaptions(_ version: ReaderID) -> Bool { captionVersions.contains(version.description) }
+  func setSingleCaptions(_ single: Bool, version: ReaderID) {
+    captionVersions.removeAll { $0 == version.description }
+    if single { captionVersions.insert(version.description, at: 0) }
+  }
+
   var shortcuts: [String] { didSet { store.set(shortcuts, forKey: key + "shortcuts") } }
   var library: ReaderID? { didSet { store.set(library?.description, forKey: key + "library") } }
   var browseSort: CatalogFilter.Sort { didSet { store.set(browseSort.rawValue, forKey: key + "browseSort") } }
@@ -30,6 +38,7 @@ final class ReaderSettings {
   init(scope: String, store: UserDefaults = .standard) {
     self.store = store
     key = scope + "."
+    captionVersions = store.stringArray(forKey: key + "captionVersions") ?? []
     shortcuts = store.stringArray(forKey: key + "shortcuts") ?? ["favorites", "lists", "marks", "history"]
     library = store.string(forKey: key + "library").flatMap(ReaderID.init)
     browseSort =

@@ -8,6 +8,11 @@ struct AudnextApp: App {
 
   var body: some Scene {
     WindowGroup {
+      #if AUDNEXT_SCREENSHOTS && DEBUG && targetEnvironment(simulator)
+      SimulatorPreview(mode: ProcessInfo.processInfo.environment["AUDNEXT_SCREEN"] ?? "home")
+        .environment(model)
+        .tint(Color("Forest"))
+      #else
       Group {
         if let reader = model.reader {
           ReaderTabs()
@@ -62,6 +67,7 @@ struct AudnextApp: App {
       .task(id: phase) {
         if phase == .active { await model.updates.check() }
       }
+      #endif
     }
   }
 }

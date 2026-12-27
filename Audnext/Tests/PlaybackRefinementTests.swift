@@ -182,3 +182,114 @@ import Testing
   #expect(await stub.all().allSatisfy { $0.httpMethod == "GET" })
   controller.reset()
 }
+
+@Test @MainActor func boundedTranscodePreloadsOnlyAfterLastByte() async throws {
+  let edition = Edition()
+  let future = ReaderID()
+  let stub = Stub { request, _ in
+    let path = request.url?.path ?? ""
+    if path.hasSuffix("/\(edition.item)") { return Response(200, data: edition.detail) }
+    if path.hasSuffix("/skip-settings") { return Response(404) }
+    if path.hasSuffix("/sessions") {
+      let initial = String(decoding: edition.playback(at: 55000, mode: "transcode", start: 55000), as: UTF8.self)
+        .replacingOccurrences(of: "\"time_origin_ms\":70000", with: "\"time_origin_ms\":0")
+        .replacingOccurrences(of: "\"window_end_ms\":130000", with: "\"window_end_ms\":60000")
+      return Response(201, data: Data(initial.utf8))
+    }
+    if path.hasSuffix("/playback") {
+      struct Target: Decodable {
+        let ifTargetId: ReaderID?
+        let position: Position
+        let forceTranscode: Bool?
+      }
+      let target: Target = try Wire.decode(from: #require(request.httpBody))
+      #expect(target.ifTargetId == edition.target)
+      #expect(target.position.bookMs == 60000 && target.position.trackId == edition.second)
+      #expect(target.forceTranscode == nil)
+      let next = String(decoding: edition.playback(at: 60000, start: 55000), as: UTF8.self)
+        .replacingOccurrences(of: edition.target.description, with: future.description)
+      return Response(200, data: Data(next.utf8))
+    }
+    if path.hasSuffix("/close") { return Response(200, data: Data(edition.lease("closed", start: 55000).utf8)) }
+    if path.hasSuffix("/sync/batches") { return try Edition.receipt(#require(request.httpBody)) }
+    throw ReaderError.invalidResponse
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer { try? FileManager.default.removeItem(at: files.folder) }
+  let audio = OutputStub()
+  let player = try ReaderPlayer(
+    api: api,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files),
+    output: audio
+  )
+  player.play(PlayRequest(edition.item, title: "海岸"))
+  await player.operation?.value
+  #expect(player.state == .playing && player.mode == .transcode)
+  let old = try #require(audio.current)
+  audio.bufferedThrough = 59_000
+  audio.tick(56_000)
+  #expect(player.prefetch == nil && audio.upcoming == nil)
+  audio.bufferedThrough = 60_000
+  player.setSleep(chapters: 1)
+  audio.tick(57_000)
+  #expect(player.prefetch == nil && audio.upcoming == nil)
+  player.cancelSleep()
+  audio.tick(58_000)
+  await player.prefetch?.value
+  #expect(audio.upcoming != nil && player.playback?.targetId == edition.target && player.positionMs == 58000)
+  audio.tick(60_000)
+  #expect(audio.advances == 1 && player.playback?.targetId == future && player.mode == .direct)
+  #expect(player.positionMs == 60000 && audio.mediaMs == 0 && player.state == .playing)
+  audio.event?(old, .ended)
+  #expect(audio.advances == 1 && player.track?.id == edition.second)
+  await player.shutDown()
+}
+
+@Test @MainActor func stalePreselectionFallsBackWithoutPausing() async throws {
+  let edition = Edition()
+  let stub = Stub { request, attempt in
+    let path = request.url?.path ?? ""
+    if path.hasSuffix("/\(edition.item)") { return Response(200, data: edition.detail) }
+    if path.hasSuffix("/skip-settings") { return Response(404) }
+    if path.hasSuffix("/sessions") {
+      let initial = String(decoding: edition.playback(at: 56000, mode: "transcode", start: 56000), as: UTF8.self)
+        .replacingOccurrences(of: "\"time_origin_ms\":70000", with: "\"time_origin_ms\":0")
+        .replacingOccurrences(of: "\"window_end_ms\":130000", with: "\"window_end_ms\":60000")
+      return Response(201, data: Data(initial.utf8))
+    }
+    if path.hasSuffix("/playback") {
+      let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
+      if attempt == 1 {
+        #expect(body.contains("if_target_id"))
+        return Response(409, data: Data(#"{"code":"PLAYBACK_TARGET_CHANGED"}"#.utf8))
+      }
+      #expect(!body.contains("if_target_id"))
+      return Response(200, data: edition.playback(at: 60000, start: 56000))
+    }
+    if path.hasSuffix("/close") { return Response(200, data: Data(edition.lease("closed", start: 56000).utf8)) }
+    if path.hasSuffix("/sync/batches") { return try Edition.receipt(#require(request.httpBody)) }
+    throw ReaderError.invalidResponse
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer { try? FileManager.default.removeItem(at: files.folder) }
+  let audio = OutputStub()
+  let player = try ReaderPlayer(
+    api: api,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files),
+    output: audio
+  )
+  player.play(PlayRequest(edition.item, title: "海岸"))
+  await player.operation?.value
+  audio.bufferedThrough = 60000
+  audio.tick(57000)
+  await player.prefetch?.value
+  #expect(audio.upcoming == nil && player.state == .playing && player.notice == nil)
+  audio.tick(60000)
+  await player.operation?.value
+  #expect(player.state == .playing && audio.mediaMs == 0 && audio.loads == 2)
+  await player.shutDown()
+}
