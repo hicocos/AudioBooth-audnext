@@ -178,7 +178,7 @@ struct PreferencesScreen: View {
       Section {
         Toggle("记住最近搜索", isOn: $settings.rememberSearches)
       } footer: {
-        Text("在此设备上按账号、书库分别保存最近 12 条搜索。关闭后移除此账号的搜索记录。")
+        Text("按账号和书库保存本机搜索与站点搜索，各保留最近 12 条。关闭后清除此账号在这台设备上的搜索记录。")
       }
       Section("本机记录") {
         NavigationLink("收听足迹与每日目标", value: ReaderRoute.localHistory)
