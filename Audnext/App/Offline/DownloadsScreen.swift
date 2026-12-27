@@ -277,13 +277,13 @@ private struct DownloadRow: View {
       if copy.selection != nil && (canAdd || (playable && active) || canContinue) {
         DownloadActions {
           if canAdd {
-            Button("追加下载", systemImage: "plus.circle", action: add)
+            downloadButton("追加下载", "plus.circle", action: add)
           }
           if playable && active {
-            Button("播放已下载", systemImage: "play.fill") { play() }
+            downloadButton("播放已下载", "play.fill") { play() }
           }
           if canContinue {
-            Button("继续下载", systemImage: "arrow.down.circle") { downloads.resume(copy.id) }
+            downloadButton("继续下载", "arrow.down.circle") { downloads.resume(copy.id) }
               .disabled(!reader.online)
           }
         }
@@ -307,6 +307,19 @@ private struct DownloadRow: View {
       .buttonStyle(.borderless)
     }
     .padding(.vertical, 9)
+  }
+
+  // Borderless list buttons on iOS 26 can collapse a Label to the icon.
+  // Keep the distinction between appending new tracks and resuming a task.
+  private func downloadButton(_ title: String, _ symbol: String, action: @escaping @MainActor () -> Void) -> some View {
+    Button(action: action) {
+      HStack(spacing: 6) {
+        Image(systemName: symbol).accessibilityHidden(true)
+        Text(title)
+      }
+      .frame(minHeight: 44)
+      .contentShape(Rectangle())
+    }
   }
 
   @ViewBuilder

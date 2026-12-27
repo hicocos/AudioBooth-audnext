@@ -19,7 +19,10 @@ struct QuickTrackSelection: View {
           }
         }
       } label: {
-        Label("快选", systemImage: "text.badge.plus")
+        HStack(spacing: 4) {
+          Image(systemName: "text.badge.plus").accessibilityHidden(true)
+          Text("快选")
+        }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
       }
       .accessibilityHint("从第 \(first.ordinal) 集起加选，已有勾选会保留")
     }

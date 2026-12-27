@@ -28,7 +28,7 @@ struct SimulatorPreview: View {
         let fixture = try PreviewTransport(
           longIntroduction: mode == "intro",
           completed: mode == "history",
-          extendedTracks: mode == "choose-download" || mode == "review-tracks"
+          extendedTracks: ["choose-download", "large-choose-download", "review-tracks"].contains(mode)
         )
         let site = Site(origin: try Origin("https://reader.example.invalid"), store: PreviewStore(), transport: fixture)
         let api = ReaderAPI(site: site, tokens: try Credentials(fixture.login, origin: site.origin), remember: false)
@@ -49,7 +49,7 @@ struct SimulatorPreview: View {
         if mode == "sleep" { view.settings.theme = "dark" }
         if [
           "player", "night", "effects", "repeat", "speed", "sleep", "captions", "chapters", "wide", "large", "queue",
-          "skip", "choose-download", "review-tracks", "undo",
+          "skip", "choose-download", "large-choose-download", "review-tracks", "undo",
         ].contains(
           mode
         ) {
@@ -187,6 +187,10 @@ struct SimulatorPreview: View {
         NavigationStack { BookScreen(id: copy.book.id, version: copy.id) }
       }
     case "large-downloads": NavigationStack { DownloadsScreen() }.dynamicTypeSize(.accessibility1)
+    case "large-choose-download":
+      if let book = reader.player.book, let timeline = book.timeline {
+        TrackPicker(book: book, timeline: timeline, downloading: true).dynamicTypeSize(.accessibility2)
+      }
     case "choose-download", "review-tracks":
       if let book = reader.player.book, let timeline = book.timeline {
         TrackPicker(book: book, timeline: timeline, downloading: true)

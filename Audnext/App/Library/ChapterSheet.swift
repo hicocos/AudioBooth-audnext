@@ -252,8 +252,6 @@ struct TrackPicker: View {
       parts: downloading ? copy?.selection : nil
     )
     let shown = results?.tracks ?? []
-    let matching = results?.ids ?? []
-    let checked = matching.isSubset(of: selection)
     NavigationStack {
       List {
         if let problem { StatusLine(problem) }
@@ -297,16 +295,7 @@ struct TrackPicker: View {
               ForEach(shown) { track in row(track) }
             }
           } header: {
-            HStack(spacing: 12) {
-              Text("\(shown.count) 集")
-              Spacer(minLength: 0)
-              if timeline.tracks.count > 5, let results, applied == filter {
-                QuickTrackSelection(results: results, start: term.isEmpty ? startOrdinal : 1, selection: $selection)
-              }
-              Button(checked && !matching.isEmpty ? "取消全选结果" : "全选结果") {
-                if checked { selection.subtract(matching) } else { selection.formUnion(matching) }
-              }.disabled(matching.isEmpty || applied != filter)
-            }
+            selectionHeader(filter)
           }
         }
       }
@@ -331,8 +320,8 @@ struct TrackPicker: View {
           selection = selection.intersection(timeline.tracks.lazy.filter { permitted.contains($0.ordinal) }.map(\.id))
         }
         #if AUDNEXT_SCREENSHOTS && DEBUG && targetEnvironment(simulator)
-        let screen = ProcessInfo.processInfo.environment["AUDNEXT_SCREEN"]
-        if downloading, applied == nil, screen == "choose-download" || screen == "review-tracks" {
+        let screen = ProcessInfo.processInfo.environment["AUDNEXT_SCREEN"] ?? ""
+        if downloading, applied == nil, ["choose-download", "large-choose-download", "review-tracks"].contains(screen) {
           selection = Set(found.tracks.prefix(2).map(\.id))
           if screen == "review-tracks" { reviewing = true }
         }
@@ -380,6 +369,33 @@ struct TrackPicker: View {
     let local = reader.downloads.positions[timeline.mediaVersionId]?.position.bookMs
     let time = startMs ?? local ?? 0
     return timeline.track(at: time).ordinal
+  }
+
+  private func selectionHeader(_ filter: Filter) -> some View {
+    let matching = results?.ids ?? []
+    let checked = !matching.isEmpty && matching.isSubset(of: selection)
+    let count = Text("\(results?.tracks.count ?? 0) 集")
+    let actions = Group {
+      if timeline.tracks.count > 5, let results, applied == filter {
+        QuickTrackSelection(results: results, start: filter.term.isEmpty ? startOrdinal : 1, selection: $selection)
+      }
+      Button {
+        if checked { selection.subtract(matching) } else { selection.formUnion(matching) }
+      } label: {
+        Text(checked ? "取消全选结果" : "全选结果").frame(minHeight: 44).contentShape(Rectangle())
+      }.disabled(matching.isEmpty || applied != filter)
+    }
+    return ViewThatFits(in: .horizontal) {
+      HStack(spacing: 12) {
+        count.fixedSize()
+        Spacer(minLength: 0)
+        actions.fixedSize(horizontal: true, vertical: false)
+      }
+      VStack(alignment: .leading, spacing: 4) {
+        count
+        HStack(spacing: 16) { actions }
+      }
+    }
   }
 
   private func row(_ track: Track) -> some View {
