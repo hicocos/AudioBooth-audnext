@@ -51,6 +51,10 @@ struct ProfileScreen: View {
           if reader.online {
             row("账号安全", icon: "lock.shield", route: .security)
             Divider()
+            if reader.library.account?.administrator == false {
+              row("积分与会员", icon: "medal", route: .membership)
+              Divider()
+            }
             row("设备管理", icon: "desktopcomputer", route: .devices)
             Divider()
           }

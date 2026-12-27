@@ -18,6 +18,7 @@ enum ReaderRoute: Hashable {
   case accounts
   case devices
   case security
+  case membership
   case exportRecords
   case diagnostics(ReaderID?)
   case email
@@ -189,6 +190,7 @@ private struct ReaderStack<Content: View>: View {
     case .accounts: AccountsScreen()
     case .devices: DevicesScreen()
     case .security: AccountSecurityScreen()
+    case .membership: MembershipScreen()
     case .exportRecords: RecordExportScreen()
     case .diagnostics(let item): ConnectionCheckScreen(item: item)
     case .email: EmailScreen()
