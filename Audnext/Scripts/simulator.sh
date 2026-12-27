@@ -59,7 +59,7 @@ app="$work/DerivedData/Build/Products/Debug-iphonesimulator/Audnext.app"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 xcrun simctl status_bar "$device" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
-screens=(home discover search book notes related intro player night effects repeat profile login speed sleep journal chapters captions preferences downloads large large-home wide)
+screens=(home discover search book notes related intro player night effects repeat profile login speed sleep journal chapters captions preferences downloads review storage queue skip export large large-home wide)
 for screen in "${screens[@]}"; do
   SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$device" com.audnext.preview \
     -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN

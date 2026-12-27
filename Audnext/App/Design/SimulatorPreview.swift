@@ -29,7 +29,7 @@ struct SimulatorPreview: View {
         let site = Site(origin: try Origin("https://reader.example.invalid"), store: PreviewStore(), transport: fixture)
         let api = ReaderAPI(site: site, tokens: try Credentials(fixture.login, origin: site.origin), remember: false)
         let rules = try await site.rules()
-        if mode == "downloads" || mode == "search" {
+        if ["downloads", "search", "review", "storage"].contains(mode) {
           try fixture.saveDownloads(in: DeviceFiles(identity: api.identity))
         }
         let view = try ReaderContext(api: api, site: site, rules: rules, network: model.network)
@@ -40,7 +40,10 @@ struct SimulatorPreview: View {
         await view.library.reloadHome()
         if mode == "sleep" || mode == "night" { view.settings.nightPlayer = true }
         if mode == "sleep" { view.settings.theme = "dark" }
-        if ["player", "night", "effects", "repeat", "speed", "sleep", "captions", "chapters", "wide", "large"].contains(
+        if [
+          "player", "night", "effects", "repeat", "speed", "sleep", "captions", "chapters", "wide", "large", "queue",
+          "skip",
+        ].contains(
           mode
         ) {
           view.tab = .player
@@ -50,6 +53,19 @@ struct SimulatorPreview: View {
           view.player.current = PlayRequest(detail.id, title: detail.title)
           view.player.positionMs = 1_172_000
           view.player.state = .paused
+          if mode == "queue", let timeline = detail.timeline {
+            let entries = timeline.tracks.map {
+              PlayRequest(
+                detail.id,
+                title: detail.title,
+                selection: TrackSelection(version: timeline.mediaVersionId, track: $0)
+              )
+            }
+            view.player.current = entries[0]
+            view.player.queue =
+              Array(entries.dropFirst()) + fixture.samples.dropFirst().map { PlayRequest($0.id, title: $0.title) }
+          }
+          if mode == "skip" { view.player.positionMs = 78_300 }
           if ["night", "speed", "wide"].contains(mode) {
             view.player.useAlbumSpeed(true)
             view.player.setSpeed(1.25)
@@ -85,6 +101,11 @@ struct SimulatorPreview: View {
     case "journal": NavigationStack { ListeningJournalScreen() }
     case "preferences": NavigationStack { PreferencesScreen() }
     case "downloads": NavigationStack { DownloadsScreen() }
+    case "review": DownloadBatchSheet(mode: .check, reader: reader)
+    case "storage": DownloadBatchSheet(mode: .remove, reader: reader)
+    case "skip": if let item = reader.player.book?.id { SkipEditor(item: item) }
+    case "queue": PlaybackQueueSheet()
+    case "export": NavigationStack { RecordExportScreen() }
     case "chapters":
       if let book = reader.player.book { ChapterSheet(book: book, position: reader.player.positionMs) }
     case "repeat":
@@ -247,6 +268,12 @@ private struct PreviewTransport: Transport {
         "limits": ["device_limit": 5, "playback_limit": 2, "sync_batch": 100],
       ] as [String: Any]
     )
+    index["me/export"] = try json(
+      [
+        "state": "ready", "page_number": 1, "has_more": true, "export_id": ReaderID().description,
+        "expires_at": Date.now.addingTimeInterval(3_600).ISO8601Format(), "error": NSNull(),
+      ] as [String: Any]
+    )
     index["me/notifications/summary"] = try json(["unread": 2])
     index["me/continue"] = try json(["items": [first]])
     index["me/library-home"] = try json(
@@ -315,7 +342,7 @@ private struct PreviewTransport: Transport {
         itemId: card.id,
         mediaVersionId: version,
         timeline: timeline,
-        offlineValidUntil: Date().addingTimeInterval(86_400 * 10),
+        offlineValidUntil: Date().addingTimeInterval(86_400 * (i == 2 ? 2 : 10)),
         files: [entry]
       )
       let copy = OfflineBook(
