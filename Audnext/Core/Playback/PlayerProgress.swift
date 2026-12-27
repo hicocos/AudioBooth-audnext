@@ -126,6 +126,7 @@ extension ReaderPlayer {
         playing: state == .playing,
         online: networkAvailable,
         cover: privateLockScreen ? nil : book.cover,
+        bookmarkTarget: systemBookmarkTarget,
         favoriteTarget: privateLockScreen ? nil : hearts.target,
         favorite: !privateLockScreen && hearts.active == true,
         queueIndex: privateLockScreen ? 0 : index,

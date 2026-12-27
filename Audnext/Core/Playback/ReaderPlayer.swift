@@ -16,6 +16,15 @@ final class ReaderPlayer {
   var hasSequence: Bool { !preceding.isEmpty || !queue.isEmpty }
   var journal: ListeningJournal?
   var settings: ReaderSettings?
+  @ObservationIgnored var addSystemBookmark: (@MainActor () -> Void)?
+
+  var systemBookmarkTarget: SystemBookmarkTarget? {
+    guard settings?.systemBookmarks == true, !privateLockScreen, hasSession, addSystemBookmark != nil,
+      let scope = seekScope, let track, let book, book.id == current?.itemId, book.mediaVersionId == scope.version,
+      resumeChoice == nil, displayedMs < range.upperBound
+    else { return nil }
+    return SystemBookmarkTarget(scope: scope, track: track.id)
+  }
   var bedtime: BedtimeRecord?
   @ObservationIgnored var sleepOrigin: BedtimeRecord.Start? {
     didSet { if oldValue != sleepOrigin { bedtimeHeard = [] } }
@@ -199,6 +208,9 @@ final class ReaderPlayer {
     case .next:
       if settings?.remoteSkips == true { userSeek(positionMs + seekStep) } else { next() }
     case .favorite(let value, let target): hearts.set(value, for: target)
+    case .bookmark(let target):
+      guard systemBookmarkTarget == target else { return }
+      addSystemBookmark?()
     case .move(let delta): userSeek(positionMs + max(-durationMs, min(delta, durationMs)))
     case .seek(let ms): userSeek(range.lowerBound + min(max(0, ms), range.upperBound - range.lowerBound))
     case .rate(let speed): setSpeed(speed)

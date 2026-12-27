@@ -18,6 +18,7 @@ final class NowPlayingManager {
   private var retryOnReconnect = false
   private var binding = ReaderID()
   private var likeHandler: Any?
+  private var bookmarkHandler: Any?
 
   init(covers: CoverStore) { self.covers = covers }
 
@@ -48,6 +49,7 @@ final class NowPlayingManager {
     }
     handlers.removeAll()
     bindFavorite(nil)
+    bindBookmark(nil)
   }
 
   func update(_ info: PlayingInfo) {
@@ -79,6 +81,7 @@ final class NowPlayingManager {
       // Wait for that shared task to finish before starting a fresh one.
       if artworkTask == nil { loadArtwork(cover, item: info.item) } else { retryOnReconnect = true }
     }
+    if changed || current?.bookmarkTarget != info.bookmarkTarget { bindBookmark(info.bookmarkTarget) }
     if changed || current?.favoriteTarget != info.favoriteTarget { bindFavorite(info.favoriteTarget) }
     if info.favoriteTarget != nil,
       changed || current?.favoriteTarget != info.favoriteTarget || current?.favorite != info.favorite
@@ -145,6 +148,27 @@ final class NowPlayingManager {
     handlers.append((remote, handler))
   }
 
+  private func bindBookmark(_ target: SystemBookmarkTarget?) {
+    let remote = MPRemoteCommandCenter.shared().bookmarkCommand
+    if let bookmarkHandler { remote.removeTarget(bookmarkHandler) }
+    bookmarkHandler = nil
+    remote.isActive = false
+    remote.isEnabled = target != nil
+    guard let target else { return }
+    remote.localizedTitle = "保存当前位置"
+    remote.localizedShortTitle = "添加书签"
+    let token = binding
+    bookmarkHandler = remote.addTarget { @Sendable [weak self] event in
+      // A negative feedback event is never a request to delete a note.
+      guard (event as? MPFeedbackCommandEvent)?.isNegative != true else { return .commandFailed }
+      Task { @MainActor [weak self] in
+        guard let self, binding == token, current?.bookmarkTarget == target else { return }
+        command?(.bookmark(target))
+      }
+      return .success
+    }
+  }
+
   private func bindFavorite(_ address: FavoriteTarget?) {
     let like = MPRemoteCommandCenter.shared().likeCommand
     if let likeHandler { like.removeTarget(likeHandler) }
@@ -171,7 +195,6 @@ final class NowPlayingManager {
     bind(center.playCommand, .play)
     bind(center.pauseCommand, .pause)
     bind(center.stopCommand, .stop)
-    center.bookmarkCommand.isEnabled = false
     bind(center.togglePlayPauseCommand, .toggle)
     bind(center.nextTrackCommand, .next)
     bind(center.previousTrackCommand, .previous)

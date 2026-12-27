@@ -139,6 +139,12 @@ struct PreferencesScreen: View {
             .font(.footnote).foregroundStyle(Color.muted)
           Toggle("长按封面直接保存书签", isOn: $settings.quickBookmark)
         }
+        Toggle("允许系统播放器添加书签", isOn: $settings.systemBookmarks)
+          .onChange(of: settings.systemBookmarks) { reader.player.publish() }
+        if settings.systemBookmarks {
+          Text(settings.privateLockScreen ? "锁屏隐私已开启，系统书签已停用。" : "支持此操作的设备可直接保存当前位置。按钮是否显示由系统决定。")
+            .font(.footnote).foregroundStyle(Color.muted)
+        }
         Toggle("点开播放器时续播", isOn: $settings.resumeOnOpen)
         Toggle("跳转后显示撤销按钮", isOn: $settings.showSeekUndo)
       }

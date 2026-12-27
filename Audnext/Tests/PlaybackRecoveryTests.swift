@@ -254,3 +254,45 @@ import Testing
   #expect(restored.pending.count == 2)
   await player.shutDown()
 }
+
+@Test @MainActor func systemBookmarksRequireConsentAndRejectStaleMediaCommands() async throws {
+  let rig = try PlaybackRig()
+  let name = ReaderID().description
+  let store = try #require(UserDefaults(suiteName: name))
+  defer { rig.clean(); store.removePersistentDomain(forName: name) }
+  let player = rig.player
+  player.settings = ReaderSettings(scope: "reader", store: store)
+  var saved: [Position] = []
+  player.addSystemBookmark = { [weak player] in
+    if let player { saved.append(rig.layout.position(at: player.displayedMs)) }
+  }
+  defer { player.addSystemBookmark = nil }
+  player.play(rig.whole)
+  await player.operation?.value
+  #expect(rig.output.info?.bookmarkTarget == nil)
+  player.settings?.systemBookmarks = true
+  player.publish()
+  let first = try #require(rig.output.info?.bookmarkTarget)
+  rig.output.tick(3_875)
+  rig.output.control?(.bookmark(first))
+  #expect(saved == [rig.layout.position(at: 3_875)])
+  player.privateLockScreen = true
+  #expect(rig.output.info?.bookmarkTarget == nil)
+  rig.output.control?(.bookmark(first))
+  player.privateLockScreen = false
+  player.seek(61_234)
+  await player.operation?.value
+  player.pause()
+  let next = try #require(rig.output.info?.bookmarkTarget)
+  #expect(next.track == rig.edition.second && first != next)
+  rig.output.control?(.bookmark(first))
+  rig.output.control?(.bookmark(next))
+  #expect(saved.count == 2 && saved.last?.bookMs == 61_234 && !player.wantsPlayback)
+  player.settings?.systemBookmarks = false
+  rig.output.control?(.bookmark(next))
+  player.settings = ReaderSettings(scope: "other", store: store)
+  rig.output.control?(.bookmark(next))
+  #expect(saved.count == 2)
+  await player.shutDown()
+  #expect(player.systemBookmarkTarget == nil)
+}

@@ -96,6 +96,7 @@ final class ReaderContext {
     if !settings.markCompleted { try? progress.cancelFinishes() }
     player.journal = journal
     player.settings = settings
+    player.addSystemBookmark = { [weak self] in self?.addQuickBookmark() }
     player.loadBedtime(from: files)
     bookmarks.journal = journal
     downloads.journal = journal

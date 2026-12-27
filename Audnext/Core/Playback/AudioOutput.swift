@@ -16,9 +16,17 @@ enum AudioEvent: Sendable {
   case failed(AudioFailure)
 }
 
+/// MediaPlayer can dispatch an old callback after the user changes the
+/// playlist, source or episode. Authorize it again at the point of use.
+struct SystemBookmarkTarget: Sendable, Equatable {
+  let scope: SeekScope
+  let track: ReaderID
+}
+
 enum SystemControl: Sendable {
   case play, pause, toggle, stop, previous, next
   case favorite(Bool, FavoriteTarget)
+  case bookmark(SystemBookmarkTarget)
   case move(Int64)
   case seek(Int64)
   case rate(Double)
@@ -45,6 +53,7 @@ struct PlayingInfo: Sendable, Equatable {
   let playing: Bool
   let online: Bool
   let cover: Cover?
+  let bookmarkTarget: SystemBookmarkTarget?
   let favoriteTarget: FavoriteTarget?
   let favorite: Bool
   let queueIndex: Int

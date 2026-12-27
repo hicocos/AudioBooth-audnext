@@ -1,5 +1,6 @@
 #if AUDNEXT_SCREENSHOTS && DEBUG && targetEnvironment(simulator)
 import Foundation
+import MediaPlayer
 
 /// Runs in the isolated simulator build only. Exercise the app's AVFoundation
 /// adapter with local PCM silence, never with a reader's library or a network.
@@ -236,16 +237,28 @@ final class SimulatorMediaCheck {
       output.event = onEvent
     }
     player.settings = ReaderSettings(scope: suite, store: store)
+    let marks = try BookmarkOutbox(api: api, files: files, downloads: downloads)
+    player.settings?.systemBookmarks = true
+    player.addSystemBookmark = { [weak player] in
+      guard let player else { return }
+      _ = try? marks.quick(book: book, point: timeline.position(at: player.displayedMs))
+    }
     player.networkAvailable = false
     player.journal = ListeningJournal(files: files)
     player.restoreQueue(from: files)
     player.play(PlayRequest(book.id, title: book.title, position: timeline.position(at: 1_700), download: version))
     await player.operation?.value
     step = "system thumbnail"
-    guard output.hasSimulatorArtwork else { throw ReaderError.invalidResponse }
+    let bookmark = MPRemoteCommandCenter.shared().bookmarkCommand
+    guard output.hasSimulatorArtwork, bookmark.isEnabled,
+      let firstBookmark = player.systemBookmarkTarget
+    else { throw ReaderError.invalidResponse }
     player.privateLockScreen = true
     _ = try await covers.image(cover, size: 480)
-    guard !output.hasSimulatorArtwork else { throw ReaderError.invalidResponse }
+    player.handle(.bookmark(firstBookmark))
+    guard !output.hasSimulatorArtwork, !bookmark.isEnabled, marks.pending.isEmpty else {
+      throw ReaderError.invalidResponse
+    }
     player.privateLockScreen = false
     try await wait("artwork restored after privacy") { output.hasSimulatorArtwork }
     player.setSleep(chapters: 1)
@@ -268,6 +281,11 @@ final class SimulatorMediaCheck {
     try await wait("second offline track") {
       player.state == .playing && player.positionMs > 12_000 && player.track?.id == tracks[1].id
     }
+    player.setSpeed(1)
+    player.handle(.interrupt)
+    let interruptedAt = player.positionMs
+    player.handle(.interruptionEnded(resume: true))
+    try await wait("permitted interruption resume") { player.state == .playing && player.positionMs > interruptedAt }
     player.handle(.interrupt)
     player.handle(.unplug)
     player.handle(.interruptionEnded(resume: true))
@@ -287,15 +305,36 @@ final class SimulatorMediaCheck {
     guard player.state == .paused, player.positionMs == position, !player.wantsPlayback else {
       throw ReaderError.progress
     }
-    let marks = try BookmarkOutbox(api: api, files: files, downloads: downloads)
-    guard try marks.quick(book: book, point: timeline.position(at: player.displayedMs)),
-      marks.pending.first?.point.bookMs == position
+    step = "system bookmark"
+    guard let nextBookmark = player.systemBookmarkTarget, firstBookmark != nextBookmark, bookmark.isEnabled
     else { throw ReaderError.progress }
+    player.handle(.bookmark(firstBookmark))
+    guard marks.pending.isEmpty else { throw ReaderError.progress }
+    player.handle(.bookmark(nextBookmark))
+    player.handle(.bookmark(nextBookmark))
+    guard marks.pending.count == 1, marks.pending.first?.point.bookMs == position else { throw ReaderError.progress }
     report.append("remote skip, undo and quick bookmark at \(position) ms")
+    report.append("unplug protected, persisted \(position) ms")
+    // Queue overlapping seeks on the same item, then jump between files.
+    // AVFoundation must only report the final destination while paused.
+    for ms: Int64 in [13_000, 18_375, 14_004, 21_000, 15_321] { player.userSeek(ms) }
+    try await wait("rapid seek to 15321") {
+      player.state == .paused && player.positionMs == 15_321 && abs((output.mediaMs ?? -1) - 3_321) < 60
+    }
+    for ms: Int64 in [1_236, 20_100, 7_456] { player.userSeek(ms) }
+    try await wait("rapid cross-file seek to 7456") {
+      player.state == .paused && player.positionMs == 7_456 && abs((output.mediaMs ?? -1) - 7_456) < 60
+    }
+    player.handle(.mediaServicesReset)
+    guard player.state == .paused, !player.wantsPlayback, player.outputId == nil else { throw ReaderError.progress }
+    player.handle(.play)
+    try await wait("manual resume after service reset") { player.state == .playing && player.positionMs > 7_456 }
+    player.pause()
+    let pausedAt = player.positionMs
     await player.shutDown()
     let resume: LocalResume? = try files.load(copy.resumeFile)
-    guard resume?.position.bookMs == position else { throw ReaderError.progress }
-    report.append("unplug protected, persisted \(position) ms")
+    guard resume?.position.bookMs == pausedAt, !bookmark.isEnabled else { throw ReaderError.progress }
+    report.append("shutdown saved \(pausedAt) ms")
     passed = true
   }
 

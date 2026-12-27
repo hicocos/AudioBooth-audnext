@@ -72,6 +72,7 @@ final class ReaderSettings {
   var remoteSkips: Bool { didSet { store.set(remoteSkips, forKey: key + "remoteSkips") } }
   var resumeOnOpen: Bool { didSet { store.set(resumeOnOpen, forKey: key + "resumeOnOpen") } }
   var showSeekUndo: Bool { didSet { store.set(showSeekUndo, forKey: key + "showSeekUndo") } }
+  var systemBookmarks: Bool { didSet { store.set(systemBookmarks, forKey: key + "systemBookmarks") } }
   var quickBookmark: Bool { didSet { store.set(quickBookmark, forKey: key + "quickBookmark") } }
   var step: Int64 { didSet { store.set(Int(step), forKey: key + "step") } }
   var preference: PlaybackPreference { didSet { store.set(preference.rawValue, forKey: key + "playback") } }
@@ -129,6 +130,7 @@ final class ReaderSettings {
     remoteSkips = store.bool(forKey: key + "remoteSkips")
     resumeOnOpen = store.object(forKey: key + "resumeOnOpen") as? Bool ?? true
     showSeekUndo = store.bool(forKey: key + "showSeekUndo")
+    systemBookmarks = store.bool(forKey: key + "systemBookmarks")
     quickBookmark = store.bool(forKey: key + "quickBookmark")
     let jump = store.integer(forKey: key + "step")
     step = [5000, 10000, 15000, 30000, 60000].contains(jump) ? Int64(jump) : 15000
