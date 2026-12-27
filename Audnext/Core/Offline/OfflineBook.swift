@@ -27,6 +27,11 @@ struct OfflineBook: Identifiable, Codable, Sendable {
       && expires > Date() && checkedAt.timeIntervalSinceNow < 300
   }
 
+  var needsAttention: Bool {
+    if status == .incomplete && !hasLocalAudio { return false }
+    return !valid
+  }
+
   func needsCheck(now: Date = Date()) -> Bool {
     hasLocalAudio && (!valid || expires.timeIntervalSince(now) <= 3 * 86_400)
   }
@@ -60,6 +65,8 @@ struct OfflineBook: Identifiable, Codable, Sendable {
 
   var label: String {
     switch status {
+    case .incomplete where needsAttention: "已暂停 · 许可已过期"
+    case .incomplete where hasLocalAudio: "已暂停 · 部分可听"
     case .incomplete: "已暂停"
     case .ready: valid ? (selection == nil ? "已下载" : "已下载 \(requestedCount) 集") : "许可已过期"
     case .revoked: "下载权限已失效"

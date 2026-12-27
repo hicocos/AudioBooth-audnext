@@ -29,7 +29,7 @@ struct SimulatorPreview: View {
         let site = Site(origin: try Origin("https://reader.example.invalid"), store: PreviewStore(), transport: fixture)
         let api = ReaderAPI(site: site, tokens: try Credentials(fixture.login, origin: site.origin), remember: false)
         let rules = try await site.rules()
-        if ["downloads", "search", "review", "inspect", "storage", "offline-shelf"].contains(mode) {
+        if ["downloads", "large-downloads", "search", "review", "inspect", "storage", "offline-shelf"].contains(mode) {
           try fixture.saveDownloads(in: DeviceFiles(identity: api.identity))
         }
         let view = try ReaderContext(api: api, site: site, rules: rules, network: model.network)
@@ -145,6 +145,7 @@ struct SimulatorPreview: View {
     case "renewal": RenewalScreen(site: reader.site, username: "reader") { _, _ in }
     case "recovery": PasswordRecoveryScreen(site: reader.site, existing: "reader") { _ in }
     case "downloads": NavigationStack { DownloadsScreen() }
+    case "large-downloads": NavigationStack { DownloadsScreen() }.dynamicTypeSize(.accessibility1)
     case "choose-download":
       if let book = reader.player.book, let timeline = book.timeline {
         TrackPicker(book: book, timeline: timeline, downloading: true)
@@ -398,6 +399,27 @@ private struct PreviewTransport: Transport {
   func saveDownloads(in storage: DeviceFiles) throws {
     for (i, card) in samples.prefix(4).enumerated() {
       let version = card.mediaVersionId!
+      if i == 0, let detailData = responses["items/\(card.id)"],
+        let manifestData = responses["items/\(card.id)/media-versions/\(version)/download"]
+      {
+        let detail = try Wire.decode(BookDetail.self, from: detailData)
+        let manifest = try Wire.decode(DownloadManifest.self, from: manifestData)
+        let plan = try DownloadSelection([1, 2], ready: [1], manifest: manifest)
+        let copy = OfflineBook(
+          book: detail,
+          manifest: manifest,
+          checkedAt: Date(),
+          status: .incomplete,
+          downloaded: manifest.files[0].lengthBytes + 4_500_000,
+          total: try manifest.validate(for: detail),
+          selection: plan
+        )
+        try storage.save(copy, as: copy.file)
+        if let path = card.cover?.path, let picture = responses[path + "/480"] {
+          try storage.save(picture, as: copy.coverFile)
+        }
+        continue
+      }
       let track = Track(trackId: ReaderID(), ordinal: 1, offsetMs: 0, durationMs: 5_400_000, label: card.title)
       let timeline = try Timeline(mediaVersionId: version, durationMs: 5_400_000, tracks: [track])
       let detail = BookDetail(

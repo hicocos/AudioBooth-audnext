@@ -377,7 +377,7 @@ import Testing
   await downloads.shutdown()
 }
 
-@Test func nonAdjacentOfflineEntriesRetainOriginalBookTimeAndEditionAwareLists() async throws {
+private func fiveFileDownload() throws -> OfflineBook {
   let edition = Edition()
   let tracks = (1...5).map {
     Track(trackId: ReaderID(), ordinal: $0, offsetMs: Int64($0 - 1) * 30_000, durationMs: 30_000, label: nil)
@@ -421,6 +421,14 @@ import Testing
   var copy = OfflineBook(book: book, manifest: manifest, checkedAt: Date(), status: .ready, downloaded: 3, total: 5)
   copy.selection = try DownloadSelection([2, 4, 5], ready: [2, 4, 5], manifest: manifest)
   try copy.validate(device: Fixture.device)
+  return copy
+}
+
+@Test func nonAdjacentOfflineEntriesRetainOriginalBookTimeAndEditionAwareLists() async throws {
+  var copy = try fiveFileDownload()
+  let book = copy.book
+  let layout = copy.manifest.timeline
+  let tracks = layout.tracks
   let start = PlayRequest(book.id, title: book.title, download: copy.id)
   let queue = try copy.selectedQueue(start.resuming(layout.position(at: 45_321)), local: nil)
   #expect(queue.current.position?.trackMs == 15_321)
@@ -456,7 +464,7 @@ import Testing
   let licensed = try #require(LocalListOrder(list).licensed([copy]))
   let plan = try await CollectionPlayback.prepare(licensed, offline: true)
   #expect(plan.requests.compactMap { $0.selection?.track.ordinal } == [2, 4, 5])
-  #expect(plan.requests.allSatisfy { $0.download == edition.version })
+  #expect(plan.requests.allSatisfy { $0.download == copy.id })
   copy.status = .revoked
   #expect(LocalListOrder(list).licensed([copy]) == nil)
 }
@@ -564,4 +572,81 @@ import Testing
   #expect(copy.transferId == nil && copy.selection?.requested == [1, 2])
   try copy.restore(DownloadCheckpoint(transfer: token, through: 2, bytes: 2))
   #expect(copy.selection?.ready == [2])
+}
+
+@Test @MainActor func replacingAnEarlierTrackKeepsTheRestOfTheInventoryReadableAfterForcedQuit() async throws {
+  let copy = try fiveFileDownload()
+  let gate = AsyncStream<Void>.makeStream()
+  defer { gate.continuation.finish() }
+  let stub = Stub { request, _ in
+    let path = request.url?.path ?? ""
+    if request.httpMethod == "DELETE" { return Response(204) }
+    if path.hasSuffix("/download") { return Response(200, data: try Wire.encode(copy.manifest)) }
+    if path.hasSuffix("/\(copy.book.id)") { return Response(200, data: try Wire.encode(copy.book)) }
+    guard let index = copy.manifest.files.firstIndex(where: { $0.url == path }) else { return Response(404) }
+    if index == 0 { for await _ in gate.stream { break } }
+    return Response(
+      206,
+      data: Data([UInt8(index + 1)]),
+      etag: copy.manifest.files[index].etag,
+      contentRange: "bytes 0-0/1"
+    )
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  try files.save(copy, as: copy.file)
+  let downloads = try Downloads(
+    api: api,
+    files: files,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files)
+  )
+  try await downloads.audio.transfer(copy.manifest, api: api, selection: copy.selection) { _ in }
+  let url = try await downloads.audio.verifiedURL(copy.manifest.files[1], version: copy.id)
+  try Data([99]).write(to: url)
+  try await downloads.enqueue(copy.book)
+  for _ in 0..<500 {
+    if await stub.count(copy.manifest.files[0].url) > 0 { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(await stub.count(copy.manifest.files[0].url) == 1)
+  #expect(await stub.count(copy.manifest.files[1].url) == 2)
+  #expect(try Data(contentsOf: url) == Data([2]))
+  let interrupted = try DownloadInventory(files: files, identity: api.identity)
+  #expect(!interrupted.damaged)
+  #expect(interrupted.books[copy.id]?.selection?.ready == [2, 4, 5])
+  #expect(interrupted.books[copy.id]?.downloaded == 3)
+  #expect(interrupted.waitingForStartup == [copy.id])
+  downloads.pause(copy.id)
+  gate.continuation.finish()
+  await downloads.shutdown()
+}
+
+@Test func supersededMarkerMustNotRecreateAGapInAPartialDownload() throws {
+  var copy = try fiveFileDownload()
+  try copy.choose(nil)
+  let token = ReaderID()
+  copy.transferId = token
+  try copy.restore(DownloadCheckpoint(transfer: token, through: 2, bytes: 4))
+  #expect(copy.selection?.ready == [2, 4, 5])
+  #expect(copy.downloaded == 3)
+  try copy.restore(DownloadCheckpoint(transfer: token, through: 1, bytes: 4))
+  #expect(copy.selection?.ready == [1, 2, 4, 5])
+  #expect(copy.downloaded == 4)
+}
+
+@Test func pausedDownloadOnlyNeedsAttentionIfTheReadyTracksAreBlocked() throws {
+  var copy = try fiveFileDownload()
+  try copy.choose(nil)
+  #expect(copy.hasLocalAudio && copy.valid && !copy.needsAttention)
+  #expect(copy.label == "已暂停 · 部分可听")
+  copy.checkedAt = Date().addingTimeInterval(-31 * 86_400)
+  #expect(copy.needsAttention && copy.needsCheck() && !copy.valid)
+  #expect(copy.label == "已暂停 · 许可已过期")
+  copy.selection?.ready = []
+  #expect(!copy.needsAttention && !copy.needsCheck() && !copy.valid)
+  #expect(copy.label == "已暂停")
 }

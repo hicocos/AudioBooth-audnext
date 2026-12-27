@@ -337,6 +337,12 @@ final class Downloads {
         try store(live)
       } else if sample.verified, live.selection?.ready.contains(sample.track) != true {
         try live.promote(sample.track, bytes: sample.bytes)
+        if wasReady, let ready = live.selection?.ready {
+          // On a repair the running transfer count excludes all the later
+          // files that were already on disk. Persist those bytes too, or a
+          // cold launch could reject the entire inventory as inconsistent.
+          live.downloaded = max(live.downloaded, try DownloadSelection.size(ready, in: live.manifest))
+        }
         books[live.id] = live
         promoted?(live.id, sample.track)
         if wasReady {

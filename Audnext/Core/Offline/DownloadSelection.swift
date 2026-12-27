@@ -210,14 +210,14 @@ extension OfflineBook {
 
   mutating func restore(_ checkpoint: DownloadCheckpoint) throws {
     guard status == .incomplete, let transferId, !transferId.isEmpty, checkpoint.transfer == transferId else { return }
+    // A later full write already includes this file. It may be a sparse
+    // selection, so its unrelated gaps cannot be filled by this marker.
+    guard selection?.ready.contains(checkpoint.through) != true else { return }
     var restored = self
     try restored.promote(checkpoint.through, bytes: checkpoint.bytes)
     guard var parts = restored.selection else { throw ReaderError.invalidResponse }
     parts.ready.formUnion(parts.requested.filter { $0 <= checkpoint.through })
     guard try DownloadSelection.size(parts.ready, in: manifest) == checkpoint.bytes else {
-      // A more recent full inventory write can already contain the next
-      // track. A stale cursor must never erase that newer confirmation.
-      if parts.ready == selection?.ready { return }
       throw ReaderError.invalidResponse
     }
     restored.selection = parts

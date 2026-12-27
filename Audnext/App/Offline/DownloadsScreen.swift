@@ -29,13 +29,16 @@ struct DownloadsScreen: View {
     case .all: return true
     case .available: return downloads.allowed && copy.valid
     case .unfinished: return copy.status == .incomplete || copy.status == .damaged
-    case .issues: return downloads.problems[copy.id] != nil || (copy.status != .incomplete && !copy.valid)
+    case .issues: return downloads.problems[copy.id] != nil || copy.needsAttention
     }
   }
 
   var body: some View {
     let ordered = downloads.ordered(by: reader.settings.downloadSort)
-    let due = ordered.filter { $0.needsCheck() && $0.id != downloads.active && !downloads.busy.contains($0.id) }
+    let queued = Set(downloads.waiting)
+    let due = ordered.filter {
+      $0.needsCheck() && $0.id != downloads.active && !queued.contains($0.id) && !downloads.busy.contains($0.id)
+    }
     let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
     let books = ordered.filter { matches($0, term: term) }
     List {
@@ -97,9 +100,8 @@ struct DownloadsScreen: View {
               }
           }
         } header: {
-          HStack {
+          DownloadActions {
             DownloadTotal(books, active: downloads.active)
-            Spacer()
             Menu {
               sorting
             } label: {
@@ -181,6 +183,20 @@ struct DownloadsScreen: View {
 
 }
 
+/// Let the labels decide when to stack instead of truncating buttons on
+/// compact iPhones, with Display Zoom or when using larger text.
+struct DownloadActions<Content: View>: View {
+  @ViewBuilder var content: Content
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 16) { content.fixedSize(horizontal: true, vertical: false) }
+      VStack(alignment: .leading, spacing: 12) { content }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
 private struct DownloadTotal: View {
   @Environment(ReaderContext.self) private var reader
   private let count: Int
@@ -208,6 +224,8 @@ private struct DownloadRow: View {
   private var downloads: Downloads { reader.downloads }
   private var active: Bool { downloads.active == copy.id || downloads.waiting.contains(copy.id) }
   private var playable: Bool { copy.valid && downloads.allowed }
+  private var canAdd: Bool { reader.online && downloads.allowed && !active && copy.canExtend }
+  private var canContinue: Bool { playable && !active && copy.status == .incomplete }
 
   var body: some View {
     let downloaded = downloads.displayedBytes(copy)
@@ -256,15 +274,15 @@ private struct DownloadRow: View {
       if let issue = downloads.problems[copy.id] {
         Text(issue).font(.caption).foregroundStyle(Color.rust)
       }
-      if copy.selection != nil {
-        HStack {
-          if reader.online && downloads.allowed && !active && copy.canExtend {
+      if copy.selection != nil && (canAdd || (playable && active) || canContinue) {
+        DownloadActions {
+          if canAdd {
             Button("追加下载", systemImage: "plus.circle", action: add)
           }
           if playable && active {
             Button("播放已下载", systemImage: "play.fill") { play() }
           }
-          if playable && !active && copy.status == .incomplete {
+          if canContinue {
             Button("继续下载", systemImage: "arrow.down.circle") { downloads.resume(copy.id) }
               .disabled(!reader.online)
           }
@@ -272,7 +290,7 @@ private struct DownloadRow: View {
         .font(.subheadline.weight(.medium)).buttonStyle(.borderless)
         .disabled(downloads.busy.contains(copy.id))
       }
-      HStack {
+      DownloadActions {
         if playable { NavigationLink("专辑详情", value: ReaderRoute.book(copy.book.id, version: copy.id)) }
         if let slot = downloads.waiting.firstIndex(of: copy.id), slot > 0, downloads.active != copy.id {
           Button("优先下载") { downloads.prioritize(copy.id) }
@@ -281,9 +299,8 @@ private struct DownloadRow: View {
           Button("修复下载") { downloads.resume(copy.id) }
             .disabled(!reader.online || !downloads.allowed || downloads.busy.contains(copy.id))
         } else if reader.online && (copy.status != .incomplete || copy.hasLocalAudio) && !active {
-          Button("更新许可与同步") { renew() }.disabled(downloads.busy.contains(copy.id) || active)
+          Button("更新许可与同步") { renew() }.disabled(!downloads.allowed || downloads.busy.contains(copy.id))
         }
-        Spacer()
         Button("移除", role: .destructive) { remove() }.disabled(downloads.busy.contains(copy.id))
       }
       .font(.subheadline.weight(.medium))

@@ -10,11 +10,10 @@ struct BookDownload: View {
     if let version = book.mediaVersionId {
       Group {
         if let saved = reader.downloads.books[version] {
-          HStack(spacing: 12) {
+          DownloadActions {
             NavigationLink(value: ReaderRoute.downloads) {
               Label(reader.downloads.state(saved), systemImage: "arrow.down.circle")
             }
-            Spacer(minLength: 0)
             if saved.canExtend && canDownload && !reader.downloads.waiting.contains(version)
               && reader.downloads.active != version
             {
