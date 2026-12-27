@@ -85,7 +85,9 @@ struct AlbumSections: View {
       HStack(spacing: 10) {
         Text("共 \(timeline.sections.count) 集").font(.subheadline).foregroundStyle(Color.muted)
         Spacer()
-        if let chapter = timeline.chapter(at: position), position > 0 || reader.player.book?.id == book.id {
+        let same =
+          reader.player.book?.id == book.id && reader.player.timeline?.mediaVersionId == timeline.mediaVersionId
+        if let chapter = timeline.chapter(at: same ? reader.player.displayedMs : position), position > 0 || same {
           Button("定位", systemImage: "scope") {
             withAnimation(motion ? .easeOut(duration: 0.25) : nil) {
               outer.scrollTo(AlbumAnchor.sections, anchor: .top)

@@ -180,3 +180,47 @@ final class ReaderLibrary {
     trackChange?(value, item, track)
   }
 }
+
+/// Presentation only. A local session can precede its first server receipt.
+/// Read the live clock in the card so the whole home page need not refresh
+/// on every player time observation.
+struct HomeResume: Sendable {
+  let id: ReaderID
+  let version: ReaderID
+  let title: String
+  let cover: Cover?
+  let duration: Int64?
+  let playable: Bool
+  let savedMs: Int64?
+  var live: Bool { savedMs == nil }
+
+  @MainActor init?(library: ReaderID?, player: ReaderPlayer, recent: ContinuingBook?) {
+    if let book = player.book, let timeline = player.timeline, book.id == player.current?.itemId,
+      book.mediaVersionId == timeline.mediaVersionId, book.canPlay, player.hasSession,
+      library == nil || library == book.libraryId
+    {
+      id = book.id
+      version = timeline.mediaVersionId
+      title = book.title
+      cover = book.cover
+      duration = timeline.durationMs
+      playable = true
+      savedMs = nil
+    } else if let recent {
+      id = recent.id
+      version = recent.position.mediaVersionId
+      title = recent.title
+      cover = recent.preview?.cover
+      duration = recent.preview?.durationMs
+      playable = recent.preview?.playable != false
+      savedMs = recent.position.bookMs
+    } else {
+      return nil
+    }
+  }
+
+  @MainActor func isCurrent(_ player: ReaderPlayer) -> Bool {
+    player.current?.itemId == id && player.book?.id == id && player.timeline?.mediaVersionId == version
+      && (player.hasSession || player.state == .paused)
+  }
+}

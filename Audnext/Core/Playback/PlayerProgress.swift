@@ -36,13 +36,13 @@ extension ReaderPlayer {
     guard let book, hasSession else { return }
     lastNowPlayingSecond = positionMs / 1000
     if supportsFavorites && networkAvailable, let timeline {
-      let track = timeline.track(at: min(positionMs, range.upperBound - 1)).id
+      let track = timeline.track(at: min(displayedMs, range.upperBound - 1)).id
       hearts.select(item: book.id, version: timeline.mediaVersionId, track: track)
     } else if hearts.target != nil {
       hearts.reset()
     }
     let grouped = current?.selection != nil || !queue.isEmpty || sequenceOffset > 0
-    let index = grouped ? sequenceOffset : timeline?.chapterIndex(at: positionMs) ?? 0
+    let index = grouped ? sequenceOffset : timeline?.chapterIndex(at: displayedMs) ?? 0
     let count = grouped ? sequenceOffset + queue.count + 1 : timeline?.sections.count ?? 1
     output.update(
       PlayingInfo(

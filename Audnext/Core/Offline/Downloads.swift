@@ -610,12 +610,17 @@ extension Downloads {
 extension Downloads {
   func localMatch(_ entry: PlayRequest) -> OfflineBook? {
     guard allowed else { return nil }
-    let expected = entry.download ?? entry.selection?.version ?? entry.position?.mediaVersionId
-    let copies = books.values.filter { copy in
-      copy.book.id == entry.itemId && copy.valid && (expected == nil || copy.id == expected)
+    if let expected = entry.download ?? entry.selection?.version ?? entry.position?.mediaVersionId {
+      guard let copy = books[expected], copy.book.id == entry.itemId, copy.valid else { return nil }
+      return copy
     }
     // Without a known edition, never guess between multiple local versions.
-    return copies.count == 1 ? copies.first : nil
+    var found: OfflineBook?
+    for copy in books.values where copy.book.id == entry.itemId && copy.valid {
+      if found != nil { return nil }
+      found = copy
+    }
+    return found
   }
 
   func continueLocally(

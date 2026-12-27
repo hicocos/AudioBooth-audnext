@@ -12,7 +12,7 @@ struct ChapterRow: View {
     let player = reader.player
     let same = book.id == player.book?.id && book.mediaVersionId == player.timeline?.mediaVersionId
     let ms = same ? player.positionMs : progress
-    let selected = (ms > 0 || same) && book.timeline?.chapter(at: ms)?.id == chapter.id
+    let selected = same ? player.chapter?.id == chapter.id : ms > 0 && book.timeline?.chapter(at: ms)?.id == chapter.id
     let playing = same && player.state == .playing && player.chapter?.id == chapter.id
     HStack(spacing: 10) {
       Group {
@@ -57,7 +57,7 @@ struct ChapterSheet: View {
       if let timeline = book.timeline {
         let same =
           reader.player.book?.id == book.id && reader.player.timeline?.mediaVersionId == timeline.mediaVersionId
-        let selected = timeline.chapter(at: same ? reader.player.positionMs : position)?.id
+        let selected = timeline.chapter(at: same ? reader.player.displayedMs : position)?.id
         let chapters = matches(timeline)
         ScrollViewReader { proxy in
           ScrollView {

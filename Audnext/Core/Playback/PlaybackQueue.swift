@@ -73,6 +73,21 @@ extension ReaderPlayer {
 
   func saveQueue() {
     guard queueFiles != nil, let current else { return }
+    if resumeAtChapter, current.selection != nil, timeline != nil, positionMs >= range.upperBound,
+      let next = queue.first
+    {
+      // Reopening the app should continue at the next selected episode.
+      // It may be non-adjacent or in an entirely different book.
+      persist(
+        SavedPlaybackQueue(
+          next,
+          following: Array(queue.dropFirst()),
+          cursor: next.position,
+          preceding: preceding + [current.inSequence]
+        )
+      )
+      return
+    }
     let point = timeline?.position(at: positionMs) ?? current.position
     persist(SavedPlaybackQueue(current, following: queue, cursor: point, preceding: preceding))
   }

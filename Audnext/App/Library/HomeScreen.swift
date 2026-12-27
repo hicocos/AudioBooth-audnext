@@ -5,6 +5,12 @@ struct HomeScreen: View {
   private var library: ReaderLibrary { reader.library }
 
   var body: some View {
+    let featured = HomeResume(
+      library: library.selectedLibrary,
+      player: reader.player,
+      recent: library.listening.items.first
+    )
+    let others = library.listening.items.prefix(4).filter { $0.id != featured?.id }.prefix(3)
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 20) {
         header
@@ -15,7 +21,7 @@ struct HomeScreen: View {
             Image(systemName: "chevron.right")
           }.font(.subheadline.weight(.semibold)).readerCard()
         }
-        if let lead = library.listening.items.first {
+        if let lead = featured {
           ResumeFeature(book: lead)
         } else if library.listening.loading
           || !library.listening.loaded && library.listening.problem == nil && library.homeError == nil
@@ -57,10 +63,10 @@ struct HomeScreen: View {
               Color.muted
             )
           }
-          if library.listening.items.count > 1 {
+          if !others.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
               SectionTitle("最近在听", route: .continuing)
-              ForEach(library.listening.items.dropFirst().prefix(3)) { book in ContinuingRow(book: book) }
+              ForEach(others) { book in ContinuingRow(book: book) }
             }
           }
           if !home.continueSeries.isEmpty { BookRail(title: "接着听系列", books: home.continueSeries) }
@@ -144,11 +150,10 @@ private struct PlaceholderFeature: View {
 private struct ResumeFeature: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.dynamicTypeSize) private var type
-  let book: ContinuingBook
+  let book: HomeResume
 
   private var ms: Int64 {
-    reader.player.book?.id == book.id && reader.player.timeline?.mediaVersionId == book.position.mediaVersionId
-      ? reader.player.positionMs : book.position.bookMs
+    book.isCurrent(reader.player) ? reader.player.positionMs : book.savedMs ?? 0
   }
 
   var body: some View {
@@ -157,35 +162,47 @@ private struct ResumeFeature: View {
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
       : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
     layout {
-      NavigationLink(value: ReaderRoute.book(book.id)) {
-        BookArtwork(cover: book.preview?.cover, title: book.title, size: 360, radius: 16)
+      NavigationLink(value: ReaderRoute.book(book.id, version: book.version)) {
+        BookArtwork(cover: book.cover, title: book.title, size: 360, radius: 16)
           .frame(width: 109, height: 123)
           .shadow(color: Color.black.opacity(0.12), radius: 8, y: 5)
       }.buttonStyle(.plain).accessibilityLabel("查看专辑")
       VStack(alignment: .leading, spacing: 8) {
         NavigationLink(value: ReaderRoute.continuing) {
-          Label("上次听到", systemImage: "waveform").font(.caption.weight(.semibold))
+          Label(book.live ? "当前在听" : "上次听到", systemImage: "waveform").font(.caption.weight(.semibold))
         }
-        NavigationLink(value: ReaderRoute.book(book.id)) {
+        NavigationLink(value: ReaderRoute.book(book.id, version: book.version)) {
           Text(book.title).font(.title3.bold()).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(Color.ink)
         }
-        if let total = book.preview?.durationMs, total > 0 {
+        if let total = book.duration, total > 0 {
           Text("听至 \(ListeningTime.clock(ms)) · \(ListeningTime.percent(ms, of: total))")
             .font(.caption.monospacedDigit()).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.72)
           ProgressView(value: ListeningTime.fraction(ms, of: total))
         } else {
           Text(ListeningTime.clock(ms)).font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
         }
-        if reader.rules.webPlayback, book.preview?.playable != false {
+        if reader.rules.webPlayback, book.playable {
           Button {
-            reader.play(PlayRequest(book.id, title: book.title))
+            if book.isCurrent(reader.player) {
+              reader.openPlayer(resumePaused: true)
+            } else if reader.online {
+              reader.play(PlayRequest(book.id, title: book.title))
+            } else if let copy = reader.downloads.localMatch(
+              PlayRequest(book.id, title: book.title, download: book.version)
+            ) {
+              reader.play(PlayRequest(book.id, title: book.title, download: copy.id))
+            } else {
+              reader.message = "此版本未下载或许可已过期，请联网后重试。"
+            }
           } label: {
-            Label("继续收听", systemImage: "play.fill").font(.subheadline.bold())
-              .padding(.horizontal, 15).frame(minHeight: 40)
-              .foregroundStyle(Color.onForest).background(Color.forest, in: Capsule())
+            Label(book.live && reader.player.wantsPlayback ? "打开播放器" : "继续收听", systemImage: "play.fill").font(
+              .subheadline.bold()
+            )
+            .padding(.horizontal, 15).frame(minHeight: 40)
+            .foregroundStyle(Color.onForest).background(Color.forest, in: Capsule())
           }
         } else {
-          NavigationLink("查看详情", value: ReaderRoute.book(book.id))
+          NavigationLink("查看详情", value: ReaderRoute.book(book.id, version: book.version))
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
     }.frame(minHeight: 128).readerCard()

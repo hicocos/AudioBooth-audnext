@@ -153,6 +153,9 @@ func creationTimeoutUsesSameKeyAndBody(retryRateLimited: Bool) async throws {
   let last = PlayRequest(ReaderID(), title: "晚风")
   player.play(entries[0], then: [entries[1], last])
   await player.operation?.value
+  let live = try #require(HomeResume(library: nil, player: player, recent: nil))
+  #expect(live.live && live.id == edition.item && live.isCurrent(player))
+  #expect(HomeResume(library: ReaderID(), player: player, recent: nil) == nil)
   #expect(audio.info?.durationMs == 60_000)
   #expect(audio.info?.selection == entries[0].id && audio.info?.queueCount == 3 && audio.info?.queueIndex == 0)
   audio.tick(59_500)
@@ -296,4 +299,46 @@ func creationTimeoutUsesSameKeyAndBody(retryRateLimited: Bool) async throws {
   player.queue = [entries[1], tail]
   player.removeDownloadedEntries(edition.version)
   #expect(player.preceding.isEmpty && player.queue == [tail] && player.savedQueue == updated)
+}
+
+@Test @MainActor func sleepingAtEpisodeEndPresentsOneTrackAndResumesTheNext() async throws {
+  let edition = Edition()
+  let layout: Timeline = try Wire.decode(from: Data(edition.layout.utf8))
+  let entries = layout.tracks.map {
+    PlayRequest(edition.item, title: "海岸", selection: TrackSelection(version: layout.mediaVersionId, track: $0))
+  }
+  let stub = Stub { request, _ in
+    let path = request.url?.path ?? ""
+    if path.hasSuffix("/\(edition.item)") { return Response(200, data: edition.detail) }
+    if path.hasSuffix("/skip-settings") { return Response(404) }
+    if path.hasSuffix("/sessions") { return Response(201, data: edition.playback()) }
+    if path.hasSuffix("/close") { return Response(200, data: Data(edition.lease("closed").utf8)) }
+    if path.hasSuffix("/sync/batches") { return try Edition.receipt(#require(request.httpBody)) }
+    throw ReaderError.invalidResponse
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer { try? FileManager.default.removeItem(at: files.folder) }
+  let audio = OutputStub()
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  let player = ReaderPlayer(api: api, sessions: sessions, progress: progress, output: audio)
+  player.restoreQueue(from: files)
+  player.play(entries[0], then: [entries[1]])
+  await player.operation?.value
+  player.setSleep(chapters: 1)
+  audio.tick(60_000)
+  #expect(player.positionMs == 60_000 && player.state == .paused && !player.wantsPlayback)
+  #expect(player.current?.id == entries[0].id && player.track?.id == edition.first && audio.info?.chapter == "上集")
+  #expect(audio.loads == 1 && audio.current == nil)
+  let cold = ReaderPlayer(api: api, sessions: sessions, progress: progress, output: OutputStub())
+  cold.restoreQueue(from: files)
+  #expect(cold.savedQueue?.current.id == entries[1].id && cold.savedQueue?.preceding == [entries[0]])
+  #expect(!cold.hasSession && cold.savedQueue?.following.isEmpty == true)
+  audio.control?(.play)
+  await player.operation?.value
+  #expect(audio.loads == 2 && player.state == .playing && audio.mediaMs == 0)
+  #expect(player.current?.id == entries[1].id && player.track?.id == edition.second && audio.info?.chapter == "下集")
+  #expect(await stub.count("/api/v1/playback/sessions") == 1)
+  await player.shutDown()
 }

@@ -38,7 +38,7 @@ final class ReaderPlayer {
   var sleep: SleepPlan?
   var loop: ListeningLoop? { didSet { if oldValue != loop { updateLoopBoundary() } } }
   var finishChapter = false
-  @ObservationIgnored var resumeAtChapter = false
+  var resumeAtChapter = false
   var wantsPlayback = false
   var waitingForConnection = false
   var networkAvailable = true { didSet { if networkAvailable != oldValue { publish() } } }
@@ -99,8 +99,16 @@ final class ReaderPlayer {
     output.control = { [weak self] command in self?.handle(command) }
   }
 
-  var chapter: Chapter? { timeline?.chapter(at: positionMs) }
-  var track: Track? { timeline?.track(at: positionMs) }
+  // At a sleep boundary the sync cursor points at the next millisecond.
+  // Keep the completed episode visible until the reader resumes.
+  var displayedMs: Int64 {
+    if resumeAtChapter || (current?.selection != nil && positionMs == range.upperBound) {
+      return max(range.lowerBound, positionMs - 1)
+    }
+    return positionMs
+  }
+  var chapter: Chapter? { timeline?.chapter(at: displayedMs) }
+  var track: Track? { timeline?.track(at: displayedMs) }
   var durationMs: Int64 { timeline?.durationMs ?? 0 }
   var range: ClosedRange<Int64> {
     if let track = current?.selection?.track, timeline != nil {
@@ -189,6 +197,7 @@ final class ReaderPlayer {
       if !keepList {
         loop = nil
         replaceFollowing(following ?? [], after: entry, precededBy: earlier)
+        if positionMs >= range.upperBound { seek(chapterStart(range.lowerBound)) }
         if case .episodes(let count) = sleep { setSleep(chapters: count) }
         publish()
       }
@@ -349,6 +358,7 @@ final class ReaderPlayer {
     wantsPlayback = false
     interruptionResume = false
     current = nil
+    resumeAtChapter = false
     resumeChoice = nil
     pausedSeek = nil
     book = nil
