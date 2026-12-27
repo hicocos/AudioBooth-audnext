@@ -123,6 +123,10 @@ final class AudioPlayer: AudioOutput {
     return true
   }
 
+  func limitPlayback(to ms: Int64?) {
+    player.currentItem?.forwardPlaybackEndTime = ms.map { CMTime(value: $0, timescale: 1_000) } ?? .invalid
+  }
+
   func fullyBuffered(through endMs: Int64) -> Bool {
     guard endMs > 0, let item = player.currentItem, item.status == .readyToPlay,
       !item.isPlaybackBufferEmpty, item.isPlaybackLikelyToKeepUp, !preparing,

@@ -51,6 +51,7 @@ extension ReaderPlayer {
     positionMs = ms
     state = wantsPlayback ? .buffering : .paused
     try output.load(.stream(permission), at: resource.assetTime(ms), id: id)
+    updateLoopBoundary()
     if wantsPlayback {
       try output.play(rate: speed)
       watchStall()
@@ -89,6 +90,7 @@ extension ReaderPlayer {
     recoveryCount = 0
     state = wantsPlayback ? .buffering : .paused
     positionMs = target
+    updateLoopBoundary()
     record(.seek)
     publish()
     if wantsPlayback {
@@ -241,7 +243,7 @@ extension ReaderPlayer {
 
   func finishSlice() {
     guard let slice, wantsPlayback else { return }
-    let end = min(slice.endMs, range.upperBound)
+    let end = min(loopBoundary ?? slice.endMs, range.upperBound)
     if positionMs + 2000 < end {
       // EOF while a manifest is still being produced or the network drops
       // cannot imply that the reader heard the missing tail.
@@ -280,7 +282,7 @@ extension ReaderPlayer {
       advanceQueue()
       return
     }
-    let start = min(skip?.start(in: timeline, at: ms) ?? ms, range.upperBound)
+    let start = loop == nil ? min(skip?.start(in: timeline, at: ms) ?? ms, range.upperBound) : ms
     guard start < range.upperBound else { advanceQueue(); return }
     if start == positionMs, advanceIfStaged(at: start) { return }
     if start != positionMs, repositionCurrent(at: start) { return }
@@ -319,9 +321,10 @@ extension ReaderPlayer {
       next > positionMs, next == slice?.endMs,
       next < range.upperBound || nextEpisode?.offsetMs == next
     else { return false }
+    if let loop, next >= loop.end { return false }
     if case .chapter(let end) = sleep, end <= next { return false }
     if case .episodes(1) = sleep, next >= range.upperBound { return false }
-    if let skip, skip.introSeconds > 0 || skip.outroSeconds > 0,
+    if loop == nil, let skip, skip.introSeconds > 0 || skip.outroSeconds > 0,
       timeline.chapterIndex(at: next - 1) != timeline.chapterIndex(at: next)
     {
       return false
@@ -424,6 +427,7 @@ extension ReaderPlayer {
     outputId = staged.id
     access = staged.access
     slice = staged.slice
+    updateLoopBoundary()
     playback = staged.playback
     mode = staged.playback?.mode
     if timeline?.track(at: ms).id != forcedTrack { forcedTrack = nil }

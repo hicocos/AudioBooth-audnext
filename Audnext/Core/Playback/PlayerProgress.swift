@@ -132,6 +132,17 @@ extension ReaderPlayer {
       endSleep()
       return
     }
+    if let loop, target >= loop.end {
+      if let next = loop.next {
+        positionMs = loop.end
+        save(meter?.sample(at: loop.end) ?? [])
+        settle(readOutput: false)
+        self.loop = next
+        seek(loop.start)
+        return
+      }
+      self.loop = nil
+    }
     positionMs = target
     save(meter?.sample(at: target) ?? [])
     if let stableAfter, target >= stableAfter {
@@ -141,7 +152,7 @@ extension ReaderPlayer {
     }
     if target / 1000 != lastNowPlayingSecond { publish() }
     if target == range.upperBound { transition(to: target); return }
-    if let skip {
+    if loop == nil, let skip {
       if let oldChapter {
         let end = skip.audibleRange(of: oldChapter).upperBound
         if previous < end, target >= end, end < oldChapter.endMs {

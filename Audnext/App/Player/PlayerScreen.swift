@@ -7,11 +7,13 @@ struct PlayerScreen: View {
   @Environment(\.readerMotion) private var animate
   @State private var panel: Panel?
   @State private var captured: Position?
+  @State private var repeatTarget: RepeatScope?
   @State private var capturedMember: CollectionMember?
   @State private var capturedTitle: String?
   @State private var feedback: FeedbackTopic?
   private enum Panel: String, Identifiable {
-    case speed, sleep, effects, captions, source, queue, bookmarks, chapters, skip, addTrack, history, feedback, share,
+    case speed, sleep, effects, loop, captions, source, queue, bookmarks, chapters, skip, addTrack, history, feedback,
+      share,
       jump
     var id: String { rawValue }
   }
@@ -74,6 +76,8 @@ struct PlayerScreen: View {
       case .feedback: FeedbackComposer(topic: feedback)
       case .speed: SpeedPanel()
       case .effects: EffectsPanel()
+      case .loop:
+        if let repeatTarget { RepeatPanel(scope: repeatTarget, chapter: player.chapter, loop: player.loop) }
       case .source: SourcePanel()
       case .captions: CaptionScreen()
       case .sleep: SleepPanel()
@@ -130,6 +134,11 @@ struct PlayerScreen: View {
     Menu {
       if reader.online && player.book != nil {
         Button("本书收听明细", systemImage: "clock.arrow.circlepath") { panel = .history }
+      }
+      if let target = player.repeatScope {
+        Button("片段复听", systemImage: "repeat") {
+          repeatTarget = target; panel = .loop
+        }
       }
       if player.timeline != nil { Button("字幕跟读", systemImage: "captions.bubble") { panel = .captions } }
       if player.timeline != nil { Button("切换播放来源", systemImage: "arrow.triangle.swap") { panel = .source } }
@@ -243,6 +252,20 @@ struct PlayerScreen: View {
         .readerCard(inset: 16)
       } else {
         PlayerScrubber { showTimeJump() }
+        if let loop = player.loop {
+          HStack(spacing: 6) {
+            Button {
+              if let target = player.repeatScope { repeatTarget = target; panel = .loop }
+            } label: {
+              Label(
+                "\(ListeningTime.clock(loop.start)) – \(ListeningTime.clock(loop.end)) · \(loop.label)",
+                systemImage: "repeat"
+              )
+              .font(.caption.weight(.medium).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            SymbolButton("结束复听", "xmark.circle") { player.loop = nil }
+          }.padding(.leading, 14).background(Color.foam, in: Capsule())
+        }
         PlayerTransport(compact: compact)
       }
       HStack(spacing: 0) {

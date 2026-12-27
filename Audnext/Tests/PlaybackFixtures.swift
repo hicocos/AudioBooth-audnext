@@ -114,6 +114,8 @@ final class OutputStub: AudioOutput {
   var info: PlayingInfo?
   var upcoming: ReaderID?
   var advances = 0
+  var limit: Int64?
+  func limitPlayback(to ms: Int64?) { limit = ms }
   var loads = 0
   var seeks = 0
   var canSeek = true
@@ -149,7 +151,7 @@ final class OutputStub: AudioOutput {
   }
   func play(rate: Double) throws { if let current { event?(current, .playing) } }
   func pause() {}
-  func clear() { current = nil; mediaMs = nil; upcoming = nil }
+  func clear() { limit = nil; current = nil; mediaMs = nil; upcoming = nil }
   func stop() { clear() }
   func update(_ info: PlayingInfo?) { self.info = info }
 

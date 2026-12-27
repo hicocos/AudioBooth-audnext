@@ -36,6 +36,7 @@ final class ReaderPlayer {
   var skipStore: SkipStore?
   var skip: SkipSettings?
   var sleep: SleepPlan?
+  var loop: ListeningLoop? { didSet { if oldValue != loop { updateLoopBoundary() } } }
   var finishChapter = false
   @ObservationIgnored var resumeAtChapter = false
   var wantsPlayback = false
@@ -186,6 +187,7 @@ final class ReaderPlayer {
     let keepList = sameEntry && entry.selection == nil && following == nil
     if sameEntry, entry.position == nil, hasSession, book != nil {
       if !keepList {
+        loop = nil
         replaceFollowing(following ?? [], after: entry, precededBy: earlier)
         if case .episodes(let count) = sleep { setSleep(chapters: count) }
         publish()
@@ -335,6 +337,7 @@ final class ReaderPlayer {
     playback = nil
     mode = nil
     clearOutput()
+    loop = nil
     hearts.reset()
     output.update(nil)
     return old
@@ -562,6 +565,7 @@ final class ReaderPlayer {
 
   func timerExpired() {
     guard case .until = sleep else { return }
+    loop = nil
     if finishChapter, wantsPlayback, let chapter, positionMs < min(chapter.endMs, range.upperBound) {
       cancelSleep()
       sleep = .chapter(min(chapter.endMs, range.upperBound))
@@ -574,6 +578,7 @@ final class ReaderPlayer {
   func setSleep(chapters count: Int) {
     cancelSleep()
     guard let timeline, count > 0 else { return }
+    loop = nil
     if current?.selection != nil {
       sleep = .episodes(min(count, 1 + queue.prefix { $0.selection != nil }.count))
       return
@@ -651,6 +656,7 @@ final class ReaderPlayer {
   }
 
   private func move(to next: PlayRequest, earlier: [PlayRequest], following: [PlayRequest]) {
+    loop = nil
     let playing = wantsPlayback
     guard let episode = compatibleEpisode(next), let timeline else {
       let plan = sleep
@@ -678,6 +684,7 @@ final class ReaderPlayer {
     guard let timeline, let current else { return }
     resumeAtChapter = false
     let target = max(range.lowerBound, min(ms, range.upperBound - 1))
+    if let loop, !(loop.start..<loop.end).contains(target) { self.loop = nil }
     if case .chapter(let end) = sleep, target >= end { cancelSleep() }
     guard hasSession else {
       if !wantsPlayback && !opening && state == .paused {

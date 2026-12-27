@@ -64,6 +64,7 @@ protocol AudioOutput: AnyObject {
   func seekInItem(to ms: Int64, id: ReaderID) -> Bool
   func stage(_ source: AudioSource, id: ReaderID) -> Bool
   func discardUpcoming()
+  func limitPlayback(to ms: Int64?)
   func advance(to id: ReaderID) -> Bool
   func play(rate: Double) throws
   func pause()
@@ -79,6 +80,7 @@ extension AudioOutput {
   func seekInItem(to ms: Int64, id: ReaderID) -> Bool { false }
   func stage(_ source: AudioSource, id: ReaderID) -> Bool { false }
   func discardUpcoming() {}
+  func limitPlayback(to ms: Int64?) {}
   func advance(to id: ReaderID) -> Bool { false }
 }
 

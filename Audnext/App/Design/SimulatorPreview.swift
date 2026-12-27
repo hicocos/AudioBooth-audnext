@@ -18,6 +18,14 @@ struct SimulatorPreview: View {
         Group {
           if mode == "effects" {
             EffectsPanel()
+          } else if mode == "repeat", let current = reader.player.current, let timeline = reader.player.timeline {
+            let scope = RepeatScope(
+              member: current.id,
+              sequence: reader.player.sequenceID,
+              version: timeline.mediaVersionId,
+              bounds: reader.player.range
+            )
+            RepeatPanel(scope: scope, chapter: reader.player.chapter, loop: nil)
           } else if mode == "search" {
             NavigationStack { SearchScreen() }
           } else if ["book", "notes", "related", "intro"].contains(mode),
@@ -46,7 +54,7 @@ struct SimulatorPreview: View {
         view.library.account = try await api.account()
         view.unread = 2
         await view.library.reloadHome()
-        if mode == "player" || mode == "night" || mode == "effects" {
+        if ["player", "night", "effects", "repeat"].contains(mode) {
           view.tab = .player
           let detail = try await api.book(fixture.book)
           view.player.book = detail
