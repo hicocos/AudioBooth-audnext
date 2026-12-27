@@ -11,15 +11,16 @@ final class Downloads {
   let audio: AudioFiles
   let sessions: PlaybackSessions
   let progress: ProgressQueue
-  private(set) var books: [ReaderID: OfflineBook] = [:]
+  private(set) var books: [ReaderID: OfflineBook] = [:] { didSet { orderCache.removeAll() } }
+  @ObservationIgnored private var orderCache: [DownloadSort: [OfflineBook]] = [:]
   private(set) var positions: [ReaderID: LocalResume] = [:]
-  private(set) var active: ReaderID?
+  private(set) var active: ReaderID? { didSet { orderCache.removeAll() } }
   private(set) var transferTrack: Int?
   private(set) var transferBytes: Int64?
   private(set) var bytesPerSecond: Int64?
   @ObservationIgnored private var meter = TransferMeter()
   @ObservationIgnored private var verified = Set<Int>()
-  private(set) var waiting: [ReaderID] = []
+  private(set) var waiting: [ReaderID] = [] { didSet { orderCache.removeAll() } }
   private(set) var problems: [ReaderID: String] = [:]
   private(set) var busy: Set<ReaderID> = []
   private(set) var damaged = false
@@ -86,8 +87,14 @@ final class Downloads {
   }
 
   func ordered(by sort: DownloadSort) -> [OfflineBook] {
-    let order = Dictionary(waiting.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
-    return books.values.sorted {
+    // Read the observed inputs even on a cache hit, so a newly presented
+    // screen still tracks inventory, priority changes and the active row.
+    let copies = books
+    let active = active
+    let queued = waiting
+    if let cached = orderCache[sort] { return cached }
+    let order = Dictionary(queued.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+    let sorted = copies.values.sorted {
       if $0.id == active { return $1.id != active }
       if $1.id == active { return false }
       let left = order[$0.id] ?? Int.max
@@ -95,6 +102,8 @@ final class Downloads {
       if left != right { return left < right }
       return sort.precedes($0, $1)
     }
+    orderCache[sort] = sorted
+    return sorted
   }
 
   func state(_ copy: OfflineBook) -> String {
@@ -892,6 +901,7 @@ extension Downloads {
 /// installing a reader. Only the matching device directory can consume it.
 struct DownloadInventory: Sendable {
   static let queueFile = "transfer-queue.json"
+  let playback: Result<SavedPlaybackQueue?, ReaderError>
   let owner: String
   let folder: URL
   private(set) var books: [ReaderID: OfflineBook] = [:]
@@ -906,6 +916,7 @@ struct DownloadInventory: Sendable {
   init(files: DeviceFiles, identity: ReaderIdentity) throws {
     owner = identity.deviceKey
     folder = files.folder
+    do { playback = .success(try SavedPlaybackQueue.read(from: files)) } catch { playback = .failure(.storage) }
     for name in try files.names(ending: OfflineBook.suffix) {
       do {
         guard let saved: OfflineBook = try files.load(name), saved.file == name else { throw ReaderError.storage }

@@ -675,3 +675,42 @@ struct PlaybackRig {
   #expect(player.clockMs == 5_500)
   await player.shutDown()
 }
+
+@Test @MainActor func loadedQueueUsesOnlyTheMatchingDeviceInventoryAndPreservesDamagedRecords() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  let entries = rig.episodes
+  let upcoming = (3...1000).map { PlayRequest(ReaderID(), title: "第 \($0) 集") }
+  player.play(entries[0], then: [entries[1]] + upcoming)
+  await player.operation?.value
+  player.next()
+  await player.operation?.value
+  player.seek(88_888)
+  player.pause()
+  let snapshot = try DownloadInventory(files: rig.files, identity: player.api.identity)
+  let file = rig.files.folder.appendingPathComponent(SavedPlaybackQueue.file)
+  let corrupt = Data("incomplete write".utf8)
+  try corrupt.write(to: file)
+  func cold() -> ReaderPlayer {
+    ReaderPlayer(api: player.api, sessions: player.sessions, progress: player.progress, output: OutputStub())
+  }
+  let restored = cold()
+  restored.restoreQueue(from: rig.files, inventory: snapshot)
+  #expect(restored.savedQueue?.following == upcoming && restored.savedQueue?.preceding == [entries[0]])
+  #expect(restored.savedQueue?.current.position?.bookMs == 88_888 && restored.notice == nil)
+  let invalid = try DownloadInventory(files: rig.files, identity: player.api.identity)
+  let other = cold()
+  other.restoreQueue(from: rig.files, inventory: invalid)
+  #expect(other.savedQueue == nil && other.notice != nil && !invalid.damaged)
+  #expect(try Data(contentsOf: file) == corrupt)
+  let identity = ReaderIdentity(origin: Fixture.origin, userId: ReaderID(), deviceId: Fixture.device)
+  let otherFiles = try DeviceFiles(
+    identity: identity,
+    root: rig.files.folder.deletingLastPathComponent().deletingLastPathComponent()
+  )
+  let unrelated = cold()
+  unrelated.restoreQueue(from: otherFiles, inventory: snapshot)
+  #expect(unrelated.notice != nil && unrelated.savedQueue == nil && unrelated.queueFiles == nil)
+  await player.shutDown()
+}

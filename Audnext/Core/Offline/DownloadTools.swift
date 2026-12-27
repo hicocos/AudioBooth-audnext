@@ -17,8 +17,8 @@ enum DownloadSort: String, CaseIterable, Sendable {
     switch self {
     case .size where a.downloaded != b.downloaded: return a.downloaded > b.downloaded
     case .expiry:
-      let left = a.status == .ready ? a.expires : .distantFuture
-      let right = b.status == .ready ? b.expires : .distantFuture
+      let left = a.hasLocalAudio ? a.expires : .distantFuture
+      let right = b.hasLocalAudio ? b.expires : .distantFuture
       if left != right { return left < right }
     case .recent where a.added != b.added: return a.added > b.added
     default: break

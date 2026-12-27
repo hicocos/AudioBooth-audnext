@@ -109,7 +109,7 @@ final class ReaderContext {
     } else {
       try files.save(rules, as: "site.json")
     }
-    player.restoreQueue(from: files)
+    player.restoreQueue(from: files, inventory: inventory)
     player.privateLockScreen = settings.privateLockScreen
     player.preferDownloaded = settings.preferDownloaded
     player.switchOnDisconnect = settings.switchOnDisconnect

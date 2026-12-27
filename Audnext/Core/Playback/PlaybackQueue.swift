@@ -49,6 +49,31 @@ struct SavedPlaybackQueue: Codable, Equatable, Sendable {
     self.following = following
   }
 
+  /// Load the immutable sequence and its small cursor in the background
+  /// alongside the download inventory, before installing the reader.
+  static func read(from files: DeviceFiles) throws -> Self? {
+    guard let saved: Self = try files.load(file) else { return nil }
+    var seen = Set<CollectionMember>()
+    func accepted(_ item: PlayRequest) -> Bool {
+      guard !item.itemId.isEmpty, seen.insert(item.id).inserted else { return false }
+      if let selection = item.selection {
+        let track = selection.track
+        guard !selection.version.isEmpty, !track.id.isEmpty, track.ordinal > 0,
+          track.offsetMs >= 0, track.durationMs > 0, track.offsetMs <= Int64.max - track.durationMs,
+          item.download == nil || item.download == selection.version
+        else { return false }
+      }
+      return true
+    }
+    guard accepted(saved.current), (saved.preceding ?? []).allSatisfy(accepted),
+      saved.following.allSatisfy(accepted)
+    else { throw ReaderError.storage }
+    if saved.snapshotId != nil, let cursor: Cursor = try? files.load(Cursor.file) {
+      return saved.applying(cursor)
+    }
+    return saved
+  }
+
   /// A large, unchanged sequence is immutable on disk. A new list gets
   /// a new snapshot ID, so a crash between two writes cannot mix queues.
   fileprivate struct Cursor: Codable {
@@ -142,21 +167,17 @@ extension ReaderPlayer {
     queue = replacement
   }
 
-  func restoreQueue(from files: DeviceFiles) {
-    queueFiles = files
+  func restoreQueue(from files: DeviceFiles, inventory: DownloadInventory? = nil) {
     do {
-      guard let saved: SavedPlaybackQueue = try files.load(SavedPlaybackQueue.file) else { return }
-      var seen: Set<CollectionMember> = [saved.current.id]
-      guard !saved.current.itemId.isEmpty,
-        (saved.preceding ?? []).allSatisfy({ !$0.itemId.isEmpty && seen.insert($0.id).inserted }),
-        saved.following.allSatisfy({ !$0.itemId.isEmpty && seen.insert($0.id).inserted })
-      else { throw ReaderError.storage }
-      if saved.snapshotId != nil,
-        let cursor: SavedPlaybackQueue.Cursor = try? files.load(SavedPlaybackQueue.Cursor.file)
-      {
-        savedQueue = saved.applying(cursor)
+      guard files.folder.lastPathComponent == api.identity.deviceKey else { throw ReaderError.storage }
+      queueFiles = files
+      if let inventory {
+        guard inventory.owner == api.identity.deviceKey, inventory.folder == files.folder else {
+          throw ReaderError.storage
+        }
+        savedQueue = try inventory.playback.get()
       } else {
-        savedQueue = saved
+        savedQueue = try SavedPlaybackQueue.read(from: files)
       }
     } catch {
       notice = "上次的连播记录无法读取，仍可从书架继续播放。"
