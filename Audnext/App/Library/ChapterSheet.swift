@@ -209,7 +209,7 @@ struct TrackPicker: View {
         if downloading {
           Section {
             Text(book.title).font(.headline)
-            if let plan = copy?.selection {
+            if let copy, let plan = copy.selection {
               Text("已选入下载 \(plan.requested.count) 集 · 可收听 \(copy.valid ? plan.ready.count : 0) 集")
                 .foregroundStyle(Color.muted)
             }

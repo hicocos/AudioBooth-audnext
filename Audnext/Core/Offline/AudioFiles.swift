@@ -1,5 +1,11 @@
 import Foundation
 
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+
 #if canImport(CryptoKit)
 import CryptoKit
 #else
@@ -11,6 +17,47 @@ import CSHA
 actor AudioFiles {
   private let root: URL
   private let manager = FileManager.default
+
+  // This cache lives only in this reader's transfer actor. The filename
+  // already contains the version, resource and expected SHA-256. Replacing
+  // a file, a same-length edit or an mtime reset changes this identity.
+  private struct FileStamp: Equatable {
+    let device: UInt64
+    let inode: UInt64
+    let length: Int64
+    let written: Int64
+    let writtenNanos: Int64
+    let changed: Int64
+    let changedNanos: Int64
+
+    init(_ url: URL) throws {
+      var info = stat()
+      let failure = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+        guard let path else { return EINVAL }
+        return lstat(path, &info) == 0 ? 0 : errno
+      }
+      if failure == ENOENT || failure == ENOTDIR { throw ReaderError.damagedAudio }
+      guard failure == 0 else { throw ReaderError.storage }
+      guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { throw ReaderError.damagedAudio }
+      device = UInt64(truncatingIfNeeded: info.st_dev)
+      inode = UInt64(info.st_ino)
+      length = Int64(info.st_size)
+      #if canImport(Darwin)
+      let m = info.st_mtimespec
+      let c = info.st_ctimespec
+      #else
+      let m = info.st_mtim
+      let c = info.st_ctim
+      #endif
+      written = Int64(m.tv_sec)
+      writtenNanos = Int64(m.tv_nsec)
+      changed = Int64(c.tv_sec)
+      changedNanos = Int64(c.tv_nsec)
+    }
+  }
+
+  private var verifiedFiles: [URL: FileStamp] = [:]
+  private(set) var verificationReads = 0
 
   init(_ files: DeviceFiles) {
     root = files.folder.appendingPathComponent("audio", isDirectory: true)
@@ -37,7 +84,11 @@ actor AudioFiles {
   }
 
   private func verify(_ url: URL, entry: DownloadFile) throws -> Bool {
-    guard manager.fileExists(atPath: url.path), try length(url) == entry.lengthBytes else { return false }
+    do {
+      guard try FileStamp(url).length == entry.lengthBytes else { return false }
+    } catch ReaderError.damagedAudio {
+      return false
+    }
     let input = try FileHandle(forReadingFrom: url)
     defer { try? input.close() }
     #if canImport(CryptoKit)
@@ -67,14 +118,24 @@ actor AudioFiles {
     return bytes == entry.lengthBytes && digest.map { String(format: "%02x", $0) }.joined() == entry.sha256
   }
 
-  func verifiedURL(_ entry: DownloadFile, version: ReaderID) throws -> URL {
+  func verifiedURL(_ entry: DownloadFile, version: ReaderID, force: Bool = false) throws -> URL {
+    try Task.checkCancellation()
     let file = try url(entry, version: version)
-    guard try verify(file, entry: entry) else { throw ReaderError.damagedAudio }
+    let before = try FileStamp(file)
+    guard before.length == entry.lengthBytes else { throw ReaderError.damagedAudio }
+    if !force, verifiedFiles[file] == before { return file }
+    verifiedFiles[file] = nil
+    verificationReads &+= 1
+    guard try verify(file, entry: entry), try FileStamp(file) == before else { throw ReaderError.damagedAudio }
+    try Task.checkCancellation()
+    if verifiedFiles.count >= 128, let evict = verifiedFiles.keys.first { verifiedFiles[evict] = nil }
+    verifiedFiles[file] = before
     return file
   }
 
   func remove(_ version: ReaderID) throws {
     let folder = directory(version)
+    verifiedFiles = verifiedFiles.filter { $0.key.deletingLastPathComponent().path != folder.path }
     if manager.fileExists(atPath: folder.path) { try manager.removeItem(at: folder) }
   }
 

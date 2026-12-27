@@ -122,3 +122,33 @@ import Testing
   upgraded.status = .revoked
   #expect(!upgraded.valid)
 }
+
+@Test func verifiedAudioIsReusedOnlyWhileAnUnchangedFileIsPresent() async throws {
+  let copy = try authorizedBook(Edition())
+  let stub = Stub { request, _ in
+    let index = try #require(copy.manifest.files.firstIndex { $0.url == request.url?.path })
+    let file = copy.manifest.files[index]
+    return Response(206, data: Data([UInt8(index + 1)]), etag: file.etag, contentRange: "bytes 0-0/1")
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer { try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent()) }
+  let storage = AudioFiles(files)
+  try await storage.transfer(copy.manifest, api: api) { _ in }
+  let file = copy.manifest.files[0]
+  let url = try await storage.verifiedURL(file, version: copy.id)
+  for _ in 0..<25 { #expect(try await storage.verifiedURL(file, version: copy.id) == url) }
+  #expect(await storage.verificationReads == 1)
+  _ = try await storage.verifiedURL(file, version: copy.id, force: true)
+  #expect(await storage.verificationReads == 2)
+  let time = try #require(FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+  try await Task.sleep(for: .milliseconds(20))
+  try Data([42]).write(to: url)
+  try FileManager.default.setAttributes([.modificationDate: time], ofItemAtPath: url.path)
+  await #expect(throws: ReaderError.damagedAudio) { try await storage.verifiedURL(file, version: copy.id) }
+  try Data([1]).write(to: url, options: .atomic)
+  _ = try await storage.verifiedURL(file, version: copy.id)
+  #expect(await storage.verificationReads == 4)
+  try await storage.remove(copy.id)
+  await #expect(throws: ReaderError.damagedAudio) { try await storage.verifiedURL(file, version: copy.id) }
+}
