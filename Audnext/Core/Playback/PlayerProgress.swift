@@ -71,7 +71,17 @@ extension ReaderPlayer {
     guard let timeline, let book else { return }
     hasRecorded = true
     if current?.selection != nil || action == .play || resumeAtChapter { saveQueue() }
-    let position = timeline.position(at: ms ?? positionMs)
+    let instant = ms ?? positionMs
+    // The player's end position is exclusive. In a selection the next
+    // millisecond may be an unrelated, unselected episode. Persist the
+    // last audible instant until the next entry really starts.
+    let saved = current?.selection == nil ? instant : min(instant, range.upperBound - 1)
+    let position = timeline.position(at: saved)
+    if action == .listen, saved < instant, let lease = syncLease,
+      let branch = progress.branches[lease.branchId], position == branch.last
+    {
+      return
+    }
     journal?.record(action, book: book, point: position, heard: listenedMs)
     var queued = false
     if let lease = syncLease, offline == nil || lease.syncDeadlineAt > Date() {

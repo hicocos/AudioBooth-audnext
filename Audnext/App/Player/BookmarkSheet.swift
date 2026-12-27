@@ -168,7 +168,7 @@ struct BookmarkSheet: View {
   private func makeBookmark() async {
     guard let timeline = book.timeline else { return }
     if reader.player.book?.id == book.id, reader.player.timeline?.mediaVersionId == timeline.mediaVersionId {
-      edit(nil, point: timeline.position(at: reader.player.positionMs))
+      edit(nil, point: timeline.position(at: reader.player.displayedMs))
     } else if let albumPosition {
       edit(nil, point: timeline.position(at: albumPosition))
     } else {

@@ -72,7 +72,7 @@ struct PlayerScreen: View {
           )
         }
       case .share:
-        if let book = player.book { ShareBookSheet(book: book, at: player.positionMs) }
+        if let book = player.book { ShareBookSheet(book: book, at: player.displayedMs) }
       case .feedback: FeedbackComposer(topic: feedback)
       case .speed: SpeedPanel()
       case .effects: EffectsPanel()
@@ -168,7 +168,7 @@ struct PlayerScreen: View {
           }
         }
         Button("反馈播放问题", systemImage: "text.bubble") {
-          feedback = FeedbackTopic(book, at: player.positionMs)
+          feedback = FeedbackTopic(book, at: player.displayedMs)
           panel = .feedback
         }
         if let mode = player.mode {
@@ -210,7 +210,7 @@ struct PlayerScreen: View {
       }
       .onLongPressGesture {
         guard let timeline = player.timeline else { return }
-        captured = timeline.position(at: player.positionMs)
+        captured = timeline.position(at: player.displayedMs)
         panel = .bookmarks
       }
   }
@@ -287,7 +287,7 @@ struct PlayerScreen: View {
       if let timeline = player.timeline {
         HStack(spacing: 12) {
           Button {
-            captured = timeline.position(at: player.positionMs)
+            captured = timeline.position(at: player.displayedMs)
             panel = .bookmarks
           } label: {
             Label("在 \(ListeningTime.clock(player.clockMs)) 添加书签", systemImage: "plus")
@@ -317,7 +317,7 @@ struct PlayerScreen: View {
 
   private func showTimeJump() {
     guard let timeline = player.timeline else { return }
-    captured = timeline.position(at: player.positionMs)
+    captured = timeline.position(at: player.displayedMs)
     panel = .jump
   }
 

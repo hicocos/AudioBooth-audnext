@@ -238,3 +238,30 @@ private struct PlaybackRig {
   #expect(try updated())
   await player.shutDown()
 }
+
+@Test @MainActor func selectionEndNeverReportsAnUnheardTrack() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  player.progress.connected = false
+  player.play(rig.episodes[0], then: [rig.episodes[1]])
+  await player.operation?.value
+  player.setSleep(chapters: 1)
+  rig.output.tick(59_999)
+  player.checkpoint()
+  rig.output.tick(60_000)
+  let branch = try #require(player.progress.branches[rig.edition.branch])
+  #expect(player.positionMs == 60_000 && player.displayedMs == 59_999)
+  #expect(branch.last.bookMs == 59_999)
+  #expect(branch.events.allSatisfy { $0.position.trackId == rig.edition.first })
+  #expect(player.progress.problems.isEmpty)
+  player.resume()
+  await player.operation?.value
+  rig.output.tick(1_000)
+  player.pause()
+  let continued = try #require(player.progress.branches[rig.edition.branch])
+  let firstOnNewTrack = try #require(continued.events.first { $0.position.trackId == rig.edition.second })
+  #expect(firstOnNewTrack.action == .seek && firstOnNewTrack.position.trackMs == 0)
+  #expect(continued.last.trackId == rig.edition.second && continued.last.trackMs == 1_000)
+  await player.shutDown()
+}

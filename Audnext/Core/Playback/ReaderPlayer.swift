@@ -719,6 +719,7 @@ final class ReaderPlayer {
     forcedTrack = nil
     recoveryCount = 0
     if positionMs == episode.offsetMs {
+      record(.seek)
       transition(to: episode.offsetMs)
     } else {
       let start = skip?.start(in: timeline, at: episode.offsetMs) ?? episode.offsetMs
