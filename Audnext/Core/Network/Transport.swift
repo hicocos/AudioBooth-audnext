@@ -20,6 +20,7 @@ struct Request: Sendable {
   let key: ReaderID?
   let status: Int
   let range: ByteRange?
+  let avatar: AvatarUpload?
 
   init(
     _ method: Method,
@@ -28,7 +29,8 @@ struct Request: Sendable {
     body: Data? = nil,
     key: ReaderID? = nil,
     status: Int = 200,
-    range: ByteRange? = nil
+    range: ByteRange? = nil,
+    avatar: AvatarUpload? = nil
   ) {
     self.method = method
     self.path = "/api/v1/" + path
@@ -37,6 +39,7 @@ struct Request: Sendable {
     self.key = key
     self.status = status
     self.range = range
+    self.avatar = avatar
   }
 
   func make(origin: Origin, cookie: String?) throws -> URLRequest {
@@ -50,7 +53,14 @@ struct Request: Sendable {
     if method != .get {
       request.setValue(origin.value, forHTTPHeaderField: "Origin")
     }
-    if let body {
+    if let avatar {
+      guard method == .put && path == "/api/v1/me/avatar", cookie != nil,
+        body == nil && range == nil && key == nil
+      else { throw ReaderError.invalidResponse }
+      request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+      request.setValue(avatar.permit, forHTTPHeaderField: "X-Avatar-Upload")
+      request.httpBody = avatar.jpeg
+    } else if let body {
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
       request.httpBody = body
     }

@@ -5,8 +5,8 @@ struct LoginChallenge: Identifiable {
   let id = ReaderID()
   let html: String
 
-  init(site: Site, rules: VerificationRules) async throws {
-    let challenge = try await site.challenge(for: rules)
+  init(site: Site, rules: VerificationRules, scene: VerificationScene = .login) async throws {
+    let challenge = try await site.challenge(for: rules, scene: scene)
     var options: [String: Any] = [
       "captchaId": challenge.captchaId, "product": "bind", "protocol": "https://",
       "timeout": rules.timeoutMs, "hideSuccess": challenge.mode == "invisible" || rules.hideSuccess,

@@ -4,6 +4,7 @@ struct ProfileScreen: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(AppModel.self) private var model
   @State private var signingOut = false
+  @State private var editingAvatar = false
 
   var body: some View {
     ScrollView {
@@ -45,6 +46,10 @@ struct ProfileScreen: View {
           row("服务器与账号", icon: "server.rack", route: .accounts)
           Divider()
           if reader.online {
+            if reader.library.account?.administrator == false {
+              row("邮箱与提醒", icon: "envelope", route: .email)
+              Divider()
+            }
             row("设备管理", icon: "desktopcomputer", route: .devices)
             Divider()
           }
@@ -61,6 +66,7 @@ struct ProfileScreen: View {
     .toolbar(.hidden, for: .navigationBar)
     .refreshable { await reader.refresh() }
     .task { if reader.online { await reader.refreshUnread() } }
+    .sheet(isPresented: $editingAvatar) { AvatarEditor() }
     .confirmationDialog("退出当前账号？", isPresented: $signingOut, titleVisibility: .visible) {
       Button("退出登录", role: .destructive) { Task { await model.signOut() } }
     } message: {
@@ -75,7 +81,16 @@ struct ProfileScreen: View {
   private var profile: some View {
     VStack(alignment: .leading, spacing: 20) {
       HStack(spacing: 16) {
-        Image("CloudMark").resizable().scaledToFit().frame(width: 59).accessibilityHidden(true)
+        Button {
+          editingAvatar = true
+        } label: {
+          ReaderAvatar(size: 59)
+            .overlay(alignment: .bottomTrailing) {
+              if reader.online {
+                Image(systemName: "camera.fill").font(.caption2).padding(5).background(Color.card, in: Circle())
+              }
+            }
+        }.buttonStyle(.plain).accessibilityLabel("更换头像").disabled(!reader.online || reader.library.account == nil)
         VStack(alignment: .leading, spacing: 5) {
           Text(reader.library.account?.username ?? "读者").font(.title2.bold()).foregroundStyle(Color.ink)
           Text(reader.rules.name).font(.subheadline.weight(.medium)).foregroundStyle(Color.forest)

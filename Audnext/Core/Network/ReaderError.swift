@@ -79,6 +79,15 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
     case .server(let status, let code, let reason):
       switch code {
       case "DEVICE_CHANGED": return "本机设备登记已失效，可以重新登记后再登录。"
+      case "REGISTRATION_CLOSED": return "站点已关闭注册。"
+      case "EMAIL_VERIFICATION_INVALID", "EMAIL_CODE_INVALID": return "邮箱验证码有误或已过期，请重新获取。"
+      case "EMAIL_CODE_REQUIRED": return "请输入六位邮箱验证码。"
+      case "REGISTRATION_EMAIL_FAILED": return "验证码发送失败，请核对邮箱或联系站点管理员。"
+      case "INVALID_REGISTRATION": return "用户名和密码至少各 6 个字符。"
+      case "INVITE_INVALID": return "邀请码无效、已使用或已过期。"
+      case "USERNAME_TAKEN", "USERNAME_EXISTS": return "用户名已被使用，请选择其他名称。"
+      case "EMAIL_IN_USE": return "邮箱已被使用。"
+      case "INVALID_AVATAR": return "请重新选择图片并裁剪为正方形头像。"
       case "GEETEST_REQUIRED": return "请先完成人机验证。"
       case "GEETEST_CHANGED", "GEETEST_FAILED": return "验证已失效，请重新验证。"
       case "GEETEST_UNAVAILABLE": return "验证服务暂时不可用，请稍后重试。"

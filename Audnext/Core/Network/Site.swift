@@ -15,6 +15,10 @@ struct SiteRules: Codable, Sendable {
   let telegramService: String?
   let telegramBot: String?
   let geetest: VerificationRules?
+  var registration: String? = nil
+  var registrationEmailRequired: Bool? = nil
+
+  var canRegister: Bool { registration == "open" || registration == "invite" }
 
   var bot: String? {
     guard let username = telegramService ?? telegramBot, (1...64).contains(username.utf8.count),
@@ -29,9 +33,26 @@ struct SiteRules: Codable, Sendable {
   }
 }
 
+enum VerificationScene: String, Sendable {
+  case login, avatar, join
+  case registrationCode = "registration_code"
+}
+
 struct VerificationRules: Codable, Sendable {
   struct Scenes: Codable, Sendable {
     let login: Challenge?
+    var avatar: Challenge? = nil
+    var join: Challenge? = nil
+    var registrationCode: Challenge? = nil
+
+    subscript(_ scene: VerificationScene) -> Challenge? {
+      switch scene {
+      case .login: login
+      case .avatar: avatar
+      case .join: join
+      case .registrationCode: registrationCode
+      }
+    }
   }
   struct Challenge: Codable, Sendable {
     let mode: String
@@ -64,7 +85,17 @@ struct VerificationProof: Codable, Sendable {
 }
 
 struct LoginForm: Encodable, Sendable {
-  struct Telegram: Encodable, Sendable { let code: String }
+  struct Telegram: Encodable, Sendable {
+    let code: String
+
+    init(_ raw: String) throws {
+      let normalized = raw.filter { !$0.isWhitespace && $0 != "-" }
+      let alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjklmnpqrstuvwxyz"
+      guard normalized.utf8.count == 12, normalized.allSatisfy({ $0.isASCII && alphabet.contains($0) })
+      else { throw ReaderError.explanation("请填写 12 位 Telegram 绑定码。") }
+      code = normalized.uppercased()
+    }
+  }
   let username: String
   let password: String
   let deviceId: ReaderID?
@@ -80,15 +111,7 @@ struct LoginForm: Encodable, Sendable {
     else { throw ReaderError.explanation("请输入有效的账号和密码。") }
     self.password = password
     deviceId = device
-    if let code {
-      let normalized = code.filter { !$0.isWhitespace && $0 != "-" }
-      let alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjklmnpqrstuvwxyz"
-      guard normalized.utf8.count == 12, normalized.allSatisfy({ $0.isASCII && alphabet.contains($0) })
-      else { throw ReaderError.explanation("请填写 12 位 Telegram 绑定码。") }
-      telegram = Telegram(code: normalized.uppercased())
-    } else {
-      telegram = nil
-    }
+    telegram = try code.map(Telegram.init)
     try proof?.validate()
     geetest = proof
   }
@@ -126,15 +149,18 @@ struct Site: Sendable {
     return rules
   }
 
-  func challenge(for rules: VerificationRules) async throws -> VerificationRules.Challenge {
-    guard let login = rules.scenes.login, login.captchaId.count == 32,
+  func challenge(
+    for rules: VerificationRules,
+    scene: VerificationScene = .login
+  ) async throws -> VerificationRules.Challenge {
+    guard let login = rules.scenes[scene], login.captchaId.count == 32,
       login.captchaId.allSatisfy({ $0.isASCII && $0.isHexDigit }),
       (3000...15000).contains(rules.timeoutMs),
       ["auto", "zho", "zho-tw", "zho-hk", "eng", "jpn", "kor"].contains(rules.language)
     else { throw ReaderError.invalidResponse }
     if login.mode == "smart" { return login }
     guard login.mode == "slide" || login.mode == "invisible" else { throw ReaderError.invalidResponse }
-    let request = Request(.post, "geetest/challenge", body: try Wire.encode(["scene": "login"]))
+    let request = Request(.post, "geetest/challenge", body: try Wire.encode(["scene": scene.rawValue]))
     let response = try await send(request, cookie: nil)
     let result = try Wire.decode(VerificationRules.Challenge.self, from: response.check(200))
     guard result.captchaId == login.captchaId, result.mode == login.mode, let risk = result.riskType,

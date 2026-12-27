@@ -13,6 +13,8 @@ struct SignInScreen: View {
   @State private var rules: SiteRules?
   @State private var challenge: LoginChallenge?
   @State private var confirmDevice = false
+  @State private var registering = false
+  @State private var created: String?
   @State private var newDevice = false
   @State private var showPassword = false
   @State private var needsProof = false
@@ -65,6 +67,18 @@ struct SignInScreen: View {
     }
     .onChange(of: code) {
       if !code.isEmpty { model.problem = nil }
+    }
+    .sheet(isPresented: $registering) {
+      if let site, let rules {
+        RegistrationScreen(site: site, rules: rules, existing: username) { name in
+          username = name
+          password = ""
+          needsCode = false
+          code = ""
+          created = name
+          focused = .password
+        }
+      }
     }
     .sheet(item: $challenge) { challenge in
       VerificationSheet(challenge: challenge) { result in
@@ -225,6 +239,7 @@ struct SignInScreen: View {
         }
       }
     }
+    if created == username { Text("账号已创建，请输入密码登录。").font(.footnote).foregroundStyle(Color.forest) }
     Toggle("在这台 iPhone 上保持登录", isOn: $remember).font(.subheadline)
     Button {
       Task { await login() }
@@ -233,9 +248,15 @@ struct SignInScreen: View {
     }
     .buttonStyle(PrimaryButtonStyle())
     .disabled(username.isEmpty || password.isEmpty || needsCode && code.isEmpty)
+    if rules.canRegister && !needsCode {
+      Button("注册读者账号") {
+        focused = nil; registering = true
+      }.frame(maxWidth: .infinity)
+    }
   }
 
   private func switchSite() {
+    created = nil
     rules = nil
     site = nil
     username = ""

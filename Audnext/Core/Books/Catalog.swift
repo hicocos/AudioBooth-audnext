@@ -19,7 +19,8 @@ struct Account: Decodable, Sendable {
   }
   let username: String
   let limits: Limits
-  let avatarId: ReaderID?
+  var avatarId: ReaderID?
+  var administrator: Bool? = nil
 }
 
 struct Library: Decodable, Identifiable, Sendable, Hashable {
