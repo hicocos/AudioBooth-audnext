@@ -29,7 +29,7 @@ struct SimulatorPreview: View {
         let site = Site(origin: try Origin("https://reader.example.invalid"), store: PreviewStore(), transport: fixture)
         let api = ReaderAPI(site: site, tokens: try Credentials(fixture.login, origin: site.origin), remember: false)
         let rules = try await site.rules()
-        if ["downloads", "search", "review", "storage"].contains(mode) {
+        if ["downloads", "search", "review", "storage", "offline-shelf"].contains(mode) {
           try fixture.saveDownloads(in: DeviceFiles(identity: api.identity))
         }
         let view = try ReaderContext(api: api, site: site, rules: rules, network: model.network)
@@ -90,6 +90,13 @@ struct SimulatorPreview: View {
           )
         }
         if mode == "discover" { view.tab = .discover }
+        if mode == "offline-shelf" {
+          view.online = false
+          view.player.networkAvailable = false
+          view.downloads.connectivity(false, permitsDownloads: true)
+          await view.api.setConnectivity(false)
+          view.tab = .shelf
+        }
         if mode == "profile" { view.tab = .profile }
         reader = view
         if mode == "wide" {
@@ -402,6 +409,9 @@ private struct PreviewTransport: Transport {
         total: bytes
       )
       try storage.save(copy, as: copy.file)
+      if let path = card.cover?.path, let picture = responses[path + "/480"] {
+        try storage.save(picture, as: copy.coverFile)
+      }
     }
   }
 

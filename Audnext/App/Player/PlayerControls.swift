@@ -202,9 +202,14 @@ struct EmptyPlayer: View {
         }
         .buttonStyle(PrimaryButtonStyle())
         Button("清除本机连播记录") { reader.player.forgetQueue() }
-      } else if reader.offlineOnly {
+      } else if !reader.online {
         Text("选择已下载的书目").font(.title2.bold()).foregroundStyle(Color.ink)
-        Button("打开本机下载") { reader.tab = .shelf }.buttonStyle(PrimaryButtonStyle())
+        if reader.offlineOnly {
+          Button("打开本机下载") { reader.tab = .shelf }.buttonStyle(PrimaryButtonStyle())
+        } else {
+          NavigationLink("打开本机下载", value: ReaderRoute.downloads).buttonStyle(PrimaryButtonStyle())
+        }
+        NavigationLink("离线书单", value: ReaderRoute.lists)
       } else if let first = reader.library.listening.items.first, reader.rules.webPlayback,
         first.preview?.playable != false
       {

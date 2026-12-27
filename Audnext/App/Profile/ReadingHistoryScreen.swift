@@ -94,7 +94,7 @@ private struct ServerHistory: View {
   }
 }
 
-private struct DeviceHistory: View {
+struct DeviceHistory: View {
   let term: String
   @Environment(ReaderContext.self) private var reader
   @State private var entries: [DayReading]?

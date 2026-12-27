@@ -157,7 +157,7 @@ struct SearchScreen: View {
   }
 }
 
-private struct LocalBookResults: View {
+struct LocalBookResults: View {
   @Environment(ReaderContext.self) private var reader
   let library: ReaderID?
   let query: String

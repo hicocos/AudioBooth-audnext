@@ -178,7 +178,8 @@ private struct ReaderStack<Content: View>: View {
     case .catalog(let title, let filter, let search):
       CatalogScreen(title: title, initial: filter).onAppear { reader.settings.remember(search) }
     case .search: SearchScreen()
-    case .continuing: ContinuingScreen()
+    case .continuing:
+      if reader.online { ContinuingScreen() } else { ReadingHistoryScreen() }
     case .lists: CollectionsList().readerPage("书单")
     case .albumFavorites(let id, let title): FavoriteTracksList(album: id).readerPage(title)
     case .collection(let id): CollectionScreen(id: id)

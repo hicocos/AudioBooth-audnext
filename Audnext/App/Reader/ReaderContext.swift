@@ -142,6 +142,10 @@ final class ReaderContext {
     guard active else { return }
     if requiresConsent {
       network.request(site.origin) { [weak self] in await self?.updateNetwork() }
+    } else if network.online == false {
+      message = "iPhone 尚未联网。网络恢复后会自动尝试连接站点。"
+    } else if !offlineOnly && !online {
+      await updateNetwork()
     } else {
       await refresh()
     }

@@ -5,6 +5,14 @@ struct ShelfScreen: View {
     case books = "收藏"
     case lists = "书单"
     case recent = "在听"
+
+    var offlineTitle: String {
+      switch self {
+      case .books: "本机书目"
+      case .lists: "离线书单"
+      case .recent: "本机记录"
+      }
+    }
   }
   @Environment(ReaderContext.self) private var reader
   private var tab: ShelfTab { reader.shelfTab }
@@ -23,26 +31,23 @@ struct ShelfScreen: View {
       }.padding(.horizontal, 20).padding(.top, 12)
       Picker("书架内容", selection: $reader.shelfTab) {
         ForEach(ShelfTab.allCases, id: \.self) { item in
-          Text(item.rawValue).tag(item)
+          Text(reader.online ? item.rawValue : item.offlineTitle).tag(item)
         }
       }.pickerStyle(.segmented).padding(.horizontal, 20)
-      switch tab {
-      case .books: FavoriteShelf()
-      case .lists: CollectionsList()
-      case .recent:
-        ScrollView {
-          LazyVStack(spacing: 5) {
-            HStack {
-              LibraryPicker(); Spacer()
-            }
-            ForEach(reader.library.listening.items) { book in ContinuingRow(book: book) }
-            PageFooter(store: reader.library.listening, empty: "还没有在听的书") { more in
-              await reader.library.loadRecent(more: more)
-            }
-          }.padding(.horizontal, 20)
+      if !reader.online {
+        HStack {
+          Label("当前离线", systemImage: "wifi.slash")
+          Spacer()
+          Button("重新连接") { Task { await reader.resumeNetwork() } }
+            .disabled(reader.refreshing)
+        }.font(.subheadline).padding(.horizontal, 20).frame(minHeight: 36)
+        switch tab {
+        case .books: LocalBookResults(library: nil, query: "")
+        case .lists: CollectionsList()
+        case .recent: DeviceHistory(term: "")
         }
-        .task(id: reader.library.selectedLibrary) { await reader.library.reloadHome() }
-        .refreshable { await reader.library.loadRecent() }
+      } else {
+        onlineShelf
       }
     }
     .toolbar(.hidden, for: .navigationBar)
@@ -58,6 +63,27 @@ struct ShelfScreen: View {
         }
       }
     )
+  }
+
+  @ViewBuilder private var onlineShelf: some View {
+    switch tab {
+    case .books: FavoriteShelf()
+    case .lists: CollectionsList()
+    case .recent:
+      ScrollView {
+        LazyVStack(spacing: 5) {
+          HStack {
+            LibraryPicker(); Spacer()
+          }
+          ForEach(reader.library.listening.items) { book in ContinuingRow(book: book) }
+          PageFooter(store: reader.library.listening, empty: "还没有在听的书") { more in
+            await reader.library.loadRecent(more: more)
+          }
+        }.padding(.horizontal, 20)
+      }
+      .task(id: reader.library.selectedLibrary) { await reader.library.reloadHome() }
+      .refreshable { await reader.library.loadRecent() }
+    }
   }
 }
 

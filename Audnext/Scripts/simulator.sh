@@ -112,7 +112,7 @@ PY
 }
 
 if [[ "$capture" == true ]]; then
-  screens=(home discover search book notes related intro player night effects repeat profile login speed sleep journal chapters captions preferences playback-options tools network security reminders history about membership connection marks downloads review storage queue skip export large large-home wide)
+  screens=(home discover search book notes related intro player night effects repeat profile login speed sleep journal chapters captions preferences playback-options tools network security reminders history about membership connection marks downloads offline-shelf review storage queue skip export large large-home wide)
   capture_layouts "$device" "" "${screens[@]}"
 fi
 
