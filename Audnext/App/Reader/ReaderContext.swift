@@ -325,7 +325,7 @@ final class ReaderContext {
       message = "此位置没有可收听的本机音频，请联网或补充下载。"
       return
     }
-    if queue != nil || !player.jumpWithinCurrent(entry) {
+    if queue != nil || (!player.jumpWithinCurrent(entry) && !player.jumpToQueuedEpisode(entry)) {
       player.play(entry, then: queue, precededBy: earlier, continuingDownload: continuingDownload)
     }
     playSequence += 1

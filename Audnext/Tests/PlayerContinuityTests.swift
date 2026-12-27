@@ -787,3 +787,47 @@ struct PlaybackRig {
   #expect(player.positionMs == 40_920 && player.queue == [entries[1]])
   await player.shutDown()
 }
+
+@Test @MainActor func crossEpisodeBookmarkKeepsTheEditedSequenceAndHonorsExactTime() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  let episodes = rig.episodes
+  let other = PlayRequest(ReaderID(), title: "另一张专辑")
+  player.play(episodes[0], then: [other, episodes[1]])
+  await player.operation?.value
+  player.skip = SkipSettings(itemId: rig.edition.item, revision: 1, introSeconds: 15, outroSeconds: 0)
+  player.setSleep(minutes: 25)
+  let timer = player.sleep
+  let sequence = player.sequenceID
+  let session = player.activeLease?.sessionId
+  let second = rig.layout.position(at: 61_733)
+  rig.output.tick(4_514)
+  player.pause()
+  #expect(!player.jumpToQueuedEpisode(rig.whole.onDevice(rig.edition.version).resuming(second)))
+  #expect(!player.jumpToQueuedEpisode(episodes[0].resuming(second)))
+  #expect(!player.jumpToQueuedEpisode(rig.whole.resuming(rig.layout.position(at: rig.layout.durationMs))))
+  #expect(player.jumpToQueuedEpisode(rig.whole.resuming(second)))
+  await player.operation?.value
+  #expect(player.state == .playing && player.positionMs == 61_733 && rig.output.mediaMs == 1_733)
+  #expect(player.preceding == [episodes[0], other] && player.queue.isEmpty)
+  #expect(player.sequenceID == sequence && player.sleep == timer && player.activeLease?.sessionId == session)
+  let first = rig.layout.position(at: 1_150)
+  #expect(player.jumpToQueuedEpisode(rig.whole.resuming(first)))
+  await player.operation?.value
+  #expect(player.positionMs == 1_150 && rig.output.mediaMs == 1_150)
+  #expect(player.preceding.isEmpty && player.queue == [other, episodes[1]])
+  let directory = PlayRequest(
+    rig.edition.item,
+    title: rig.whole.title,
+    position: rig.layout.position(at: 60_000),
+    fromDirectory: true
+  )
+  #expect(player.jumpToQueuedEpisode(directory))
+  await player.operation?.value
+  #expect(player.positionMs == 75_000 && rig.output.mediaMs == 15_000)
+  #expect(player.sleep == timer && player.sequenceID == sequence && player.activeLease?.sessionId == session)
+  let snapshot = try #require(try SavedPlaybackQueue.read(from: rig.files))
+  #expect(snapshot.current.position?.bookMs == 75_000 && snapshot.preceding == [episodes[0], other])
+  await player.shutDown()
+}

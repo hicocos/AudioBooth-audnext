@@ -850,3 +850,62 @@ private func fiveFileDownload() throws -> OfflineBook {
   #expect(try open().localTracks(in: full.book) == nil)
   await downloaded.shutdown()
 }
+
+@Test @MainActor func changingSourceDoesNotMarkUndownloadedNeighborsAsLocal() async throws {
+  let edition = Edition()
+  var source = try authorizedBook(edition)
+  source.selection = try DownloadSelection([1], ready: [1], manifest: source.manifest)
+  source.downloaded = 1
+  let copy = source
+  let layout = copy.manifest.timeline
+  let stub = Stub { request, _ in
+    let path = request.url?.path ?? ""
+    if path.hasSuffix("/\(edition.item)") { return Response(200, data: try Wire.encode(copy.book)) }
+    if path.hasSuffix("/sessions") {
+      struct Open: Decodable { let startPosition: Position? }
+      let value: Open = try Wire.decode(from: #require(request.httpBody))
+      let ms = value.startPosition?.bookMs ?? 0
+      return Response(201, data: edition.playback(at: ms, start: ms))
+    }
+    if path.hasSuffix("/close") { return Response(200, data: Data(edition.lease("closed").utf8)) }
+    if path.hasSuffix("/sync/batches") { return try Edition.receipt(#require(request.httpBody)) }
+    if path == copy.manifest.files[0].url {
+      return Response(206, data: Data([1]), etag: copy.manifest.files[0].etag, contentRange: "bytes 0-0/1")
+    }
+    return Response(404)
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  try files.save(copy, as: copy.file)
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  let downloads = try Downloads(api: api, files: files, sessions: sessions, progress: progress)
+  try await downloads.audio.transfer(copy.manifest, api: api, selection: copy.selection) { _ in }
+  let output = OutputStub()
+  let player = ReaderPlayer(api: api, sessions: sessions, progress: progress, output: output, downloads: downloads)
+  player.restoreQueue(from: files)
+  let entries = layout.tracks.map {
+    PlayRequest(edition.item, title: copy.book.title, selection: TrackSelection(version: edition.version, track: $0))
+  }
+  player.play(entries[0], then: [entries[1]])
+  await player.operation?.value
+  output.tick(8_923)
+  player.pause()
+  downloads.connectivity(false, permitsDownloads: true)
+  player.changeSource(to: nil)
+  await player.operation?.value
+  #expect(player.positionMs == 8_923 && player.offline?.version == copy.id && player.state == .paused)
+  #expect(player.queue == [entries[1]] && player.savedQueue?.following == [entries[1]])
+  #expect(!player.jumpToQueuedEpisode(entries[1].resuming(layout.position(at: 64_325))))
+  #expect(await stub.count(copy.manifest.files[1].url) == 0)
+  player.resume()
+  player.next()
+  await player.operation?.value
+  #expect(player.current?.selection?.track.ordinal == 2 && player.offline == nil && player.positionMs == 60_000)
+  #expect(player.state == .playing && player.preceding.first?.download == copy.id)
+  await player.shutDown()
+  await downloads.shutdown()
+}

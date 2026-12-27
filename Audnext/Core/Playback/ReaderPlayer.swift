@@ -676,6 +676,9 @@ final class ReaderPlayer {
     let previousPlan = sleep
     func updated(_ entry: PlayRequest) -> PlayRequest {
       if let stream { return entry.streaming(stream) }
+      // Never stamp an undownloaded neighbor as a local file. In a mixed
+      // list it should keep its original source and position in the queue.
+      guard downloads?.books[version]?.covers(entry) == true else { return entry }
       return entry.onDevice(version)
     }
     let target = updated(current.resuming(point))
@@ -776,8 +779,9 @@ final class ReaderPlayer {
   private func compatibleEpisode(_ next: PlayRequest) -> Track? {
     guard let current, current.selection != nil,
       current.itemId == next.itemId, next.position == nil, let selection = next.selection,
-      next.download == nil || next.download == current.download, let timeline,
-      hasSession, !opening
+      next.download == nil || next.download == current.download,
+      next.stream == nil || (offline == nil && next.stream == sessionPreference),
+      let timeline, hasSession, !opening
     else { return nil }
     if let offline, downloads?.books[offline.version]?.covers(next) != true { return nil }
     return try? selection.checked(in: timeline)
@@ -798,7 +802,44 @@ final class ReaderPlayer {
     if startPlayback && !wantsPlayback { resume() }
   }
 
-  private func move(to next: PlayRequest, earlier: [PlayRequest], following: [PlayRequest]) {
+  /// A note, history result or chapter can point at a different episode
+  /// that is already in this sequence. Keep the slot and exact timestamp
+  /// only when it belongs to the same validated edition and source.
+  func jumpToQueuedEpisode(_ entry: PlayRequest) -> Bool {
+    guard let current, let selection = current.selection, entry.itemId == current.itemId,
+      let timeline, let point = entry.position, point.trackId != selection.track.id,
+      point.bookMs < timeline.durationMs, timeline.contains(point), resumeChoice == nil,
+      entry.download == nil || entry.download == current.download,
+      entry.stream == nil || (offline == nil && entry.stream == sessionPreference)
+    else { return false }
+    let member = CollectionMember(entry.itemId, track: point.trackId)
+    let entries = preceding + [current.inSequence] + queue
+    guard let index = entries.firstIndex(where: { $0.id == member }),
+      entry.selection == nil || entry.selection == entries[index].selection,
+      let episode = compatibleEpisode(entries[index]),
+      (episode.offsetMs..<episode.endMs).contains(point.bookMs)
+    else { return false }
+    if let offline {
+      guard let downloads, downloads.allowed, downloads.books[offline.version]?.valid == true else { return false }
+    }
+    move(
+      to: entries[index],
+      earlier: Array(entries.prefix(index)),
+      following: Array(entries.dropFirst(index + 1)),
+      requested: point,
+      fromDirectory: entry.startsChapter
+    )
+    if !wantsPlayback { resume() }
+    return true
+  }
+
+  private func move(
+    to next: PlayRequest,
+    earlier: [PlayRequest],
+    following: [PlayRequest],
+    requested: Position? = nil,
+    fromDirectory: Bool = false
+  ) {
     loop = nil
     let playing = wantsPlayback
     guard let episode = compatibleEpisode(next), let timeline else {
@@ -829,7 +870,9 @@ final class ReaderPlayer {
     if queue.isEmpty, let version = offline?.version { refreshDownloadedQueue(version) }
     forcedTrack = nil
     recoveryCount = 0
-    if positionMs == episode.offsetMs {
+    if let requested {
+      seek(fromDirectory ? chapterStart(requested.bookMs) : requested.bookMs)
+    } else if positionMs == episode.offsetMs {
       record(.seek)
       transition(to: episode.offsetMs)
     } else {
