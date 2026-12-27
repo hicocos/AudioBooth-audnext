@@ -6,7 +6,7 @@ import Testing
 /// Two tracks with three embedded chapters. The first boundary is inside
 /// the first file. Simulated media time and system controls are independent.
 @MainActor
-private struct PlaybackRig {
+struct PlaybackRig {
   let edition: Edition
   let requests: Stub
   let files: DeviceFiles
@@ -22,7 +22,8 @@ private struct PlaybackRig {
 
   init(
     progressRead: (@Sendable (Edition) async throws -> ReadingProgress)? = nil,
-    firstOpenDenied: Bool = false
+    firstOpenDenied: Bool = false,
+    beforeFirstReservation: (@Sendable () async -> Void)? = nil
   ) throws {
     let book = Edition()
     let chapterList = """
@@ -41,7 +42,9 @@ private struct PlaybackRig {
       if path.hasSuffix("/progress"), let progressRead {
         return Response(200, data: try Wire.encode(await progressRead(book)))
       }
+      if path.hasSuffix("/cancel-creation") { return Response(204) }
       if path.hasSuffix("/sessions") {
+        if count == 1 { await beforeFirstReservation?() }
         if firstOpenDenied && count == 1 { return Response(429) }
         struct Creation: Decodable { let startPosition: Position? }
         let start: Creation = try Wire.decode(from: #require(request.httpBody))

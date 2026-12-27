@@ -151,7 +151,13 @@ final class OutputStub: AudioOutput {
     current = id
     mediaMs = ms
   }
-  func play(rate: Double) throws { if let current { event?(current, .playing) } }
+  var startsImmediately = true
+  var playRates: [Double] = []
+
+  func play(rate: Double) throws {
+    playRates.append(rate)
+    if let current, startsImmediately { event?(current, .playing) }
+  }
   func pause() {}
   func clear() { limit = nil; current = nil; mediaMs = nil; upcoming = nil }
   func stop() { clear() }

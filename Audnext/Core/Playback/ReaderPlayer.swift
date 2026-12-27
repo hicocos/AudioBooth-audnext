@@ -684,8 +684,10 @@ final class ReaderPlayer {
     guard rate != speed else { return }
     settle()
     speed = rate
-    if state == .playing {
-      meter = ListeningMeter(at: positionMs, speed: rate)
+    if state == .playing { meter = ListeningMeter(at: positionMs, speed: rate) }
+    // AVPlayer may already be waiting for data with the previous defaultRate.
+    // Apply the new rate there too, without waking a paused or detached output.
+    if wantsPlayback, outputId != nil, state == .playing || state == .buffering {
       do { try output.play(rate: rate) } catch { fail(error) }
     }
     publish()
@@ -791,15 +793,24 @@ final class ReaderPlayer {
     pausedSince = nil
     resumeAtChapter = false
     let target = max(range.lowerBound, min(ms, range.upperBound - 1))
-    if !wantsPlayback && state == .paused { pausedSeek = timeline.position(at: target) }
+    if !wantsPlayback { pausedSeek = timeline.position(at: target) }
     if let loop, !(loop.start..<loop.end).contains(target) { self.loop = nil }
     if case .chapter(let end) = sleep, target >= end { cancelSleep() }
     guard hasSession else {
-      if !wantsPlayback && !opening && state == .paused {
+      if !wantsPlayback {
+        // A pending reservation may still return its original cursor. Cancel
+        // it before exposing the new one, and never treat a seek as Play.
+        if opening {
+          opening = false
+          replace { _ in }
+        }
+        waitingForConnection = false
         positionMs = target
         saveQueue()
       } else {
+        let plan = sleep
         play(current.resuming(timeline.position(at: target)), then: queue, precededBy: preceding)
+        if let plan { sleep = plan }
       }
       return
     }
