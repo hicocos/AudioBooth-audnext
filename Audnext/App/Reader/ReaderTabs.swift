@@ -85,7 +85,6 @@ struct ReaderTabs: View {
       guard !Task.isCancelled else { return }
       centralIcon = image.map { Self.tabArtwork($0, playing: icon.playing) }
     }
-    .onChange(of: reader.player.speed) { _, rate in reader.settings.speed = rate }
     .overlay(alignment: .top) {
       if let text = reader.message ?? reader.player.notice {
         Button {

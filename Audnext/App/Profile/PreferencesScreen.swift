@@ -35,7 +35,7 @@ struct PreferencesScreen: View {
           speedPanel = true
         } label: {
           HStack {
-            Text("播放倍速").foregroundStyle(Color.ink)
+            Text("默认播放倍速").foregroundStyle(Color.ink)
             Spacer()
             Text(settings.speed.formatted() + "×")
           }
@@ -55,6 +55,15 @@ struct PreferencesScreen: View {
           )
         )
         .onChange(of: settings.mixAudio) { _, flag in reader.player.output.mixWithOthers(flag) }
+        Picker("续播时回退", selection: $settings.rewindSeconds) {
+          ForEach(ReaderSettings.rewindOptions, id: \.self) { value in
+            Text(value == 0 ? "关闭" : "\(value) 秒").tag(value)
+          }
+        }
+        if settings.rewindSeconds != 0 {
+          Text("从进度续听或暂停至少 30 秒后生效。不会退到上一章，也不改变手动跳转的位置。")
+            .font(.footnote).foregroundStyle(Color.muted)
+        }
         Toggle("选集和书单自动连播", isOn: $settings.automaticNext)
         Picker("快进与后退", selection: $settings.step) {
           ForEach([5, 10, 15, 30, 60], id: \.self) { seconds in
@@ -121,6 +130,6 @@ struct PreferencesScreen: View {
       }
     }
     .sheet(isPresented: $effects) { EffectsPanel() }
-    .sheet(isPresented: $speedPanel) { SpeedPanel() }
+    .sheet(isPresented: $speedPanel) { SpeedPanel(editingDefault: true) }
   }
 }

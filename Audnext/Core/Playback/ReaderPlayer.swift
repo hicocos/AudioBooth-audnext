@@ -98,6 +98,7 @@ final class ReaderPlayer {
   @ObservationIgnored var hasRecorded = false
   @ObservationIgnored var opening = false
   @ObservationIgnored var pausedSeek: Position?
+  @ObservationIgnored var pausedSince: ContinuousClock.Instant?
   @ObservationIgnored var lastNowPlayingSecond: Int64 = -1
   @ObservationIgnored var generation = ReaderID()
 
@@ -238,7 +239,9 @@ final class ReaderPlayer {
     resumeAtChapter = false
     resumeChoice = nil
     pausedSeek = nil
+    pausedSince = nil
     current = entry
+    if let settings { speed = settings.customSpeed(for: entry.itemId) ?? settings.speed }
     sessionPreference = entry.stream ?? preference
     book = nil
     positionMs = 0
@@ -319,7 +322,7 @@ final class ReaderPlayer {
     skip = fetched
     var start = positionMs
     if start >= range.upperBound { start = range.lowerBound }
-    if entry.startsChapter { start = chapterStart(start) }
+    start = initialPosition(start, for: entry)
     if start != positionMs {
       positionMs = start
       record(.seek)
@@ -392,6 +395,7 @@ final class ReaderPlayer {
     wantsPlayback = false
     interruptionResume = false
     current = nil
+    pausedSince = nil
     resumeAtChapter = false
     resumeChoice = nil
     pausedSeek = nil
@@ -460,6 +464,7 @@ final class ReaderPlayer {
   func pause() {
     interruptionResume = false
     guard wantsPlayback else { return }
+    pausedSince = hasRecorded && !resumeAtChapter && !waitingForConnection && outputId != nil ? .now : nil
     wantsPlayback = false
     output.pause()
     settle()
@@ -488,6 +493,8 @@ final class ReaderPlayer {
     guard let current, !wantsPlayback else { return }
     releaseTimer?.cancel()
     interruptionResume = false
+    let shouldRewind = pausedSince.map { $0.duration(to: .now) >= .seconds(30) } ?? false
+    pausedSince = nil
     if waitingForConnection {
       wantsPlayback = true
       state = .buffering
@@ -506,7 +513,8 @@ final class ReaderPlayer {
         wantsPlayback = true
         advanceQueue()
       } else if current.selection != nil, let timeline, positionMs < range.upperBound {
-        play(current.resuming(timeline.position(at: positionMs)), then: queue, precededBy: preceding)
+        let start = shouldRewind ? rewindStart(positionMs) : positionMs
+        play(current.resuming(timeline.position(at: start)), then: queue, precededBy: preceding)
       } else if case .failed = state, let timeline, positionMs < range.upperBound {
         play(current.resuming(timeline.position(at: positionMs)), then: queue, precededBy: preceding)
       } else {
@@ -533,6 +541,8 @@ final class ReaderPlayer {
       if !queue.isEmpty { advanceQueue() } else { seek(chapterStart(range.lowerBound)) }
     } else if boundary {
       transition(to: positionMs)
+    } else if shouldRewind && rewindStart(positionMs) < positionMs {
+      seek(rewindStart(positionMs))
     } else if let slice, positionMs >= slice.endMs {
       transition(to: positionMs)
     } else if let lease = activeLease, lease.activeUntil <= Date() {
@@ -598,8 +608,42 @@ final class ReaderPlayer {
     if !playing { pause() }
   }
 
-  func setSpeed(_ rate: Double) {
-    guard (0.5...3).contains(rate), rate != speed else { return }
+  /// Explicit timestamps (bookmarks, manual seeks, selected tracks and
+  /// recovery) are exact. Only an ordinary resume can rewind for context.
+  func initialPosition(_ ms: Int64, for request: PlayRequest) -> Int64 {
+    if request.startsChapter {
+      let first = chapterStart(ms)
+      if first != ms { return first }
+    }
+    guard request.position == nil && request.selection == nil else { return ms }
+    return rewindStart(ms)
+  }
+
+  private func rewindStart(_ ms: Int64) -> Int64 {
+    guard let timeline, let seconds = settings?.rewindSeconds, seconds > 0, loop == nil else { return ms }
+    let start = max(range.lowerBound, timeline.chapter(at: ms)?.startMs ?? 0)
+    let audible = chapterStart(start)
+    let lower = ms >= audible ? audible : start
+    return max(lower, ms - Int64(min(seconds, 30)) * 1_000)
+  }
+
+  func useAlbumSpeed(_ enabled: Bool) {
+    guard let item = current?.itemId, let settings else { return }
+    settings.setCustomSpeed(enabled ? speed : nil, for: item)
+    if !enabled { setSpeed(settings.speed) }
+  }
+
+  func setSpeed(_ rate: Double, defaultOnly: Bool = false) {
+    guard (0.5...3).contains(rate) else { return }
+    if let settings {
+      if let item = current?.itemId, settings.customSpeed(for: item) != nil {
+        if defaultOnly { settings.speed = rate; return }
+        settings.setCustomSpeed(rate, for: item)
+      } else {
+        settings.speed = rate
+      }
+    }
+    guard rate != speed else { return }
     settle()
     speed = rate
     if state == .playing {
@@ -689,6 +733,7 @@ final class ReaderPlayer {
 
   func seek(_ ms: Int64) {
     guard let timeline, let current else { return }
+    pausedSince = nil
     resumeAtChapter = false
     let target = max(range.lowerBound, min(ms, range.upperBound - 1))
     if let loop, !(loop.start..<loop.end).contains(target) { self.loop = nil }

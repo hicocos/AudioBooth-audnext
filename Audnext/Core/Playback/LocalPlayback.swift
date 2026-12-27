@@ -53,8 +53,8 @@ extension ReaderPlayer {
     positionMs = saved.position.bookMs
     if saved.sync == nil { notice = "离线同步尚未就绪，本次仅保存本机位置。" }
     playEventNeeded = true
-    if entry.startsChapter {
-      let start = chapterStart(positionMs)
+    if entry.startsChapter && decision == nil {
+      let start = initialPosition(positionMs, for: entry)
       if start != positionMs { positionMs = start; record(.seek) }
     }
     try await loadFile(saved, at: positionMs)

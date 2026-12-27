@@ -6,56 +6,76 @@ struct SpeedPanel: View {
   @State private var preview: Double?
   @Environment(\.readerMotion) private var motion
   @Namespace private var selectedSpeed
+  var editingDefault = false
+  private var current: Double { editingDefault ? reader.settings.speed : reader.player.speed }
 
   var body: some View {
     NavigationStack {
-      VStack(spacing: 20) {
-        Text((preview ?? reader.player.speed).formatted(.number.precision(.fractionLength(1...2))) + "×")
-          .font(.system(size: 42, weight: .semibold, design: .rounded))
-          .foregroundStyle(Color.forest)
-          .monospacedDigit()
-        Slider(value: Binding(get: { preview ?? reader.player.speed }, set: { preview = $0 }), in: 0.5...3, step: 0.05)
-        { editing in
-          if !editing, let preview { set(preview); self.preview = nil }
-        }
-        .accessibilityLabel("播放倍速")
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 66))], spacing: 10) {
-          ForEach([0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3] as [Double], id: \.self) { value in
-            let selected = abs(reader.player.speed - value) < 0.001
-            Button {
-              withAnimation(motion ? .snappy(duration: 0.22) : nil) { set(value) }
-            } label: {
-              Text(value.formatted() + "×").font(.subheadline.weight(.medium))
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .foregroundStyle(selected ? Color.onForest : Color.ink)
-                .background {
-                  if selected {
-                    RoundedRectangle(cornerRadius: 12).fill(Color.forest).matchedGeometryEffect(
-                      id: "speed",
-                      in: selectedSpeed
-                    )
+      ScrollView {
+        VStack(spacing: 18) {
+          Text((preview ?? current).formatted(.number.precision(.fractionLength(1...2))) + "×")
+            .font(.system(size: 42, weight: .semibold, design: .rounded))
+            .foregroundStyle(Color.forest)
+            .monospacedDigit()
+          Slider(value: Binding(get: { preview ?? current }, set: { preview = $0 }), in: 0.5...3, step: 0.05) {
+            editing in
+            if !editing, let preview { set(preview); self.preview = nil }
+          }
+          .accessibilityLabel("播放倍速")
+          .accessibilityValue(current.formatted() + " 倍")
+          .accessibilityAdjustableAction { direction in
+            set(min(3, max(0.5, current + (direction == .increment ? 0.05 : -0.05))))
+          }
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: 66))], spacing: 10) {
+            ForEach([0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3] as [Double], id: \.self) { value in
+              let selected = abs(current - value) < 0.001
+              Button {
+                withAnimation(motion ? .snappy(duration: 0.22) : nil) { set(value) }
+              } label: {
+                Text(value.formatted() + "×").font(.subheadline.weight(.medium))
+                  .frame(maxWidth: .infinity, minHeight: 44)
+                  .foregroundStyle(selected ? Color.onForest : Color.ink)
+                  .background {
+                    if selected {
+                      RoundedRectangle(cornerRadius: 12).fill(Color.forest).matchedGeometryEffect(
+                        id: "speed",
+                        in: selectedSpeed
+                      )
+                    }
                   }
-                }
-                .background(Color.mist, in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityAddTraits(selected ? .isSelected : [])
+                  .background(Color.mist, in: RoundedRectangle(cornerRadius: 12))
+                  .accessibilityAddTraits(selected ? .isSelected : [])
+              }
             }
           }
-        }
+          if !editingDefault, let entry = reader.player.current {
+            VStack(alignment: .leading, spacing: 6) {
+              Toggle(
+                "这本书单独记住倍速",
+                isOn: Binding(
+                  get: { reader.settings.customSpeed(for: entry.itemId) != nil },
+                  set: { reader.player.useAlbumSpeed($0) }
+                )
+              )
+              Text("《" + entry.title + "》 · 默认倍速 " + reader.settings.speed.formatted() + "×")
+                .lineLimit(2).font(.caption).foregroundStyle(Color.muted)
+            }.readerCard(inset: 14)
+          }
+        }.padding(22)
       }
-      .padding(24)
-      .navigationTitle("播放倍速")
+      .scrollBounceBehavior(.basedOnSize)
+      .navigationTitle(editingDefault ? "默认播放倍速" : "播放倍速")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
       }
     }
-    .presentationDetents([.medium, .large])
+    .presentationDetents([.height(430), .large])
   }
 
   private func set(_ rate: Double) {
     let speed = (rate * 100).rounded() / 100
-    reader.settings.speed = speed
-    reader.player.setSpeed(speed)
+    reader.player.setSpeed(speed, defaultOnly: editingDefault)
   }
 }
 

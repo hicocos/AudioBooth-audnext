@@ -358,3 +358,63 @@ private struct PlaybackRig {
   let another = try #require(BedtimeRecord(start: origin, item: ReaderID(), timeline: timeline, at: 1_020_000))
   #expect(another.valid && another.earlier.isEmpty && another.stop == nil)
 }
+
+@Test @MainActor func perAlbumRateAndRemoteRateDoNotOverwriteTheDefault() async throws {
+  let rig = try PlaybackRig()
+  let suite = ReaderID().description
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { rig.clean(); defaults.removePersistentDomain(forName: suite) }
+  let player = rig.player
+  let settings = ReaderSettings(scope: "a", store: defaults)
+  player.settings = settings
+  settings.speed = 1.25
+  player.play(rig.whole)
+  await player.operation?.value
+  #expect(player.speed == 1.25)
+  player.useAlbumSpeed(true)
+  rig.output.control?(.rate(1.75))
+  #expect(settings.customSpeed(for: rig.edition.item) == 1.75)
+  #expect(player.speed == 1.75 && settings.speed == 1.25)
+  player.setSpeed(2, defaultOnly: true)
+  #expect(player.speed == 1.75 && settings.speed == 2)
+  let restored = ReaderSettings(scope: "a", store: defaults)
+  #expect(restored.customSpeed(for: rig.edition.item) == 1.75)
+  #expect(ReaderSettings(scope: "b", store: defaults).customSpeed(for: rig.edition.item) == nil)
+  player.useAlbumSpeed(false)
+  #expect(player.speed == 2 && settings.customSpeed(for: rig.edition.item) == nil)
+  await player.shutDown()
+}
+
+@Test @MainActor func rewindRespectsShortPausesExactSeeksChaptersAndIntro() async throws {
+  let rig = try PlaybackRig()
+  let suite = ReaderID().description
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { rig.clean(); defaults.removePersistentDomain(forName: suite) }
+  let player = rig.player
+  let settings = ReaderSettings(scope: "rewind", store: defaults)
+  player.settings = settings
+  settings.rewindSeconds = 10
+  player.play(rig.whole)
+  await player.operation?.value
+  rig.output.tick(13_000)
+  player.pause()
+  player.resume()
+  #expect(player.positionMs == 13_000 && rig.output.seeks == 0)
+  player.pause()
+  player.pausedSince = .now.advanced(by: .seconds(-31))
+  player.resume()
+  #expect(player.positionMs == 3_000)
+  player.pause()
+  player.pausedSince = .now.advanced(by: .seconds(-45))
+  player.seek(18_000)
+  player.resume()
+  #expect(player.positionMs == 18_000)
+  player.skip = SkipSettings(itemId: rig.edition.item, revision: 2, introSeconds: 5, outroSeconds: 4)
+  #expect(player.initialPosition(0, for: rig.whole) == 5_000)
+  #expect(player.initialPosition(32_000, for: rig.whole) == 30_000)
+  #expect(player.initialPosition(26_000, for: rig.whole) == 25_000)
+  let explicit = rig.whole.resuming(rig.layout.position(at: 25_000))
+  #expect(player.initialPosition(25_000, for: explicit) == 25_000)
+  #expect(player.initialPosition(30_100, for: rig.episodes[0]) == 30_100)
+  await player.shutDown()
+}
