@@ -171,7 +171,11 @@ final class ReaderContext {
     progress.connected = true
     player.networkAvailable = true
     downloads.connectivity(true, permitsDownloads: rules.webPlayback && rules.webDownload != false)
-    if changed { player.reconnect() }
+    if changed {
+      player.reconnect()
+      progress.retryAll(immediate: true)
+      bookmarks.retry(immediate: true)
+    }
     if initial || changed { await refresh(includeSite: !initial) }
   }
 

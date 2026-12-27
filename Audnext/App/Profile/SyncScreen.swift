@@ -120,10 +120,10 @@ struct SyncScreen: View {
     working = true
     problem = nil
     reader.player.checkpoint()
-    reader.bookmarks.retry()
+    reader.bookmarks.retry(immediate: true)
     reader.skips.retry()
     for branch in reader.progress.pendingBranches {
-      await reader.progress.flush(branch.id)
+      await reader.progress.flush(branch.id, immediate: true)
     }
     do { try await reader.sessions.recover() } catch { problem = ReaderError.message(error) }
     await load(false)

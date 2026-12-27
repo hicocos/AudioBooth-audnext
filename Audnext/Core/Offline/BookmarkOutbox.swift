@@ -26,7 +26,7 @@ final class BookmarkOutbox {
   private(set) var damaged = false
   private(set) var revision = 0
   @ObservationIgnored private var task: Task<Void, Never>?
-  private var delays: [ReaderID: Task<Void, Never>] = [:]
+  private var delays: [ReaderID: (task: Task<Void, Never>, serverRequested: Bool)] = [:]
   @ObservationIgnored private var attempts: [ReaderID: Int] = [:]
   @ObservationIgnored private var stopped = false
 
@@ -65,17 +65,24 @@ final class BookmarkOutbox {
   }
 
   func isWaiting(_ draft: PendingNote) -> Bool {
-    delays[draft.id] != nil
+    delays[draft.id]?.serverRequested == true
   }
 
   func retry(_ draft: PendingNote) async {
-    guard !stopped, downloads.connected, delays[draft.id] == nil else { return }
+    guard !stopped, downloads.connected, !isWaiting(draft) else { return }
+    delays.removeValue(forKey: draft.id)?.task.cancel()
     attempts[draft.id] = nil
     await submit(draft)
   }
 
-  func retry() {
-    guard !stopped, downloads.connected, !pending.isEmpty, task == nil else { return }
+  func retry(immediate: Bool = false) {
+    guard !stopped, downloads.connected, !pending.isEmpty else { return }
+    if immediate {
+      for (id, delay) in delays where !delay.serverRequested {
+        delays.removeValue(forKey: id)?.task.cancel()
+      }
+    }
+    guard task == nil else { return }
     task = Task { [weak self] in
       guard let self else { return }
       defer { task = nil }
@@ -89,7 +96,7 @@ final class BookmarkOutbox {
   func stop() {
     stopped = true
     task?.cancel()
-    for delay in delays.values { delay.cancel() }
+    for delay in delays.values { delay.task.cancel() }
     delays.removeAll()
   }
 
@@ -99,18 +106,19 @@ final class BookmarkOutbox {
     guard attempt < 4 else { return }
     attempts[draft.id] = attempt + 1
     let seconds = error.retryDelay ?? (5 << attempt)
-    delays[draft.id] = Task { [weak self] in
+    let task = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
       guard let self, !Task.isCancelled else { return }
       delays[draft.id] = nil
       await submit(draft)
     }
+    delays[draft.id] = (task, error.retryDelay != nil)
   }
 
   func discard(_ draft: PendingNote) throws {
     guard !sending.contains(draft.id) else { return }
     try files.remove(draft.file)
-    delays.removeValue(forKey: draft.id)?.cancel()
+    delays.removeValue(forKey: draft.id)?.task.cancel()
     attempts[draft.id] = nil
     pending.removeAll { $0.id == draft.id }
     errors[draft.id] = nil

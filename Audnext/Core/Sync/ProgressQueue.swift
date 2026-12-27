@@ -17,7 +17,7 @@ final class ProgressQueue {
   @ObservationIgnored var completed: (@MainActor (Completion) -> Void)?
   var pendingFinishes: Int { branches.values.filter { $0.completion != nil }.count }
   private var running: [ReaderID: Task<Void, Never>] = [:]
-  @ObservationIgnored private var retries: [ReaderID: Task<Void, Never>] = [:]
+  @ObservationIgnored private var retries: [ReaderID: (task: Task<Void, Never>, serverRequested: Bool)] = [:]
   @ObservationIgnored private var failures: [ReaderID: Int] = [:]
   @ObservationIgnored private var stopped = false
   var limit: Int = 1
@@ -105,7 +105,12 @@ final class ProgressQueue {
     schedule(branch.id)
   }
 
-  func schedule(_ id: ReaderID) {
+  func schedule(_ id: ReaderID, immediate: Bool = false) {
+    // A manual retry or a recovered network can bypass local exponential
+    // backoff. A rate limit from the server must still run to completion.
+    if immediate, connected, retries[id]?.serverRequested == false {
+      retries.removeValue(forKey: id)?.task.cancel()
+    }
     if unsaved.contains(id), let branch = branches[id] {
       do { try save(branch) } catch { return }
     }
@@ -133,26 +138,28 @@ final class ProgressQueue {
     let attempt = min(6, failures[id, default: 0])
     failures[id] = attempt + 1
     let delay = error.retryDelay ?? min(240, 5 << attempt)
-    retries[id] = Task { [weak self] in
+    let task = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+      guard !Task.isCancelled else { return }
       self?.retries[id] = nil
       self?.schedule(id)
     }
+    retries[id] = (task, error.retryDelay != nil)
   }
 
-  func flush(_ id: ReaderID) async {
-    schedule(id)
+  func flush(_ id: ReaderID, immediate: Bool = false) async {
+    schedule(id, immediate: immediate)
     await running[id]?.value
   }
 
-  func retryAll() {
-    for id in branches.keys { schedule(id) }
+  func retryAll(immediate: Bool = false) {
+    for id in branches.keys { schedule(id, immediate: immediate) }
   }
 
   func cancel() {
     stopped = true
     for task in running.values { task.cancel() }
-    for task in retries.values { task.cancel() }
+    for retry in retries.values { retry.task.cancel() }
     retries.removeAll()
   }
 

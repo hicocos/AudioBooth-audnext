@@ -145,3 +145,91 @@ import Testing
   #expect(restored.problems.isEmpty)
   restored.cancel()
 }
+
+@Test(arguments: ["manual", "network", "server"])
+@MainActor func progressRetryHonorsOnlyServerDelaysOnUserRequest(reason: String) async throws {
+  actor SavedRequest {
+    var data: Data?
+    func save(_ body: Data) { data = body }
+  }
+  let log = SavedRequest()
+  let book = Edition()
+  let lease = try book.grant()
+  let stub = Stub { request, _ in
+    if request.httpMethod == "POST" {
+      await log.save(try #require(request.httpBody))
+      if reason == "server" { return Response(503, retryAfter: 600) }
+      throw ReaderError.network
+    }
+    let bytes = try #require(await log.data)
+    let batch: Batch = try Wire.decode(from: bytes)
+    #expect(request.url?.path.hasSuffix("/sync/batches/\(batch.batchId)") == true)
+    return try Edition.receipt(bytes)
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  let queue = try ProgressQueue(api: api, files: files)
+  defer { queue.cancel() }
+  try queue.record(.stop, at: lease.startPosition, lease: lease, title: "断线恢复")
+  await queue.flush(book.branch)
+  await queue.flush(book.branch)
+  #expect(await stub.all().count == 1)
+  #expect(queue.pending == 1)
+  if reason == "network" {
+    queue.connected = false
+    queue.retryAll(immediate: true)
+    queue.connected = true
+    queue.retryAll(immediate: true)
+    await queue.flush(book.branch)
+  } else {
+    await queue.flush(book.branch, immediate: true)
+  }
+  #expect(await stub.all().count == (reason == "server" ? 1 : 2))
+  #expect(queue.pending == (reason == "server" ? 1 : 0))
+  #expect(queue.problems.isEmpty == (reason != "server"))
+}
+
+@Test(arguments: [false, true])
+@MainActor func bookmarkRetryRetainsItsIdempotencyKey(serverDelay: Bool) async throws {
+  let book = Edition()
+  let saved = Bookmark(
+    bookmarkId: ReaderID(),
+    itemId: book.item,
+    revision: 1,
+    position: try book.grant().startPosition,
+    note: "听到这里",
+    updatedAt: Date()
+  )
+  let stub = Stub { _, count in
+    if serverDelay { return Response(429, retryAfter: 60) }
+    if count < 3 { throw ReaderError.network }
+    return Response(201, data: try Wire.encode(saved))
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  let downloads = try Downloads(
+    api: api,
+    files: files,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files)
+  )
+  downloads.connectivity(true, permitsDownloads: true)
+  let notes = try BookmarkOutbox(api: api, files: files, downloads: downloads)
+  defer { notes.stop() }
+  let detail: BookDetail = try Wire.decode(from: book.detail)
+  let confirmed = try await notes.create(book: detail, point: saved.position, note: saved.note)
+  #expect(!confirmed)
+  let draft = try #require(notes.pending.first)
+  #expect(notes.isWaiting(draft) == serverDelay)
+  await notes.retry(draft)
+  #expect(notes.pending.count == (serverDelay ? 1 : 0))
+  let calls = await stub.all()
+  #expect(calls.count == (serverDelay ? 1 : 3))
+  #expect(calls.allSatisfy { $0.value(forHTTPHeaderField: "Idempotency-Key") == draft.id.description })
+}
