@@ -81,8 +81,10 @@ final class ListeningJournal {
 
   init(files: DeviceFiles) { self.files = files }
 
-  nonisolated static func key(_ date: Date) -> String {
-    let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+  nonisolated static func key(_ date: Date, zone: TimeZone = .current) -> String {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
+    let parts = calendar.dateComponents([.year, .month, .day], from: date)
     return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
   }
 
@@ -136,9 +138,40 @@ final class ListeningJournal {
 
   /// Only finalized listening intervals contribute time. A seek can update
   /// the last location, but never turns skipped audio into listening time.
-  func record(_ action: PlaybackAction, book: BookDetail, point: Position, heard: Int64?, now: Date = Date()) {
-    guard book.timeline?.contains(point) == true else { return }
+  func record(
+    _ action: PlaybackAction,
+    book: BookDetail,
+    point: Position,
+    heard: Int64?,
+    heardRange: Range<Int64>? = nil,
+    now: Date = Date()
+  ) {
+    guard let timeline = book.timeline, timeline.contains(point) else { return }
     let value = action == .listen ? min(120_000, max(0, heard ?? 0)) : 0
+    if value > 0 {
+      let midnight = Calendar(identifier: .gregorian).startOfDay(for: now)
+      let since = max(0, Int64((now.timeIntervalSince(midnight) * 1000).rounded()))
+      if since < value {
+        // Meter intervals are at most two minutes. Split the wall time
+        // once, interpolating the original book clock even at high speed.
+        let portion = value - since
+        let start = min(point.bookMs, max(0, heardRange?.lowerBound ?? (point.bookMs - value)))
+        let fraction = Double(portion) / Double(value)
+        let split = start + Int64((Double(point.bookMs - start) * fraction).rounded(.down))
+        append(
+          book: book,
+          point: timeline.position(at: split),
+          value: portion,
+          now: midnight.addingTimeInterval(-0.001)
+        )
+        if since > 0 { append(book: book, point: point, value: since, now: now) }
+        return
+      }
+    }
+    append(book: book, point: point, value: value, now: now)
+  }
+
+  private func append(book: BookDetail, point: Position, value: Int64, now: Date) {
     let key = Self.key(now)
     var rows = entries(key)
     var entry: DayReading
@@ -261,6 +294,7 @@ private struct JournalSnapshot: Sendable {
 /// Audio position and wall time spent listening are deliberately separate.
 struct ListeningPeriod: Sendable {
   let dates: [Date]
+  let keys: [String]
   let values: [Int64]
   let goal: Int64
   var today: Int64 { values.last ?? 0 }
@@ -269,11 +303,29 @@ struct ListeningPeriod: Sendable {
   var activeDays: Int { values.filter { $0 > 0 }.count }
   var targetDays: Int { goal > 0 ? values.filter { $0 >= goal }.count : 0 }
 
-  init(amounts: [String: Int64], minutes: Int, ending date: Date = Date()) {
-    let calendar = Calendar(identifier: .gregorian)
+  var latestWeek: Int64 { values.suffix(7).reduce(0, ListeningJournal.sum) }
+  var priorWeek: Int64 { values.dropLast(7).suffix(7).reduce(0, ListeningJournal.sum) }
+  var longestStreak: Int {
+    var best = 0
+    var days = 0
+    for value in values {
+      days = value > 0 ? days + 1 : 0
+      best = max(best, days)
+    }
+    return best
+  }
+  var mostListenedDay: String? {
+    guard let peak = values.max(), peak > 0, let index = values.lastIndex(of: peak) else { return nil }
+    return keys[index]
+  }
+
+  init(amounts: [String: Int64], minutes: Int, ending date: Date = Date(), zone: TimeZone = .current) {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
     let end = calendar.startOfDay(for: date)
     dates = (-29...0).compactMap { calendar.date(byAdding: .day, value: $0, to: end) }
-    values = dates.map { max(0, amounts[ListeningJournal.key($0), default: 0]) }
+    keys = dates.map { ListeningJournal.key($0, zone: zone) }
+    values = keys.map { max(0, amounts[$0, default: 0]) }
     goal = Int64(max(0, min(minutes, 1_440))) * 60_000
   }
 }

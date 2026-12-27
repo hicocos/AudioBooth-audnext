@@ -6,6 +6,7 @@ struct ListeningScreen: View {
   @State private var days = 7
   @State private var report: ListeningReport?
   @State private var problem: String?
+  @State private var request = ReaderID()
 
   var body: some View {
     ScrollView {
@@ -54,20 +55,27 @@ struct ListeningScreen: View {
     }
     .readerPage("收听统计")
     .toolbar { NavigationLink("足迹日历", value: ReaderRoute.localHistory) }
-    .task(id: days) { await load() }
+    .task(id: reader.online ? days : 0) { await load() }
     .refreshable { await load() }
   }
 
   private func duration(_ ms: Int64) -> String { ms > 0 ? ListeningTime.duration(ms) : "0 分钟" }
 
   private func load() async {
+    let id = ReaderID()
+    request = id
     let requested = days
+    guard reader.online else { problem = "联网后可查看已同步的收听统计。"; return }
     problem = nil
     do {
       let value = try await reader.api.listening(days: requested)
-      guard requested == days, !Task.isCancelled else { return }
+      guard request == id, requested == days, reader.active, !Task.isCancelled else { return }
       report = value
-    } catch { if !Task.isCancelled { problem = ReaderError.message(error) } }
+    } catch {
+      guard request == id, requested == days, reader.active, !Task.isCancelled else { return }
+      if (error as? ReaderError)?.removesPreview == true { report = nil }
+      problem = ReaderError.message(error)
+    }
   }
 }
 

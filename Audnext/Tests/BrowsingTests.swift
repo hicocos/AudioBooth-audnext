@@ -423,3 +423,53 @@ private func samples(_ count: Int) -> [BookSummary] {
   #expect(library.librariesError == nil)
   await library.close()
 }
+
+@Test @MainActor func localMidnightSplitsElapsedTimeAndKeepsTheBookClockAtDoubleSpeed() async throws {
+  let files = try deviceFiles(Fixture.client(Stub { _, _ in throw ReaderError.network }))
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  let source = try authorizedBook(Edition())
+  let book = source.book
+  let layout = source.manifest.timeline
+  let journal = ListeningJournal(files: files)
+  let calendar = Calendar(identifier: .gregorian)
+  let end = try #require(
+    calendar.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 0, minute: 0, second: 4))
+  )
+  journal.record(
+    .listen,
+    book: book,
+    point: layout.position(at: 68_000),
+    heard: 12_000,
+    heardRange: 44_000..<68_000,
+    now: end
+  )
+  #expect(journal.days["2026-12-31"]?.listenedMs == 8_000)
+  #expect(journal.days["2026-12-31"]?.first?.position.bookMs == 60_000)
+  #expect(journal.days["2027-01-01"]?.listenedMs == 4_000)
+  #expect(journal.days["2027-01-01"]?.first?.position.bookMs == 68_000)
+  journal.record(.seek, book: book, point: layout.position(at: 100_000), heard: 32_000, now: end)
+  #expect(journal.days["2027-01-01"]?.listenedMs == 4_000)
+  let reloaded = ListeningJournal(files: files)
+  await reloaded.prepare()
+  #expect(reloaded.days["2026-12-31"]?.listenedMs == 8_000)
+  #expect(reloaded.days["2027-01-01"]?.first?.position.bookMs == 100_000)
+}
+
+@Test func calendarKeepsLocalCalendarDaysAcrossDSTAndComputesWeeklyComparisons() throws {
+  let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = zone
+  let date = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 12, hour: 23)))
+  let amounts: [String: Int64] = [
+    "2026-02-27": 60_000, "2026-02-28": 60_000, "2026-03-01": 60_000,
+    "2026-03-07": 180_000, "2026-03-08": 120_000, "2026-03-11": 180_000, "2026-03-12": 45_000,
+  ]
+  let period = ListeningPeriod(amounts: amounts, minutes: 2, ending: date, zone: zone)
+  #expect(period.keys.count == 30 && Set(period.keys).count == 30)
+  #expect(period.keys.last == "2026-03-12" && period.today == 45_000)
+  #expect(period.latestWeek == 525_000 && period.priorWeek == 180_000)
+  #expect(period.longestStreak == 3 && period.targetDays == 3 && period.mostListenedDay == "2026-03-11")
+  #expect(ListeningPeriod(amounts: [:], minutes: 1, ending: date, zone: zone).mostListenedDay == nil)
+}

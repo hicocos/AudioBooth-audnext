@@ -134,7 +134,13 @@ extension ReaderPlayer {
     )
   }
 
-  func record(_ action: PlaybackAction, at ms: Int64? = nil, listenedMs: Int64? = nil) {
+  func record(
+    _ action: PlaybackAction,
+    at ms: Int64? = nil,
+    listenedMs: Int64? = nil,
+    heardRange: Range<Int64>? = nil,
+    localTime: Date = Date()
+  ) {
     guard let timeline, let book else { return }
     hasRecorded = true
     if current?.selection != nil || action == .play || resumeAtChapter { saveQueue() }
@@ -149,7 +155,7 @@ extension ReaderPlayer {
     {
       return
     }
-    journal?.record(action, book: book, point: position, heard: listenedMs)
+    journal?.record(action, book: book, point: position, heard: listenedMs, heardRange: heardRange, now: localTime)
     var queued = false
     if let lease = syncLease, offline == nil || lease.syncDeadlineAt > Date() {
       do {
@@ -178,9 +184,19 @@ extension ReaderPlayer {
   }
 
   private func save(_ marks: [ListeningMeter.Mark]) {
+    guard !marks.isEmpty else { return }
+    let now = Date()
+    var remaining = marks.reduce(Int64(0)) { $0 + ($1.listenedMs ?? 0) }
     for mark in marks {
+      remaining -= mark.listenedMs ?? 0
       if let segment = mark.heardRange, sleepOrigin != nil { rememberBedtimeSegment(segment) }
-      record(mark.action, at: mark.bookMs, listenedMs: mark.listenedMs)
+      record(
+        mark.action,
+        at: mark.bookMs,
+        listenedMs: mark.listenedMs,
+        heardRange: mark.heardRange,
+        localTime: now.addingTimeInterval(-Double(remaining) / 1000)
+      )
     }
   }
 

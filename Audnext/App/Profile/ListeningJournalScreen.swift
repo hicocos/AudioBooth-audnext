@@ -6,6 +6,7 @@ struct ListeningJournalScreen: View {
   @State private var selected: String?
   @State private var synced = false
   @State private var samples: [String: Int64] = [:]
+  @State private var sampleZone = TimeZone.current
   @State private var problem: String?
   @State private var loading = false
   @State private var request = ReaderID()
@@ -48,7 +49,9 @@ struct ListeningJournalScreen: View {
       else { return }
       result = snapshot
     }
-    .task(id: synced) { if synced { await load() } }
+    .task(id: synced && reader.online) {
+      if synced && reader.online { await load() } else { request = ReaderID(); loading = false }
+    }
     .refreshable {
       if synced { await load() } else { reader.player.checkpoint() }
     }
@@ -65,15 +68,24 @@ struct ListeningJournalScreen: View {
             Text("已同步").tag(true)
           }.pickerStyle(.segmented).frame(maxWidth: 180)
         }
-        if synced, let problem {
+        if synced && !reader.online {
+          Text(samples.isEmpty ? "联网后可读取已同步足迹。" : "当前离线，显示上次读取的足迹。")
+            .font(.subheadline).foregroundStyle(Color.muted)
+        } else if synced, let problem {
           StatusLine(samples.isEmpty ? problem : "更新失败，暂时显示上次读取的足迹。") { Task { await load() } }
         }
         if synced ? !samples.isEmpty : result != nil {
-          FootprintCalendar(amounts: amounts, selected: $selected)
+          let zone = synced ? sampleZone : .current
+          TimelineView(.everyMinute) { moment in
+            FootprintCalendar(amounts: amounts, date: moment.date, zone: zone, selected: $selected)
+              .onChange(of: ListeningJournal.key(moment.date, zone: zone)) {
+                if synced && reader.online { Task { await load() } }
+              }
+          }
         } else if loading {
           ProgressView().frame(maxWidth: .infinity, minHeight: 160)
         }
-        Text(synced ? "已同步时长包含其他设备。下方仅列出本机收听的书籍。" : "按本机实际收听时间统计。拖动进度和快进不计入时长。")
+        Text(synced ? "已同步时长按 \(sampleZone.identifier) 统计，包含其他设备。下方仅列出同日期的本机记录。" : "按本机实际收听时间统计。拖动进度和快进不计入时长。")
           .font(.caption).foregroundStyle(Color.muted)
       }.padding(.vertical, 8)
       if let selected {
@@ -117,6 +129,7 @@ struct ListeningJournalScreen: View {
   }
 
   private func load() async {
+    guard reader.online, synced else { return }
     let token = ReaderID()
     request = token
     problem = nil
@@ -126,6 +139,7 @@ struct ListeningJournalScreen: View {
       let result = try await reader.api.listening(days: 30)
       guard token == request && !Task.isCancelled else { return }
       samples = try result.byDate()
+      sampleZone = TimeZone(identifier: result.timeZone) ?? .current
     } catch {
       guard token == request && !Task.isCancelled else { return }
       if (error as? ReaderError)?.removesPreview == true { samples = [:] }
@@ -154,6 +168,8 @@ private struct JournalRemoveButton: View {
 
 private struct FootprintCalendar: View {
   let amounts: [String: Int64]
+  let date: Date
+  let zone: TimeZone
   @Binding var selected: String?
   @Environment(\.dynamicTypeSize) private var type
   @Environment(ReaderContext.self) private var reader
@@ -161,9 +177,9 @@ private struct FootprintCalendar: View {
   var body: some View {
     @Bindable var settings = reader.settings
     let goal = settings.dailyGoalMinutes
-    let period = ListeningPeriod(amounts: amounts, minutes: goal)
+    let period = ListeningPeriod(amounts: amounts, minutes: goal, ending: date, zone: zone)
     let dates = period.dates
-    let calendar = Calendar(identifier: .gregorian)
+    let calendar = Self.calendar(zone)
     let leading = (calendar.component(.weekday, from: dates.first ?? Date()) + 5) % 7
     let maximum = period.maximum
     VStack(alignment: .leading, spacing: 12) {
@@ -196,7 +212,7 @@ private struct FootprintCalendar: View {
         }
         ForEach(0..<leading, id: \.self) { _ in Color.clear.frame(height: type.isAccessibilitySize ? 44 : 32) }
         ForEach(dates, id: \.self) { date in
-          let key = ListeningJournal.key(date)
+          let key = ListeningJournal.key(date, zone: zone)
           let day = calendar.component(.day, from: date)
           let ms = amounts[key, default: 0]
           let intensity = ListeningTime.fraction(ms, of: maximum)
@@ -206,7 +222,7 @@ private struct FootprintCalendar: View {
           } label: {
             Text(day == 1 ? "\(calendar.component(.month, from: date))月" : "\(day)")
               .font(.caption.monospacedDigit()).minimumScaleFactor(0.7)
-              .frame(maxWidth: .infinity, minHeight: 32)
+              .frame(maxWidth: .infinity, minHeight: type.isAccessibilitySize ? 44 : 32)
               .foregroundStyle(selected == key ? Color.onForest : Color.ink)
               .background(
                 selected == key
@@ -223,7 +239,27 @@ private struct FootprintCalendar: View {
             .accessibilityAddTraits(selected == key ? .isSelected : [])
         }
       }
+      DisclosureGroup("收听规律") {
+        VStack(alignment: .leading, spacing: 10) {
+          LabeledContent("最近 7 天", value: ListeningTime.clock(period.latestWeek))
+          LabeledContent("此前 7 天", value: ListeningTime.clock(period.priorWeek))
+          LabeledContent("近 30 天最长连续收听", value: "\(period.longestStreak) 天")
+          if let key = period.mostListenedDay {
+            Button {
+              selected = selected == key ? nil : key
+            } label: {
+              LabeledContent("听得最多的一天", value: "\(key) · " + ListeningTime.clock(period.maximum))
+            }.buttonStyle(.borderless)
+          }
+        }.font(.subheadline.monospacedDigit()).padding(.top, 10)
+      }.font(.subheadline.weight(.medium))
     }
+  }
+
+  private static func calendar(_ zone: TimeZone) -> Calendar {
+    var value = Calendar(identifier: .gregorian)
+    value.timeZone = zone
+    return value
   }
 }
 
