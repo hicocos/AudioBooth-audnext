@@ -33,7 +33,13 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           swift --version
       - name: Build arm64 iPhone application
-        run: Audnext/Scripts/package-ipa.sh
+        run: |
+          Audnext/Scripts/package-ipa.sh
+          cd Audnext/build
+          set -- Audnext-*-unsigned.ipa
+          [[ "$#" == 1 && -s "$1" && -s "$1.sha256" ]]
+          shasum -a 256 -c "$1.sha256"
+          unzip -tq "$1"
       - name: Test AudnextCore on macOS
         if: success() || failure()
         run: swift test --package-path Audnext -j 3
