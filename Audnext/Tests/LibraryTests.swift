@@ -83,3 +83,56 @@ import Testing
   #expect(requests.count == 1)
   #expect(requests.first?.selection?.track.id == edition.second)
 }
+
+@Test func largeBookmarkIndexPreservesOrderingAndCancelsObsoleteSearches() async throws {
+  let now = Date()
+  let book = Edition()
+  let layout: Timeline = try Wire.decode(from: Data(book.layout.utf8))
+  var notes: [ReaderID: [IndexedNote]] = [:]
+  let first = ReaderID()
+  for index in 0..<250 {
+    let id = index == 0 ? first : ReaderID()
+    var rows: [IndexedNote] = []
+    for number in 0..<40 {
+      let mark = Bookmark(
+        bookmarkId: ReaderID(),
+        itemId: id,
+        revision: 1,
+        position: layout.position(at: Int64((39 - number) * 1_000)),
+        note: number == 7 ? "这里有灯塔" : "普通笔记",
+        updatedAt: now.addingTimeInterval(-Double(index * 40 + number))
+      )
+      rows.append(IndexedNote(mark: mark, title: "海岸 \(index+1)", chapter: "篇章 \(number)"))
+    }
+    notes[id] = rows
+  }
+  let unfinished = PendingNote(
+    id: ReaderID(),
+    item: first,
+    title: "海岸 1",
+    point: layout.position(at: 9_000),
+    text: "灯塔草稿",
+    created: now,
+    chapter: "起航"
+  )
+  func query(_ word: String = "", album: ReaderID? = nil, byBook: Bool = false, drafts: Bool = false) -> BookmarkSearch
+  {
+    BookmarkSearch(text: word, book: album, byBook: byBook, pendingOnly: drafts, revision: 1, drafts: [unfinished.id])
+  }
+  let initial = try await query().results(notes, pending: [unfinished])
+  #expect(initial.albums.count == 250 && initial.notes.count == 10_000)
+  #expect(initial.notes.first?.mark.updatedAt == now && initial.pending == [unfinished])
+  let byBook = try await query(byBook: true).results(notes, pending: [unfinished])
+  #expect(byBook.notes.first?.mark.position.bookMs == 0)
+  #expect(byBook.notes[40].title == "海岸 2" && byBook.notes[360].title == "海岸 10")
+  let captured = notes
+  let old = Task { try await query("普通").results(captured, pending: [unfinished]) }
+  old.cancel()
+  await #expect(throws: CancellationError.self) { try await old.value }
+  let filtered = try await query("灯塔").results(notes, pending: [unfinished])
+  #expect(filtered.notes.count == 250 && filtered.pending.count == 1)
+  let single = try await query("篇章 27", album: first).results(notes, pending: [unfinished])
+  #expect(single.notes.count == 1 && single.pending.isEmpty)
+  let drafts = try await query("起航", drafts: true).results(notes, pending: [unfinished])
+  #expect(drafts.notes.isEmpty && drafts.pending == [unfinished])
+}

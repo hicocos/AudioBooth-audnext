@@ -36,6 +36,13 @@ struct DeviceFiles: Sendable {
     } catch { throw ReaderError.storage }
   }
 
+  /// Decode larger optional companions away from the UI thread. Callers
+  /// revalidate the active account or edition before using a returned value.
+  func readCompanion<T: Decodable & Sendable>(_ type: T.Type, named name: String) async -> T? {
+    guard !Task.isCancelled else { return nil }
+    return try? load(name)
+  }
+
   func save<T: Encodable>(_ value: T, as name: String) throws {
     do {
       let data = try Wire.encode(value)

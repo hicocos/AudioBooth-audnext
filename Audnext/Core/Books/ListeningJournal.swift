@@ -23,7 +23,10 @@ struct IndexedNote: Codable, Identifiable, Sendable {
 final class ListeningJournal {
   private let files: DeviceFiles
   private(set) var days: [String: [DayReading]] = [:]
-  private(set) var notes: [ReaderID: [IndexedNote]] = [:]
+  private(set) var notesRevision = 0
+  private(set) var notes: [ReaderID: [IndexedNote]] = [:] {
+    didSet { notesRevision &+= 1 }
+  }
   private(set) var problem: String?
   private var loaded = false
   private var loadedNotes = false

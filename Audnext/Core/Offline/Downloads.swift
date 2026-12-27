@@ -678,9 +678,18 @@ extension Downloads {
     }
   }
 
-  func storedCover(_ cover: Cover) -> Data? {
-    guard allowed, let copy = books.values.first(where: { $0.book.cover == cover && $0.valid }) else { return nil }
-    return try? files.load(copy.coverFile)
+  func storedCover(_ cover: Cover) async -> Data? {
+    guard !shuttingDown, allowed else { return nil }
+    let indexed = books[cover.mediaVersionId]
+    let match =
+      indexed?.book.cover == cover && indexed?.valid == true
+      ? indexed : books.values.first { $0.book.cover == cover && $0.valid }
+    guard let copy = match else { return nil }
+    let data = await files.readCompanion(Data.self, named: copy.coverFile)
+    guard !Task.isCancelled, !shuttingDown, allowed, let latest = books[copy.id],
+      latest.book.cover == cover, latest.valid
+    else { return nil }
+    return data
   }
 
   func cacheBookmarks(_ marks: [Bookmark], for version: ReaderID, complete: Bool = true) {

@@ -46,7 +46,7 @@ final class CoverStore {
       }
       try Task.checkCancellation()
       let data: Data
-      if let saved = downloads.storedCover(cover) {
+      if let saved = await downloads.storedCover(cover) {
         data = saved
       } else {
         data = try await api.cover(cover, size: size)

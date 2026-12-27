@@ -9,38 +9,27 @@ struct BookmarkIndexScreen: View {
   @State private var detail: BookDetail?
   @State private var loading: ReaderID?
 
-  private var titles: [ReaderID: String] {
-    var result = reader.journal.notes.compactMapValues { $0.first?.title }
-    for note in reader.bookmarks.pending { result[note.item] = note.title }
-    return result
-  }
+  @State private var prepared = false
+  @State private var completed: BookmarkSearch?
+  @State private var found: BookmarkSearch.Output?
 
-  private func matches(_ item: ReaderID, title: String, note: String, chapter: String?) -> Bool {
-    guard chosen == nil || item == chosen else { return false }
-    let key = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    return key.isEmpty || title.localizedStandardContains(key) || note.localizedStandardContains(key)
-      || chapter?.localizedStandardContains(key) == true
-  }
-
-  private var visible: [IndexedNote] {
-    guard !pendingOnly else { return [] }
-    return reader.journal.notes.values.flatMap { $0 }
-      .filter { matches($0.mark.itemId, title: $0.title, note: $0.mark.note, chapter: $0.chapter) }
-      .sorted { lhs, rhs in
-        if byBook {
-          if lhs.title != rhs.title { return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending }
-          if lhs.mark.itemId != rhs.mark.itemId { return lhs.mark.itemId.description < rhs.mark.itemId.description }
-          return lhs.mark.position.bookMs < rhs.mark.position.bookMs
-        }
-        return lhs.mark.updatedAt > rhs.mark.updatedAt
-      }
+  private var search: BookmarkSearch? {
+    guard prepared else { return nil }
+    return BookmarkSearch(
+      text: query,
+      book: chosen,
+      byBook: byBook,
+      pendingOnly: pendingOnly,
+      revision: reader.journal.notesRevision,
+      drafts: reader.bookmarks.pending.map(\.id)
+    )
   }
 
   var body: some View {
-    let results = visible
-    let pending = reader.bookmarks.pending.filter {
-      matches($0.item, title: $0.title, note: $0.text, chapter: $0.chapter)
-    }
+    let input = search
+    let waiting = input == nil || input != completed
+    let results = found?.notes ?? []
+    let pending = found?.pending ?? []
     List {
       Section {
         Picker("排列", selection: $byBook) {
@@ -56,6 +45,7 @@ struct BookmarkIndexScreen: View {
       } footer: {
         Text("汇总本机添加、下载和查看过的书签。打开专辑的书签页可获取站点最新内容。")
       }
+      if waiting && found == nil { ProgressView("正在整理书签") }
       if !pending.isEmpty {
         Section("待同步") {
           ForEach(pending) { note in
@@ -64,9 +54,9 @@ struct BookmarkIndexScreen: View {
               JournalPlayButton(item: note.item, title: note.title, point: note.point)
             }
           }
-        }
+        }.disabled(waiting)
       }
-      if pending.isEmpty && results.isEmpty {
+      if !waiting && pending.isEmpty && results.isEmpty {
         ContentUnavailableView("没有符合条件的书签", systemImage: "bookmark")
       } else if !results.isEmpty {
         Section("已保存 · \(results.count)") {
@@ -95,7 +85,7 @@ struct BookmarkIndexScreen: View {
               }
             }.padding(.vertical, 5)
           }
-        }
+        }.disabled(waiting)
       }
     }
     .scrollContentBackground(.hidden).readerPage("我的书签")
@@ -105,21 +95,30 @@ struct BookmarkIndexScreen: View {
         Toggle("仅待同步", isOn: $pendingOnly)
         Picker("专辑", selection: $chosen) {
           Text("全部专辑").tag(ReaderID?.none)
-          ForEach(titles.keys.sorted { (titles[$0] ?? "") < (titles[$1] ?? "") }, id: \.self) { id in
-            Text(titles[id] ?? "").tag(Optional(id))
+          ForEach(found?.albums ?? []) { album in
+            Text(album.title).tag(Optional(album.id))
           }
         }
       } label: {
-        Image(systemName: "line.3.horizontal.decrease.circle")
+        if waiting && found != nil {
+          ProgressView().controlSize(.small)
+        } else {
+          Image(systemName: "line.3.horizontal.decrease.circle")
+        }
       }.accessibilityLabel("筛选书签")
     }
     .sheet(item: $detail) { book in BookmarkSheet(book: book) }
     .task {
       await reader.journal.prepare()
       guard !Task.isCancelled else { return }
-      for copy in reader.downloads.books.values where copy.valid && reader.journal.notes[copy.book.id] == nil {
-        let marks = reader.downloads.storedBookmarks(copy.id)
-        if !marks.isEmpty {
+      // Migrate old downloads that predate the per-album note index.
+      let copies = reader.downloads.books
+      for copy in copies.values where copy.valid && reader.journal.notes[copy.book.id] == nil {
+        guard reader.downloads.allowed, reader.active, !Task.isCancelled else { break }
+        let marks = await reader.downloads.files.readCompanion([Bookmark].self, named: copy.marksFile)
+        if let marks, !marks.isEmpty, reader.active, !Task.isCancelled, reader.downloads.allowed,
+          reader.downloads.books[copy.id]?.valid == true, reader.journal.notes[copy.book.id] == nil
+        {
           reader.journal.index(
             marks,
             item: copy.book.id,
@@ -129,6 +128,15 @@ struct BookmarkIndexScreen: View {
           )
         }
       }
+      if !Task.isCancelled && reader.active { prepared = true }
+    }
+    .task(id: input) {
+      guard let input else { return }
+      guard let result = try? await input.results(reader.journal.notes, pending: reader.bookmarks.pending),
+        !Task.isCancelled, input == search
+      else { return }
+      found = result
+      completed = input
     }
   }
 
