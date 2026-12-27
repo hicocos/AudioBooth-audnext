@@ -177,9 +177,9 @@ extension ReaderPlayer {
   func waitForNetwork(canChangeSource: Bool = true) {
     settle()
     clearOutput()
-    if canChangeSource && switchToLocalCopy() { return }
+    if wantsPlayback && canChangeSource && switchToLocalCopy() { return }
     waitingForConnection = true
-    state = .buffering
+    state = wantsPlayback ? .buffering : .paused
     publish()
   }
 

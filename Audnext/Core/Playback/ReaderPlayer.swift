@@ -159,6 +159,7 @@ final class ReaderPlayer {
   }
 
   var canNext: Bool { nextPosition != nil || !queue.isEmpty }
+  var canPrevious: Bool { timeline != nil || !preceding.isEmpty }
 
   private func updateClock(force: Bool) {
     let time = displayedMs
@@ -470,7 +471,9 @@ final class ReaderPlayer {
       notice = "原播放会话已结束，正在从断点恢复。"
       return
     }
-    if (error as? ReaderError) == .network, !networkAvailable, current?.download == nil, wantsPlayback {
+    if (error as? ReaderError) == .network, !networkAvailable, current?.download == nil,
+      wantsPlayback || state == .paused
+    {
       waitForNetwork()
       return
     }
@@ -698,7 +701,12 @@ final class ReaderPlayer {
   }
 
   func previous() {
-    guard let timeline else { return }
+    guard let timeline else {
+      // There is no chapter clock when the next book is unavailable.
+      // The previous entry is still playable and retains the pause intent.
+      if let entry = preceding.last { selectEntry(entry.id) }
+      return
+    }
     if current?.selection != nil {
       if let entry = preceding.last { selectEntry(entry.id) } else { seek(chapterStart(range.lowerBound)) }
     } else {

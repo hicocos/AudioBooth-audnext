@@ -30,7 +30,7 @@ struct PlayerTransport: View {
     let seconds = jump / 1000
     let busy = player.wantsPlayback && (player.state == .loading || player.state == .buffering)
     HStack(spacing: 0) {
-      transport("上一集", "backward.end.fill") { player.previous() }.disabled(player.timeline == nil)
+      transport("上一集", "backward.end.fill") { player.previous() }.disabled(!player.canPrevious)
       Spacer(minLength: 0)
       transport("后退 \(seconds) 秒", "gobackward.\(seconds)") { player.seek(player.positionMs - jump) }
         .disabled(player.timeline == nil)

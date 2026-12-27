@@ -228,7 +228,12 @@ struct PlayerScreen: View {
     case .loading: "正在准备音频"
     case .buffering: player.waitingForConnection ? "等待网络连接" : "正在缓冲"
     case .playing: player.offline != nil ? "本机播放" : "正在播放"
-    case .paused: player.resumeChoice == nil ? "已暂停" : "选择续听位置"
+    case .paused:
+      if player.waitingForConnection && !reader.online {
+        "已暂停 · 等待网络"
+      } else {
+        player.resumeChoice == nil ? "已暂停" : "选择续听位置"
+      }
     case .failed: "播放未完成"
     }
   }

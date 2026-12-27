@@ -300,7 +300,22 @@ private func authorizedBook(_ edition: Edition) throws -> OfflineBook {
   player.advanceQueue()
   await player.operation?.value
   #expect(player.waitingForConnection && player.current == missing && player.preceding.count == 2)
-  player.selectEntry(start.id)
+  #expect(player.canPrevious && player.timeline == nil)
+  player.previous()
+  await player.operation?.value
+  #expect(player.offline?.version == second.id && player.state == .playing)
+  player.pause()
+  player.advanceQueue()
+  await player.operation?.value
+  #expect(player.state == .paused && player.waitingForConnection && !player.wantsPlayback)
+  player.networkAvailable = true
+  player.reconnect()
+  #expect(player.state == .paused && player.waitingForConnection && player.operation == nil)
+  player.networkAvailable = false
+  player.previous()
+  await player.operation?.value
+  #expect(player.offline?.version == second.id && player.state == .paused)
+  player.selectEntry(start.id, startPlayback: true)
   await player.operation?.value
   #expect(player.state == .playing && player.offline?.version == first.id && player.queue.count == 2)
   #expect(await stub.all().count == 4)
