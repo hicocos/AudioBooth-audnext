@@ -94,7 +94,7 @@ struct PlayerScreen: View {
       case .sleep: SleepPanel()
       case .queue: PlaybackQueueSheet()
       case .chapters:
-        if let book = player.book { ChapterSheet(book: book, position: 0) }
+        if let book = player.book { ChapterSheet(book: book, position: 0, preferLocal: player.offline != nil) }
       case .bookmarks:
         if let bookmarkBook { BookmarkSheet(book: bookmarkBook, capture: captured) }
       case .history:

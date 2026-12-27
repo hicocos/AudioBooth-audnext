@@ -51,6 +51,9 @@ struct ChapterSheet: View {
   @Environment(\.readerMotion) private var motion
   let book: BookDetail
   let position: Int64
+  var preferLocal = false
+  @State private var localChoice: Bool?
+  private var localOnly: Bool { localChoice ?? (preferLocal || !reader.online) }
   @State private var text = ""
   @State private var reverse = false
   @State private var visible: [Int] = []
@@ -65,7 +68,7 @@ struct ChapterSheet: View {
           .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "章节名、集数或范围，如 5-12")
           .readerPage("目录 · \(timeline.sections.count) 集")
           .sheet(isPresented: $choosing) {
-            TrackPicker(book: book, timeline: timeline, completed: { dismiss() })
+            TrackPicker(book: book, timeline: timeline, preferLocal: localOnly, completed: { dismiss() })
           }
       }
     }
@@ -76,16 +79,36 @@ struct ChapterSheet: View {
     let player = reader.player
     let same = player.book?.id == book.id && player.timeline?.mediaVersionId == timeline.mediaVersionId
     let selected = same ? player.chapter?.id : (position > 0 ? timeline.chapter(at: position)?.id : nil)
-    let query = ChapterSearch(term: text.trimmingCharacters(in: .whitespacesAndNewlines), reversed: reverse)
+    let local = reader.downloads.localTracks(in: book)
+    let onDevice = !reader.online || localOnly
+    let available: Set<Int>? = localOnly ? (local == nil ? [] : local?.available) : nil
+    let query = ChapterSearch(
+      term: text.trimmingCharacters(in: .whitespacesAndNewlines),
+      reversed: reverse,
+      available: available
+    )
     return ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(spacing: 4) {
+          if local?.available != nil || (reader.online && (local != nil || localOnly)) {
+            Toggle(isOn: Binding(get: { localOnly }, set: { localChoice = $0 })) {
+              Label("仅看本机可听", systemImage: "iphone")
+            }.font(.subheadline).frame(minHeight: 44).padding(.horizontal, 10)
+          }
           if query != applied {
             ProgressView().frame(minHeight: 80)
+          } else if localOnly && local == nil {
+            ContentUnavailableView("本机副本暂不可用", systemImage: "iphone", description: Text("请检查下载和离线许可。"))
+          } else if visible.isEmpty, query.term.isEmpty, available != nil {
+            ContentUnavailableView(
+              "本机没有匹配章节",
+              systemImage: "iphone",
+              description: Text("已下载音轨中没有章节起点，可从批量选集播放。")
+            )
           } else if visible.isEmpty {
             ContentUnavailableView.search(text: text)
           } else {
-            if !query.term.isEmpty {
+            if !query.term.isEmpty || available != nil {
               Text("找到 \(visible.count) 集").font(.caption).foregroundStyle(Color.muted)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
             }
@@ -94,7 +117,7 @@ struct ChapterSheet: View {
               Button {
                 dismiss()
                 let point = timeline.position(at: chapter.startMs)
-                let local = reader.online ? nil : timeline.mediaVersionId
+                let local = onDevice ? timeline.mediaVersionId : nil
                 reader.play(
                   PlayRequest(book.id, title: book.title, position: point, download: local, fromDirectory: true)
                 )
@@ -104,7 +127,7 @@ struct ChapterSheet: View {
               .buttonStyle(.plain)
               .disabled(
                 !book.canPlay || !reader.rules.webPlayback
-                  || (!reader.online && !reader.downloads.hasChapter(chapter, in: book))
+                  || (onDevice && !reader.downloads.hasChapter(chapter, in: book))
               )
               .id(chapter.id)
             }
@@ -119,8 +142,11 @@ struct ChapterSheet: View {
       }
       .onChange(of: applied) { previous, current in
         guard let current else { return }
+        let match = selected.flatMap { id in
+          visible.contains { timeline.sections[$0].id == id } ? id : nil
+        }
         let target =
-          pending ?? (current.term.isEmpty && (previous == nil || previous?.reversed != reverse) ? selected : nil)
+          pending ?? (current.term.isEmpty && (previous == nil || previous?.reversed != reverse) ? match : nil)
         pending = nil
         if let target {
           proxy.scrollTo(target, anchor: .center)
@@ -131,7 +157,7 @@ struct ChapterSheet: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
         ToolbarItemGroup(placement: .topBarTrailing) {
-          if !timeline.chapterGroups.isEmpty {
+          if available == nil, !timeline.chapterGroups.isEmpty {
             Menu {
               ForEach(timeline.chapterGroups, id: \.lowerBound) { group in
                 Button("\(group.lowerBound + 1) – \(group.upperBound) 集") {
@@ -147,7 +173,9 @@ struct ChapterSheet: View {
             if let selected { locate(selected, proxy: proxy) }
           } label: {
             Image(systemName: "scope")
-          }.accessibilityLabel("定位当前章节").disabled(selected == nil)
+          }.accessibilityLabel("定位当前章节").disabled(
+            selected == nil || (available != nil && !visible.contains { timeline.sections[$0].id == selected })
+          )
           Menu {
             Button(reverse ? "按正序排列" : "按倒序排列", systemImage: "arrow.up.arrow.down") { reverse.toggle() }
             if book.canPlay && reader.rules.webPlayback {
@@ -180,7 +208,12 @@ struct TrackPicker: View {
   let timeline: Timeline
   var destination: BookCollection?
   var downloading = false
+  var preferLocal = false
   var completed: (() -> Void)?
+  @State private var localChoice: Bool?
+  private var localOnly: Bool {
+    !downloading && destination == nil && (!reader.online || (localChoice ?? preferLocal))
+  }
   @State private var selection: Set<ReaderID> = []
   @State private var text = ""
   @State private var problem: String?
@@ -192,6 +225,8 @@ struct TrackPicker: View {
   private struct Filter: Equatable {
     let term: String
     let online: Bool
+    let local: Bool
+    let available: Set<Int>?
     let parts: DownloadSelection?
   }
   @State private var included = Set<ReaderID>()
@@ -199,13 +234,26 @@ struct TrackPicker: View {
   var body: some View {
     let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
     let copy = reader.downloads.books[timeline.mediaVersionId]
-    let filter = Filter(term: term, online: reader.online, parts: copy?.selection)
+    let local = reader.downloads.localTracks(in: book)
+    let permitted: Set<Int>? = localOnly ? (local == nil ? [] : local?.available) : nil
+    let filter = Filter(
+      term: term,
+      online: reader.online,
+      local: localOnly,
+      available: permitted,
+      parts: downloading ? copy?.selection : nil
+    )
     let shown = results?.tracks ?? []
     let matching = results?.ids ?? []
     let checked = matching.isSubset(of: selection)
     NavigationStack {
       List {
         if let problem { StatusLine(problem) }
+        if !downloading, destination == nil, reader.online, local != nil || localOnly {
+          Section {
+            Toggle("仅看本机可听", isOn: Binding(get: { localOnly }, set: { localChoice = $0 }))
+          }
+        }
         if downloading {
           Section {
             Text(book.title).font(.headline)
@@ -229,6 +277,12 @@ struct TrackPicker: View {
           Section {
             if applied != filter {
               ProgressView().frame(maxWidth: .infinity, minHeight: 60)
+            } else if localOnly && local == nil {
+              ContentUnavailableView(
+                "没有可听的本机音频",
+                systemImage: "iphone",
+                description: Text("请联网复核许可或补充下载。")
+              )
             } else if shown.isEmpty {
               ContentUnavailableView("没有匹配的单集", systemImage: "magnifyingglass", description: Text("输入标题或集数，例如 1,5-12。"))
             } else {
@@ -256,7 +310,7 @@ struct TrackPicker: View {
             existing = Set(timeline.tracks.map(\.id))
           }
         }
-        let permitted = !filter.online && !downloading ? filter.parts?.ready : nil
+        let permitted = filter.available
         guard
           let found = try? await TrackResults.matching(term, in: timeline, excluding: existing, available: permitted),
           !Task.isCancelled
@@ -284,7 +338,7 @@ struct TrackPicker: View {
       }
       .safeAreaInset(edge: .bottom) {
         if destination == nil || reader.rules.collectionTracks == true {
-          actions.padding(16).background(.bar)
+          actions.padding(16).background(.bar).disabled(filter != applied || (localOnly && local == nil))
         }
       }
       .disabled(saving)
@@ -355,7 +409,8 @@ struct TrackPicker: View {
         Button("下载所选单集") { Task { await downloadSelected() } }.buttonStyle(PrimaryButtonStyle())
           .disabled(!reader.online || !reader.downloads.allowed || selection.isEmpty || saving)
       } else if destination == nil && book.canPlay && reader.rules.webPlayback {
-        Button("按集数顺序播放") { play() }.buttonStyle(PrimaryButtonStyle()).disabled(selection.isEmpty)
+        Button(localOnly ? "按集数播放本机音频" : "按集数顺序播放") { play() }
+          .buttonStyle(PrimaryButtonStyle()).disabled(selection.isEmpty)
       }
     }
   }
@@ -408,7 +463,7 @@ struct TrackPicker: View {
         book.id,
         title: book.title,
         selection: TrackSelection(version: timeline.mediaVersionId, track: track),
-        download: reader.online ? nil : timeline.mediaVersionId
+        download: localOnly ? timeline.mediaVersionId : nil
       )
     }
   }
@@ -416,6 +471,17 @@ struct TrackPicker: View {
   private func play() {
     let entries = requests
     guard let first = entries.first else { return }
+    if localOnly {
+      guard let local = reader.downloads.localTracks(in: book), local.version == timeline.mediaVersionId,
+        entries.allSatisfy({ request in
+          guard let track = request.selection?.track else { return false }
+          return local.available?.contains(track.ordinal) != false
+        })
+      else {
+        problem = "所选音频已变化，请重新选择本机可听的集数。"
+        return
+      }
+    }
     dismiss()
     completed?()
     reader.play(first, then: Array(entries.dropFirst()))

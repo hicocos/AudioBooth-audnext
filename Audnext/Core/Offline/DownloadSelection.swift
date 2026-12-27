@@ -174,7 +174,22 @@ extension DownloadManifest {
   }
 }
 
+struct LocalTracks: Equatable, Sendable {
+  let version: ReaderID
+  // nil means a completed whole-book download. A missing or expired
+  // download has no LocalTracks value, not an unlimited set of files.
+  let available: Set<Int>?
+}
+
 extension Downloads {
+  func localTracks(in book: BookDetail) -> LocalTracks? {
+    guard allowed, let version = book.mediaVersionId, let timeline = book.timeline,
+      version == timeline.mediaVersionId, let copy = books[version], copy.book.id == book.id,
+      copy.valid, book.permissions.download, book.canPlay
+    else { return nil }
+    return LocalTracks(version: version, available: copy.selection?.ready)
+  }
+
   func hasPosition(_ point: Position, item: ReaderID) -> Bool {
     guard allowed, let copy = books[point.mediaVersionId], copy.book.id == item, copy.valid else { return false }
     let layout = copy.manifest.timeline

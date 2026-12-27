@@ -29,7 +29,10 @@ struct SimulatorPreview: View {
         let site = Site(origin: try Origin("https://reader.example.invalid"), store: PreviewStore(), transport: fixture)
         let api = ReaderAPI(site: site, tokens: try Credentials(fixture.login, origin: site.origin), remember: false)
         let rules = try await site.rules()
-        if ["downloads", "large-downloads", "search", "review", "inspect", "storage", "offline-shelf"].contains(mode) {
+        if [
+          "downloads", "large-downloads", "local-directory", "local-album", "search", "review", "inspect", "storage",
+          "offline-shelf",
+        ].contains(mode) {
           try fixture.saveDownloads(in: DeviceFiles(identity: api.identity))
         }
         let view = try ReaderContext(api: api, site: site, rules: rules, network: model.network)
@@ -160,6 +163,14 @@ struct SimulatorPreview: View {
     case "renewal": RenewalScreen(site: reader.site, username: "reader") { _, _ in }
     case "recovery": PasswordRecoveryScreen(site: reader.site, existing: "reader") { _ in }
     case "downloads": NavigationStack { DownloadsScreen() }
+    case "local-directory":
+      if let copy = reader.downloads.ordered.first {
+        ChapterSheet(book: copy.book, position: 0, preferLocal: true)
+      }
+    case "local-album":
+      if let copy = reader.downloads.ordered.first {
+        NavigationStack { BookScreen(id: copy.book.id, version: copy.id) }
+      }
     case "large-downloads": NavigationStack { DownloadsScreen() }.dynamicTypeSize(.accessibility1)
     case "choose-download":
       if let book = reader.player.book, let timeline = book.timeline {

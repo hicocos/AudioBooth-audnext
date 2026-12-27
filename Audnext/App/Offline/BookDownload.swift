@@ -3,6 +3,7 @@ import SwiftUI
 struct BookDownload: View {
   @Environment(ReaderContext.self) private var reader
   let book: BookDetail
+  var usingLocal = false
   @State private var starting = false
   @State private var picking = false
 
@@ -19,7 +20,11 @@ struct BookDownload: View {
             {
               Button("追加下载") { picking = true }
             }
-            if saved.valid && reader.downloads.allowed {
+            if usingLocal {
+              Button("在线播放", systemImage: "network") {
+                reader.play(PlayRequest(book.id, title: book.title, stream: reader.settings.preference))
+              }
+            } else if saved.valid && reader.downloads.allowed {
               Button("本机播放", systemImage: "iphone") {
                 reader.play(PlayRequest(book.id, title: book.title, download: version))
               }

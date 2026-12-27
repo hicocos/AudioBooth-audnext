@@ -804,3 +804,49 @@ private func fiveFileDownload() throws -> OfflineBook {
   #expect(await stub.all().count == 5)
   await downloads.shutdown()
 }
+
+@Test func localChapterFilterUsesFileOffsetsAndKeepsTheOriginalNumbers() async throws {
+  let copy = try fiveFileDownload()
+  let layout = copy.manifest.timeline
+  // Chapter 2 and chapter 3 are both in file 2. Chapter 4 is in
+  // file 3, and chapter 5 spans files 4 and 5 but starts in file 4.
+  let chapters = ChapterSearch(term: "", reversed: false, available: copy.selection?.ready)
+  #expect(try await chapters.results(in: layout) == [1, 2, 4])
+  let reverse = ChapterSearch(term: "２、3-5", reversed: true, available: [2, 4])
+  #expect(try await reverse.results(in: layout) == [4, 2, 1])
+  let unavailable = ChapterSearch(term: "终点", reversed: false, available: [5])
+  #expect(try await unavailable.results(in: layout).isEmpty)
+  let missing = ChapterSearch(term: "", reversed: false, available: [])
+  #expect(try await missing.results(in: layout).isEmpty)
+  let tracks = try await TrackResults.matching("2-5", in: layout, available: copy.selection?.ready)
+  #expect(tracks.tracks.map(\.ordinal) == [2, 4, 5])
+}
+
+@Test @MainActor func localTrackFilterDistinguishesWholeUnavailableAndPartialCopies() async throws {
+  let source = try fiveFileDownload()
+  let api = try Fixture.client(Stub { _, _ in throw ReaderError.network })
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  let sessions = try PlaybackSessions(api: api, files: files)
+  let progress = try ProgressQueue(api: api, files: files)
+  func open() throws -> Downloads { try Downloads(api: api, files: files, sessions: sessions, progress: progress) }
+  #expect(try open().localTracks(in: source.book) == nil)
+  try files.save(source, as: source.file)
+  let downloaded = try open()
+  let partial = try #require(downloaded.localTracks(in: source.book))
+  #expect(partial.available == [2, 4, 5] && partial.version == source.id)
+  downloaded.connectivity(false, permitsDownloads: false)
+  #expect(downloaded.localTracks(in: source.book) == nil)
+  var full = source
+  try full.choose(nil)
+  full.finishTransfer()
+  try files.save(full, as: full.file)
+  let all = try #require(try open().localTracks(in: full.book))
+  #expect(all.available == nil && all.version == full.id)
+  full.checkedAt = Date().addingTimeInterval(-31 * 86_400)
+  try files.save(full, as: full.file)
+  #expect(try open().localTracks(in: full.book) == nil)
+  await downloaded.shutdown()
+}

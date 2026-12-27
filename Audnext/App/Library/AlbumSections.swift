@@ -27,6 +27,9 @@ struct AlbumSections: View {
   let position: Int64
   let refresh: Int
   @Binding var selection: AlbumTab
+  @Binding var localOnly: Bool
+  @State private var filtered: [Int] = []
+  @State private var applied: Set<Int>?
   let outer: ScrollViewProxy
   let openChapters: () -> Void
   @State private var visited: Set<AlbumTab> = [.chapters]
@@ -81,13 +84,24 @@ struct AlbumSections: View {
   }
 
   private func directory(_ timeline: Timeline, proxy: ScrollViewProxy) -> some View {
-    LazyVStack(spacing: 6) {
+    let local = reader.downloads.localTracks(in: book)
+    let onDevice = !reader.online || localOnly
+    let available: Set<Int>? = localOnly ? (local == nil ? [] : local?.available) : nil
+    return LazyVStack(spacing: 6) {
+      if local?.available != nil || (reader.online && (local != nil || localOnly)) {
+        Toggle(isOn: $localOnly) {
+          Label("仅看本机可听", systemImage: "iphone")
+        }.font(.subheadline).frame(minHeight: 44)
+      }
       HStack(spacing: 10) {
-        Text("共 \(timeline.sections.count) 集").font(.subheadline).foregroundStyle(Color.muted)
+        Text("共 \(available == nil ? timeline.sections.count : filtered.count) 集")
+          .font(.subheadline).foregroundStyle(Color.muted)
         Spacer()
         let same =
           reader.player.book?.id == book.id && reader.player.timeline?.mediaVersionId == timeline.mediaVersionId
-        if let chapter = same ? reader.player.chapter : timeline.chapter(at: position), position > 0 || same {
+        if let chapter = same ? reader.player.chapter : timeline.chapter(at: position),
+          position > 0 || same, !onDevice || reader.downloads.hasChapter(chapter, in: book)
+        {
           Button("定位", systemImage: "scope") {
             withAnimation(motion ? .easeOut(duration: 0.25) : nil) {
               outer.scrollTo(AlbumAnchor.sections, anchor: .top)
@@ -97,30 +111,53 @@ struct AlbumSections: View {
         }
         Button("搜索章节", systemImage: "magnifyingglass", action: openChapters)
       }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
-      ForEach(timeline.sections.indices, id: \.self) { index in
-        let chapter = timeline.sections[index]
-        Button {
-          let point = timeline.position(at: chapter.startMs)
-          reader.play(
-            PlayRequest(
-              book.id,
-              title: book.title,
-              position: point,
-              download: reader.online ? nil : timeline.mediaVersionId,
-              fromDirectory: true
-            )
-          )
-        } label: {
-          ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position)
+      if let available {
+        if available != applied {
+          ProgressView().frame(minHeight: 52)
+        } else if filtered.isEmpty {
+          Text(local == nil ? "本机副本暂不可用，请检查离线许可。" : "已下载音轨中没有章节起点，可从批量选集播放。")
+            .font(.subheadline).foregroundStyle(Color.muted)
+        } else {
+          ForEach(filtered, id: \.self) { index in
+            row(timeline, index: index, onDevice: onDevice)
+          }
         }
-        .buttonStyle(.plain)
-        .disabled(
-          !book.canPlay || !reader.rules.webPlayback
-            || (!reader.online && !reader.downloads.hasChapter(chapter, in: book))
-        )
-        .id(chapter.id)
+      } else {
+        ForEach(timeline.sections.indices, id: \.self) { index in
+          row(timeline, index: index, onDevice: onDevice)
+        }
       }
     }
+    .task(id: available) {
+      guard let available, available != applied else { return }
+      let query = ChapterSearch(term: "", reversed: false, available: available)
+      guard let found = try? await query.results(in: timeline), !Task.isCancelled else { return }
+      filtered = found
+      applied = available
+    }
+  }
+
+  private func row(_ timeline: Timeline, index: Int, onDevice: Bool) -> some View {
+    let chapter = timeline.sections[index]
+    return Button {
+      let point = timeline.position(at: chapter.startMs)
+      reader.play(
+        PlayRequest(
+          book.id,
+          title: book.title,
+          position: point,
+          download: onDevice ? timeline.mediaVersionId : nil,
+          fromDirectory: true
+        )
+      )
+    } label: {
+      ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position)
+    }
+    .buttonStyle(.plain)
+    .disabled(
+      !book.canPlay || !reader.rules.webPlayback || (onDevice && !reader.downloads.hasChapter(chapter, in: book))
+    )
+    .id(chapter.id)
   }
 }
 

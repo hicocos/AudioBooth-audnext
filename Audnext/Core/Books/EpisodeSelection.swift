@@ -85,13 +85,23 @@ extension Timeline {
 struct ChapterSearch: Equatable, Sendable {
   let term: String
   let reversed: Bool
+  var available: Set<Int>? = nil
 
   func results(in timeline: Timeline) async throws -> [Int] {
     if !term.isEmpty { try await Task.sleep(for: .milliseconds(130)) }
     try Task.checkCancellation()
     let results = timeline.matchingChapters(term, reversed: reversed)
     try Task.checkCancellation()
-    return results
+    guard let available else { return results }
+    // Chapter ordinals and file ordinals differ on albums with embedded
+    // chapters. Only include a chapter when its actual start is accessible.
+    var filtered: [Int] = []
+    for (offset, index) in results.enumerated() {
+      if offset.isMultiple(of: 128) { try Task.checkCancellation() }
+      let time = timeline.sections[index].startMs
+      if available.contains(timeline.track(at: time).ordinal) { filtered.append(index) }
+    }
+    return filtered
   }
 }
 

@@ -5,6 +5,10 @@ struct BookScreen: View {
   let shared: BookLink?
   let version: ReaderID?
   @State private var ignoredPosition = false
+  @State private var directoryChoice: Bool?
+  private var localDirectory: Bool {
+    directoryChoice ?? (!reader.online || (version != nil && version == onlineBook?.mediaVersionId))
+  }
 
   init(id: ReaderID, shared: BookLink? = nil, version: ReaderID? = nil, initialTab: AlbumTab = .chapters) {
     self.id = id
@@ -20,7 +24,12 @@ struct BookScreen: View {
   @State private var requestID = ReaderID()
   @State private var onlineBook: BookDetail?
   private var localCopy: OfflineBook? {
-    guard !reader.online else { return nil }
+    if reader.online {
+      guard localDirectory, let onlineBook, let local = reader.downloads.localTracks(in: onlineBook) else {
+        return nil
+      }
+      return reader.downloads.books[local.version]
+    }
     return reader.downloads.localMatch(PlayRequest(id, title: "", download: version ?? onlineBook?.mediaVersionId))
   }
   private var detail: BookDetail? { reader.online ? onlineBook : localCopy?.book }
@@ -54,11 +63,11 @@ struct BookScreen: View {
               AlbumControls(
                 book: book,
                 savedMs: savedMs,
-                local: localCopy?.id,
+                local: localCopy?.id ?? (localDirectory ? book.mediaVersionId : nil),
                 completed: completion?.completed == true
               )
               if reader.online {
-                BookDownload(book: book)
+                BookDownload(book: book, usingLocal: localCopy != nil)
               } else {
                 if let parts = localCopy?.selection {
                   Label("离线收听 · 本机已下载 \(parts.ready.count) 集", systemImage: "iphone")
@@ -75,7 +84,14 @@ struct BookScreen: View {
               }
             }
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 8)
-            AlbumSections(book: book, position: savedMs, refresh: revision, selection: $tab, outer: proxy) {
+            AlbumSections(
+              book: book,
+              position: savedMs,
+              refresh: revision,
+              selection: $tab,
+              localOnly: Binding(get: { localDirectory }, set: { directoryChoice = $0 }),
+              outer: proxy
+            ) {
               sheet = .chapters
             }.id(book.mediaVersionId)
           } else if problem == nil {
@@ -93,7 +109,7 @@ struct BookScreen: View {
       )
     }
     .readerPage("专辑详情")
-    .task(id: LoadKey(id: id, online: reader.online, local: localCopy?.id)) { await load() }
+    .task(id: LoadKey(id: id, online: reader.online, local: reader.online ? nil : localCopy?.id)) { await load() }
     .refreshable {
       await load(); revision += 1
     }
@@ -147,13 +163,13 @@ struct BookScreen: View {
         switch option {
         case .share: ShareBookSheet(book: book, at: currentMs)
         case .feedback: FeedbackComposer(topic: FeedbackTopic(book))
-        case .chapters: ChapterSheet(book: book, position: currentMs)
+        case .chapters: ChapterSheet(book: book, position: currentMs, preferLocal: localDirectory)
         case .bookmarks: BookmarkSheet(book: book, albumPosition: currentMs)
         case .history: ListeningHistorySheet(book: book)
         case .skip: SkipEditor(item: id, downloaded: localCopy?.skip)
         case .list: AddToCollection(members: [CollectionMember(id)])
         case .tracks:
-          if let timeline = book.timeline { TrackPicker(book: book, timeline: timeline) }
+          if let timeline = book.timeline { TrackPicker(book: book, timeline: timeline, preferLocal: localDirectory) }
         }
       }
     }
@@ -268,14 +284,19 @@ private struct AlbumControls: View {
     let active = player.book?.id == id && player.timeline?.mediaVersionId == book.mediaVersionId
     let currentMs = active ? player.clockMs : savedMs
     let favorite = reader.library.favorites[id] ?? book.favorite
-    let canPlay = book.canPlay && reader.rules.webPlayback
+    let canPlay =
+      book.canPlay && reader.rules.webPlayback
+      && (local == nil || reader.downloads.localTracks(in: book)?.version == local)
     let resume = currentMs > 0 && currentMs < (book.durationMs ?? 0)
     VStack(spacing: 12) {
       HStack(spacing: 12) {
         Button {
           reader.play(PlayRequest(id, title: book.title, download: local))
         } label: {
-          Label(resume ? "继续收听" : "开始收听", systemImage: "play.fill")
+          Label(
+            local == nil ? (resume ? "继续收听" : "开始收听") : (resume ? "本机续听" : "本机播放"),
+            systemImage: "play.fill"
+          )
         }
         .buttonStyle(PrimaryButtonStyle()).disabled(!canPlay)
         if reader.online {
