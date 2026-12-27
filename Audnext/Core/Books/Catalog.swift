@@ -21,6 +21,7 @@ struct Account: Decodable, Sendable {
   let limits: Limits
   var avatarId: ReaderID?
   var administrator: Bool? = nil
+  var preferences: AccountAppearance?
 }
 
 struct Library: Decodable, Identifiable, Sendable, Hashable {

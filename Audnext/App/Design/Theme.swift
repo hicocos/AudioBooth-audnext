@@ -102,12 +102,30 @@ extension EnvironmentValues {
 struct ReaderAppearance: ViewModifier {
   let settings: ReaderSettings
   let playerOpen: Bool
+  @Environment(\.dynamicTypeSize) private var systemSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+  // Map account percentages to the nearest native body-text category. Keep
+  // the system baseline for accessibility sizes when a smaller scale is set.
+  private var textSize: DynamicTypeSize {
+    let scale = settings.textPercent
+    guard scale != 100, !systemSize.isAccessibilitySize || scale > 100 else { return systemSize }
+    let sizes: [DynamicTypeSize] = [
+      .xSmall, .small, .medium, .large, .xLarge, .xxLarge, .xxxLarge,
+      .accessibility1, .accessibility2, .accessibility3, .accessibility4, .accessibility5,
+    ]
+    let body = [14, 15, 16, 17, 19, 21, 23, 28, 33, 40, 47, 53]
+    guard let base = sizes.firstIndex(of: systemSize) else { return systemSize }
+    let target = body[base] * scale
+    let closest = body.indices.min { abs(body[$0] * 100 - target) < abs(body[$1] * 100 - target) }
+    return sizes[closest ?? base]
+  }
 
   func body(content: Content) -> some View {
     let accent = settings.blueAccent ? Color("Ocean") : Color("Forest")
     content
+      .dynamicTypeSize(textSize)
       .environment(\.readerGlass, settings.glass && !reduceTransparency)
       .environment(\.readerMotion, !settings.reduceMotion && !reduceMotion)
       .tint(accent)

@@ -210,7 +210,7 @@ struct PlayerScreen: View {
           Text(mode == .direct ? "原音直放" : mode == .remux ? "重封装" : "转码播放")
         }
       }
-      NavigationLink(value: ReaderRoute.preferences) { Label("播放设置", systemImage: "slider.horizontal.3") }
+      NavigationLink(value: ReaderRoute.playbackPreferences) { Label("播放设置", systemImage: "slider.horizontal.3") }
       Divider()
       Button(player.offline == nil ? "停止并释放名额" : "停止播放", systemImage: "stop.fill", role: .destructive) {
         player.stop()

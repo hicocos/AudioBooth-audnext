@@ -99,3 +99,40 @@ import Testing
   let legacy = try LoginForm(username: "读者", password: form.password, device: nil, code: nil, proof: nil)
   #expect(legacy.username == "读者" && legacy.password == form.password)
 }
+
+@Test @MainActor func appearanceIsExplicitScopedAndRefusesLateOrInvalidChanges() async throws {
+  let suite = ReaderID().description
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let settings = ReaderSettings(scope: "first", store: defaults)
+  let remote = AccountAppearance(theme: "dark", fontSize: 125)
+  let original = settings.appearance
+  #expect(original == AccountAppearance(theme: "system", fontSize: 100))
+  settings.blueAccent = true
+  let stub = Stub { request, _ in
+    if request.httpMethod == "PUT" {
+      #expect(request.url?.path == "/api/v1/me/preferences")
+      let payload = try #require(request.httpBody)
+      #expect(payload == (try Wire.encode(remote)))
+      return Response(200, data: payload)
+    }
+    let raw =
+      #"{"username":"人","administrator":false,"limits":{"device_limit":4,"playback_limit":2,"sync_batch":10},"preferences":{"theme":"dark","font_size":125}}"#
+    return Response(200, data: Data(raw.utf8))
+  }
+  let api = try Fixture.client(stub)
+  let value = try await api.readAppearance()
+  #expect(value == remote)
+  try settings.apply(value, replacing: original)
+  try await api.saveAppearance(value)
+  #expect(ReaderSettings(scope: "first", store: defaults).appearance == remote)
+  #expect(ReaderSettings(scope: "other", store: defaults).appearance == original)
+  #expect(settings.blueAccent)
+  #expect(throws: ReaderError.self) { try settings.apply(original, replacing: original) }
+  for invalid in [AccountAppearance(theme: "white", fontSize: 120), AccountAppearance(theme: "light", fontSize: 151)] {
+    #expect(throws: ReaderError.invalidResponse) { try settings.apply(invalid, replacing: value) }
+    await #expect(throws: ReaderError.invalidResponse) { try await api.saveAppearance(invalid) }
+  }
+  #expect(settings.appearance == remote && settings.blueAccent)
+  #expect(await stub.all().count == 2)
+}

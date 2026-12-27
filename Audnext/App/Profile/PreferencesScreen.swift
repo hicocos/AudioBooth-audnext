@@ -7,9 +7,57 @@ struct PreferencesScreen: View {
   @State private var clearingCaptions = false
   @State private var confirmMix = false
 
+  @State private var editingShortcuts = false
+  @State private var section: Panel
+  @Environment(\.readerMotion) private var motion
+
+  enum Panel: String, CaseIterable {
+    case appearance = "外观"
+    case player = "播放"
+    case tools = "工具"
+    case network = "网络"
+  }
+
+  init(start: Panel = .appearance) { _section = State(initialValue: start) }
+
   var body: some View {
+    VStack(spacing: 0) {
+      Picker("设置栏目", selection: $section) {
+        ForEach(Panel.allCases, id: \.self) { label in Text(label.rawValue).tag(label) }
+      }.pickerStyle(.segmented).padding(.horizontal, 18).padding(.vertical, 10)
+      TabView(selection: $section) {
+        appearance.tag(Panel.appearance)
+        playback.tag(Panel.player)
+        tools.tag(Panel.tools)
+        network.tag(Panel.network)
+      }
+      .tabViewStyle(.page(indexDisplayMode: .never))
+      .animation(motion ? .easeOut(duration: 0.2) : nil, value: section)
+      .scrollContentBackground(.hidden)
+    }
+    .sheet(isPresented: $editingShortcuts) { ShortcutEditor() }
+    .readerPage("播放与外观")
+    .confirmationDialog("允许与其他应用同时播放？", isPresented: $confirmMix, titleVisibility: .visible) {
+      Button("开启混音") { reader.settings.mixAudio = true }
+    } message: {
+      Text("其他应用开始播放时可能同时听到两种声音。来电仍可能中断播放，耳机断开会暂停。混音时部分系统媒体控件可能不可用。")
+    }
+    .confirmationDialog("清除此账号在本机保存的全部字幕副本？", isPresented: $clearingCaptions, titleVisibility: .visible) {
+      Button("清除字幕", role: .destructive) {
+        Task {
+          do { try await reader.captions.removeAll(); reader.message = "本机字幕副本已清除，原文件保留。" } catch {
+            reader.message = ReaderError.message(error)
+          }
+        }
+      }
+    }
+    .sheet(isPresented: $effects) { EffectsPanel() }
+    .sheet(isPresented: $speedPanel) { SpeedPanel(editingDefault: true) }
+  }
+
+  private var appearance: some View {
     @Bindable var settings = reader.settings
-    Form {
+    return Form {
       Section("外观") {
         Picker("主题", selection: $settings.theme) {
           Text("跟随系统").tag("system")
@@ -26,11 +74,21 @@ struct PreferencesScreen: View {
         }
         Toggle("减弱动效", isOn: $settings.reduceMotion)
         Toggle("夜间播放器", isOn: $settings.nightPlayer)
+        Button("首页快捷入口") { editingShortcuts = true }
+      }
+      TextSizePreferences()
+      Section("播放器显示") {
         Toggle("进度条显示整书时间", isOn: $settings.showBookTime)
         Toggle("显示剩余时间", isOn: $settings.showRemaining)
         Toggle("锁屏隐藏书名与封面", isOn: $settings.privateLockScreen)
           .onChange(of: settings.privateLockScreen) { _, enabled in reader.player.privateLockScreen = enabled }
       }
+    }
+  }
+
+  private var playback: some View {
+    @Bindable var settings = reader.settings
+    return Form {
       Section("播放控制") {
         Button {
           speedPanel = true
@@ -88,6 +146,20 @@ struct PreferencesScreen: View {
         .onChange(of: settings.step) { _, step in reader.player.seekStep = step }
       }
       Section {
+        Picker("音频格式", selection: $settings.preference) {
+          ForEach(PlaybackPreference.allCases, id: \.self) { mode in Text(mode.label).tag(mode) }
+        }
+        .onChange(of: settings.preference) { _, value in reader.player.preference = value }
+      } footer: {
+        Text("下次起播生效。自动选择会优先播放原音，必要时由站点重封装或转码。仅直放要求整本书的音轨都与设备兼容。")
+      }
+    }
+  }
+
+  private var tools: some View {
+    @Bindable var settings = reader.settings
+    return Form {
+      Section {
         Toggle("定时到点播完本章再停", isOn: $settings.finishChapter)
           .onChange(of: settings.finishChapter) { _, flag in reader.player.finishChapter = flag }
         SleepPreferences()
@@ -95,6 +167,34 @@ struct PreferencesScreen: View {
         Text("睡眠定时")
       } footer: {
         Text("淡出只影响 Audnext 的音量。睡前位置可在定时面板或收听足迹回听，关闭后清除。")
+      }
+      Section {
+        CaptionPreferences()
+      } header: {
+        Text("字幕跟读")
+      } footer: {
+        Text("仅在前台显示字幕并播放时保持亮屏，暂停或离开字幕页会恢复系统设置。")
+      }
+      Section {
+        Toggle("记住最近搜索", isOn: $settings.rememberSearches)
+      } footer: {
+        Text("在此设备上按账号、书库分别保存最近 12 条搜索。关闭后移除此账号的搜索记录。")
+      }
+      Section("本机记录") {
+        NavigationLink("收听足迹与每日目标", value: ReaderRoute.localHistory)
+        NavigationLink("我的书签", value: ReaderRoute.marks)
+      }
+    }
+  }
+
+  private var network: some View {
+    @Bindable var settings = reader.settings
+    return Form {
+      Section("当前网络") {
+        NavigationLink(value: ReaderRoute.diagnostics(reader.player.current?.itemId)) {
+          LabeledContent("连接检查", value: reader.network.connectionDescription)
+        }
+        NavigationLink("管理本机下载", value: ReaderRoute.downloads)
       }
       Section {
         Toggle("仅在 Wi-Fi 下下载", isOn: $settings.wifiOnly)
@@ -109,26 +209,6 @@ struct PreferencesScreen: View {
         Text("只使用同一音频版本且许可有效的副本。联网时会向站点确认下载权限。")
       }
       Section {
-        Picker("音频格式", selection: $settings.preference) {
-          ForEach(PlaybackPreference.allCases, id: \.self) { mode in Text(mode.label).tag(mode) }
-        }
-        .onChange(of: settings.preference) { _, value in reader.player.preference = value }
-      } footer: {
-        Text("下次起播生效。自动选择会优先播放原音，必要时由站点重封装或转码。仅直放要求整本书的音轨都与设备兼容。")
-      }
-      Section {
-        CaptionPreferences()
-      } header: {
-        Text("字幕跟读")
-      } footer: {
-        Text("仅在前台显示字幕并播放时保持亮屏，暂停或离开字幕页会恢复系统设置。")
-      }
-      Section {
-        Toggle("记住最近搜索", isOn: $settings.rememberSearches)
-      } footer: {
-        Text("在此设备上按账号、书库分别保存最近 12 条搜索。关闭后移除此账号的搜索记录。")
-      }
-      Section {
         Button("清除本机字幕副本", role: .destructive) { clearingCaptions = true }
         Button("清除封面和首页缓存") {
           Task {
@@ -140,23 +220,81 @@ struct PreferencesScreen: View {
         Text("播放偏好只保存在本机，按站点和账号分别记录。片头片尾请在专辑详情中设置。")
       }
     }
-    .scrollContentBackground(.hidden)
-    .readerPage("播放与外观")
-    .confirmationDialog("允许与其他应用同时播放？", isPresented: $confirmMix, titleVisibility: .visible) {
-      Button("开启混音") { settings.mixAudio = true }
-    } message: {
-      Text("其他应用开始播放时可能同时听到两种声音。来电仍可能中断播放，耳机断开会暂停。混音时部分系统媒体控件可能不可用。")
-    }
-    .confirmationDialog("清除此账号在本机保存的全部字幕副本？", isPresented: $clearingCaptions, titleVisibility: .visible) {
-      Button("清除字幕", role: .destructive) {
-        Task {
-          do { try await reader.captions.removeAll(); reader.message = "本机字幕副本已清除，原文件保留。" } catch {
-            reader.message = ReaderError.message(error)
+  }
+}
+
+private struct TextSizePreferences: View {
+  @Environment(ReaderContext.self) private var reader
+  @State private var preview: Double?
+  @State private var busy = false
+  @State private var options = false
+  @State private var problem: String?
+  private var settings: ReaderSettings { reader.settings }
+
+  var body: some View {
+    Section {
+      VStack(spacing: 10) {
+        HStack {
+          Text("界面字号")
+          Spacer()
+          Text("\(Int(preview ?? Double(settings.textPercent)))%").monospacedDigit()
+          Button("还原") {
+            settings.textPercent = 100; preview = nil
+          }
+          .buttonStyle(.borderless).disabled(settings.textPercent == 100 && preview == nil)
+        }
+        Slider(
+          value: Binding(get: { preview ?? Double(settings.textPercent) }, set: { preview = $0 }),
+          in: 80...150,
+          step: 5
+        ) { editing in
+          if !editing, let preview {
+            settings.textPercent = Int(preview.rounded())
+            self.preview = nil
           }
         }
+        .accessibilityLabel("界面字号")
+        .accessibilityValue("\(settings.textPercent)%")
+        .accessibilityAdjustableAction { direction in
+          settings.textPercent = min(150, max(80, settings.textPercent + (direction == .increment ? 5 : -5)))
+        }
       }
+      Button {
+        options = true
+      } label: {
+        if busy { ProgressView("正在同步外观") } else { Label("与账号同步外观", systemImage: "icloud") }
+      }.disabled(busy || !reader.online)
+      if let problem { StatusLine(problem) }
+    } footer: {
+      Text("100% 跟随 iPhone，调整时取最接近的系统字号。只在你选择时同步主题和字号，其他外观和播放偏好保留在本机。")
     }
-    .sheet(isPresented: $effects) { EffectsPanel() }
-    .sheet(isPresented: $speedPanel) { SpeedPanel(editingDefault: true) }
+    .confirmationDialog("同步主题和字号", isPresented: $options, titleVisibility: .visible) {
+      Button("从账号读取") { Task { await sync(saving: false) } }
+      Button("将本机外观保存到账号") { Task { await sync(saving: true) } }
+    } message: {
+      Text("读取会替换本机的主题和字号。保存会更新同一账号在站点的外观设置。")
+    }
+  }
+
+  private func sync(saving: Bool) async {
+    guard reader.active, reader.online, !busy else { return }
+    let previous = settings.appearance
+    busy = true
+    problem = nil
+    defer { busy = false }
+    do {
+      if saving {
+        try await reader.api.saveAppearance(previous)
+        guard reader.active else { return }
+        reader.library.account?.preferences = previous
+        reader.message = "已将主题和字号保存到账号。"
+      } else {
+        let latest = try await reader.api.readAppearance()
+        guard reader.active else { return }
+        try settings.apply(latest, replacing: previous)
+        reader.library.account?.preferences = latest
+        reader.message = "已应用账号的主题和字号。"
+      }
+    } catch { problem = ReaderError.message(error) }
   }
 }

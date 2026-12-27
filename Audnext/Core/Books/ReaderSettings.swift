@@ -74,6 +74,7 @@ final class ReaderSettings {
   var showBookTime: Bool { didSet { store.set(showBookTime, forKey: key + "whole") } }
   var privateLockScreen: Bool { didSet { store.set(privateLockScreen, forKey: key + "privateLockScreen") } }
   var theme: String { didSet { store.set(theme, forKey: key + "theme") } }
+  var textPercent: Int { didSet { store.set(textPercent, forKey: key + "textPercent") } }
 
   init(scope: String, store: UserDefaults = .standard) {
     self.store = store
@@ -123,7 +124,46 @@ final class ReaderSettings {
     switchOnDisconnect = store.object(forKey: key + "switchOffline") as? Bool ?? true
     showBookTime = store.bool(forKey: key + "whole")
     privateLockScreen = store.bool(forKey: key + "privateLockScreen")
-    theme = store.string(forKey: key + "theme") ?? "system"
+    let savedTheme = store.string(forKey: key + "theme") ?? "system"
+    theme = AccountAppearance.themes.contains(savedTheme) ? savedTheme : "system"
+    let percent = store.integer(forKey: key + "textPercent")
+    textPercent = (80...150).contains(percent) ? percent : 100
+  }
+}
+
+/// Only the two settings shared by the website and Android are portable.
+/// Colors, night mode, motion preferences and playback remain per device.
+struct AccountAppearance: Codable, Equatable, Sendable {
+  static let themes = ["system", "light", "dark"]
+  let theme: String
+  let fontSize: Int
+  var valid: Bool { Self.themes.contains(theme) && (80...150).contains(fontSize) }
+}
+
+extension ReaderSettings {
+  var appearance: AccountAppearance { .init(theme: theme, fontSize: textPercent) }
+
+  func apply(_ value: AccountAppearance, replacing previous: AccountAppearance) throws {
+    guard value.valid else { throw ReaderError.invalidResponse }
+    guard previous == appearance else { throw ReaderError.explanation("本机外观已调整，请重新读取。") }
+    theme = value.theme
+    textPercent = value.fontSize
+  }
+}
+
+extension ReaderAPI {
+  func readAppearance() async throws -> AccountAppearance {
+    let value = try await account()
+    guard let current = value.preferences, current.valid else {
+      throw ReaderError.explanation("站点没有提供可使用的外观设置。")
+    }
+    return current
+  }
+
+  func saveAppearance(_ value: AccountAppearance) async throws {
+    guard value.valid else { throw ReaderError.invalidResponse }
+    let result: AccountAppearance = try await send(Request(.put, "me/preferences", body: Wire.encode(value)))
+    guard result == value else { throw ReaderError.invalidResponse }
   }
 }
 

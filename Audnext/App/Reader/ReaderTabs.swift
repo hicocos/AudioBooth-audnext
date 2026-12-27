@@ -14,6 +14,7 @@ enum ReaderRoute: Hashable {
   case localHistory
   case marks
   case preferences
+  case playbackPreferences
   case accounts
   case devices
   case exportRecords
@@ -183,6 +184,7 @@ private struct ReaderStack<Content: View>: View {
     case .localHistory: ListeningJournalScreen()
     case .marks: BookmarkIndexScreen()
     case .preferences: PreferencesScreen()
+    case .playbackPreferences: PreferencesScreen(start: .player)
     case .accounts: AccountsScreen()
     case .devices: DevicesScreen()
     case .exportRecords: RecordExportScreen()
