@@ -281,3 +281,36 @@ func aTimerSurvivesAnInterruptedReservationButEndsOnASeparateSelection(_ retry: 
   #expect(player.sleep == nil && player.sleepOrigin == nil && player.bedtimeHeard.isEmpty)
   await player.shutDown()
 }
+
+@Test(arguments: ["failure", "stop", "retry", "released"])
+@MainActor func closingAnUnplayedBookRestoresThePreviousListWithoutARestart(_ action: String) async throws {
+  let rig = try PlaybackRig(firstOpenDenied: action != "released")
+  defer { rig.clean() }
+  let player = rig.player
+  let old = SavedPlaybackQueue(rig.episodes[0], following: [rig.episodes[1]], cursor: rig.layout.position(at: 18_423))
+  try rig.files.save(old, as: SavedPlaybackQueue.file)
+  player.restoreQueue(from: rig.files)
+  rig.output.startsImmediately = false
+  player.play(rig.whole)
+  let id = try #require(player.preparation?.id)
+  await player.operation?.value
+  if action == "released" {
+    player.pause()
+    player.releasePausedSession()
+    await player.operation?.value
+  }
+  if action == "retry" {
+    player.resume()
+    await player.operation?.value
+    #expect(!player.cancelPreparation(id))
+    #expect(player.current?.id == rig.whole.id)
+    #expect(player.cancelPreparation(try #require(player.preparation?.id)))
+  } else if action == "stop" {
+    player.stop()
+  } else {
+    #expect(player.cancelPreparation(id))
+  }
+  #expect(player.current == nil && player.state == .idle && player.savedQueue == old)
+  #expect(try SavedPlaybackQueue.read(from: rig.files) == old)
+  await player.shutDown()
+}

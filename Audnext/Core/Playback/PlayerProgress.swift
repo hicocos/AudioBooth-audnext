@@ -62,8 +62,7 @@ extension ReaderPlayer {
       guard wantsPlayback else { output.pause(); return }
       guard state != .playing || playEventNeeded else { return }
       if preparation != nil, sleep != nil, sleepOrigin == nil { captureStart() }
-      preparation = nil
-      awaitingFirstPlayback = false
+      pendingPlayback = nil
       if initialSeekPending {
         initialSeekPending = false
         record(.seek)

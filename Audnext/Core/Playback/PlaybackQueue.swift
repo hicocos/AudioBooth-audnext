@@ -387,7 +387,7 @@ extension ReaderPlayer {
       }
     }
     if let current {
-      if current.download == version { endPlayback(keepList: awaitingFirstPlayback); return }
+      if current.download == version { stop(); return }
       let earlier = preceding.filter { $0.download != version }
       let following = queue.filter { $0.download != version }
       guard earlier.count != preceding.count || following.count != queue.count else { return }

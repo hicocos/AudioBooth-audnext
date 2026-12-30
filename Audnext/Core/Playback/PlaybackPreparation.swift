@@ -28,15 +28,15 @@ struct PlaybackPreparation: Identifiable, Sendable {
 extension ReaderPlayer {
   var displayedCover: Cover? {
     if let book { return book.cover }
-    return preparation?.preview.cover
+    return pendingPlayback?.preview.cover
   }
 
-  var displayedTitle: String { book?.title ?? preparation?.preview.title ?? current?.title ?? "" }
+  var displayedTitle: String { book?.title ?? pendingPlayback?.preview.title ?? current?.title ?? "" }
 
   /// The directory can arrive before the playback session. Until its
   /// starting point arrives, neither the preview nor positionMs is a clock
   /// for relative controls, bookmarks or the current chapter.
-  var awaitingPosition: Bool { (awaitingFirstPlayback || preparation != nil) && !hasSession && pausedSeek == nil }
+  var awaitingPosition: Bool { awaitingFirstPlayback && !hasSession && pausedSeek == nil }
 
   func tracksPosition(in album: BookDetail) -> Bool {
     guard !awaitingPosition, resumeChoice == nil, let version = album.mediaVersionId,
@@ -49,7 +49,7 @@ extension ReaderPlayer {
   /// Prefer the real media clock as soon as a position is confirmed.
   var preparingCard: AlbumPreview? {
     guard awaitingPosition, resumeChoice == nil else { return nil }
-    let hint = preparation?.preview
+    let hint = pendingPlayback?.preview
     if let book {
       return AlbumPreview(book, at: hint?.matches(book) == true ? hint?.positionMs : nil)
     }

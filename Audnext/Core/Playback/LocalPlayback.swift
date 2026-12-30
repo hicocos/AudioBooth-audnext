@@ -154,7 +154,7 @@ extension ReaderPlayer {
     guard !networkAvailable, switchOnDisconnect, entry.download == nil, entry.stream == nil,
       !hasSession, favoriteSource?.initial == nil, let downloads, !downloads.connected,
       let copy = downloads.localMatch(entry), !downloads.busy.contains(copy.id),
-      preparation?.preview.matches(copy.book) != false,
+      pendingPlayback?.preview.matches(copy.book) != false,
       book == nil || (book?.id == copy.book.id && book?.canPlay == true && book?.permissions.download == true),
       timeline == nil || timeline == copy.manifest.timeline
     else { return nil }

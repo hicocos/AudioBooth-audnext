@@ -123,7 +123,7 @@ struct SimulatorPreview: View {
           view.player.current = entry
           view.player.book = book
           view.player.timeline = book.timeline
-          view.player.preparation = PlaybackPreparation(entry, card: AlbumPreview(book, at: 1_172_000))
+          view.player.pendingPlayback = PlaybackPreparation(entry, card: AlbumPreview(book, at: 1_172_000))
           view.player.state = .loading
           view.player.wantsPlayback = true
         }

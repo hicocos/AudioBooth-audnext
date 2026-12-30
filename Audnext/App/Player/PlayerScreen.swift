@@ -143,9 +143,11 @@ struct PlayerScreen: View {
       }
       .font(.subheadline.weight(.semibold)).foregroundStyle(Color.muted)
       Spacer()
-      if let preparation = player.preparation {
-        SymbolButton("取消播放准备", "xmark") { reader.cancelPreparation(preparation.id) }
-          .background(Color.foam, in: Circle())
+      if let pending = player.pendingPlayback {
+        SymbolButton(player.preparation == nil ? "关闭未开始的播放" : "取消播放准备", "xmark") {
+          reader.cancelPreparation(pending.id)
+        }
+        .background(Color.foam, in: Circle())
       } else if player.hasSequence {
         SymbolButton("当前连播", "list.number") { panel = .queue }
       } else if reader.online && !reader.site.origin.isLocalHTTP && player.book != nil {
@@ -295,7 +297,8 @@ struct PlayerScreen: View {
             .lineLimit(2).minimumScaleFactor(0.81)
           if let hint = player.preparingCard {
             let subtitle = [hint.authors, hint.narrators].filter { !$0.isEmpty }.joined(separator: " · ")
-            Text(title != nil ? hint.title : (subtitle.isEmpty ? "正在读取收听位置" : subtitle))
+            let fallback = player.preparation == nil ? "收听位置未确认" : "正在读取收听位置"
+            Text(title != nil ? hint.title : (subtitle.isEmpty ? fallback : subtitle))
               .lineLimit(1).font(.subheadline).foregroundStyle(Color.muted)
           } else if let book = player.book, reader.online || player.offline != nil {
             NavigationLink(
@@ -350,7 +353,7 @@ struct PlayerScreen: View {
         .readerCard(inset: 16)
       } else {
         if let card = player.preparingCard {
-          PreparationProgress(card: card)
+          PreparationProgress(card: card, failed: player.preparation == nil)
         } else {
           PlayerScrubber { showTimeJump() }
         }

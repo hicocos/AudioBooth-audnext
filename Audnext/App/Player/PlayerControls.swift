@@ -366,6 +366,7 @@ struct CoverGestures: View {
 
 struct PreparationProgress: View {
   let card: AlbumPreview
+  let failed: Bool
 
   var body: some View {
     VStack(spacing: 0) {
@@ -375,7 +376,7 @@ struct PreparationProgress: View {
         if let point = card.positionMs {
           Text(ListeningTime.clock(point))
         } else {
-          Text("等待收听位置")
+          Text(failed ? "重试后确认位置" : "等待收听位置")
         }
         Spacer()
         if let point = card.positionMs, let total = card.durationMs {
@@ -388,7 +389,7 @@ struct PreparationProgress: View {
       .lineLimit(1).minimumScaleFactor(0.75).frame(minHeight: 34)
     }
     .accessibilityElement(children: .combine)
-    .accessibilityHint("音频准备好后可拖动进度")
+    .accessibilityHint(failed ? "可以重试或关闭本次播放" : "音频准备好后可拖动进度")
   }
 }
 

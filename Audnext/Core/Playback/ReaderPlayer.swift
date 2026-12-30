@@ -47,10 +47,14 @@ final class ReaderPlayer {
   var syncLease: PlaybackLease? { activeLease ?? offline?.sync }
   var hasSession: Bool { activeLease != nil || offline != nil }
 
-  var preparation: PlaybackPreparation?
-  // A request may outlive its loading UI (error, timeout, released slot).
-  // Do not replace the durable queue until this request actually plays.
-  var awaitingFirstPlayback = false
+  // Keep the dismissal token and preview through a failure or slot release.
+  // The loading UI ends on failure, but the previous list remains playable.
+  var pendingPlayback: PlaybackPreparation?
+  var awaitingFirstPlayback: Bool { pendingPlayback != nil }
+  var preparation: PlaybackPreparation? {
+    if case .failed = state { return nil }
+    return pendingPlayback
+  }
   @ObservationIgnored var initialSeekPending = false
   var book: BookDetail?
   var current: PlayRequest? {
@@ -318,14 +322,13 @@ final class ReaderPlayer {
       resume()
       return
     }
-    let pending = preparation
+    let pending = pendingPlayback
     let hint =
       preview ?? favorites?.preview(for: entry)
       ?? (book?.id == entry.itemId ? book.map { AlbumPreview($0, at: displayedMs) } : nil)
       ?? pending?.preview
     let old = retire()
-    preparation = PlaybackPreparation(entry, card: hint)
-    awaitingFirstPlayback = true
+    pendingPlayback = PlaybackPreparation(entry, card: hint)
     resumeAtChapter = false
     resumeChoice = nil
     pausedSeek = nil
@@ -481,7 +484,6 @@ final class ReaderPlayer {
   private func retire() -> PlaybackLease? {
     cancelFavoriteCheck()
     initialSeekPending = false
-    preparation = nil
     clearReturnPoint()
     settle()
     let old = activeLease
@@ -512,23 +514,23 @@ final class ReaderPlayer {
   /// session which has already started playing.
   @discardableResult
   func cancelPreparation(_ id: ReaderID) -> Bool {
-    guard let pending = preparation, pending.id == id else { return false }
+    guard let pending = pendingPlayback, pending.id == id else { return false }
     endPlayback(keepList: true)
     notice = nil
     return true
   }
 
   func stop() {
-    endPlayback(keepList: false)
+    endPlayback(keepList: awaitingFirstPlayback)
   }
 
-  func endPlayback(keepList: Bool) {
+  private func endPlayback(keepList: Bool) {
     let old = retire()
     cancelSleep()
     wantsPlayback = false
     interruptionResume = false
     current = nil
-    awaitingFirstPlayback = false
+    pendingPlayback = nil
     growingSelection = nil
     pausedSince = nil
     resumeAtChapter = false
@@ -549,7 +551,7 @@ final class ReaderPlayer {
   func shutDown() async {
     let branch = syncLease?.branchId
     // Closing a reader (including switching accounts) must not remove
-    // this device's saved selection. An explicit stop still clears it.
+    // this device's saved selection. Stopping a started book still clears it.
     endPlayback(keepList: true)
     await operation?.value
     if let branch { await progress.flush(branch) }

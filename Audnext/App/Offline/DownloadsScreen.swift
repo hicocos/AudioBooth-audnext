@@ -173,9 +173,7 @@ struct DownloadsScreen: View {
   }
 
   private func remove(_ id: ReaderID) async {
-    if reader.player.current?.download == id {
-      reader.player.endPlayback(keepList: reader.player.awaitingFirstPlayback)
-    }
+    if reader.player.current?.download == id { reader.player.stop() }
     do {
       try await downloads.remove(id)
       guard downloads.books[id] == nil else { return }
