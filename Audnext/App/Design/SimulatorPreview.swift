@@ -28,7 +28,7 @@ struct SimulatorPreview: View {
         let fixture = try PreviewTransport(
           longTitle: ["long-home", "large-home", "large-book", "mini"].contains(mode),
           longIntroduction: mode == "intro",
-          completed: mode == "finished-history",
+          history: mode == "history" || mode == "finished-history",
           extendedTracks: ["choose-download", "large-choose-download", "review-tracks"].contains(mode)
         )
         let site = Site(origin: try Origin("https://reader.example.invalid"), store: PreviewStore(), transport: fixture)
@@ -330,7 +330,7 @@ private struct PreviewTransport: Transport {
   init(
     longTitle: Bool = false,
     longIntroduction: Bool = false,
-    completed: Bool = false,
+    history: Bool = false,
     extendedTracks: Bool = false
   ) throws {
     let device = ReaderID()
@@ -353,13 +353,15 @@ private struct PreviewTransport: Transport {
     for (n, title) in titles.enumerated() {
       let version = ReaderID()
       let cover = Cover(path: "/api/v1/media/\(version)/covers/\(ReaderID())")
+      let completed = history && n >= 7
+      let readMs = n == 0 ? Int64(1_172_000) : (history ? Int64(n * 325_000) : nil)
       let card = BookSummary.Card(
         authors: [authors[n % authors.count]],
         narrators: ["江潮"],
         hasAudio: true,
         favorite: n == 0,
         completed: completed,
-        progressMs: completed ? 5_400_000 : (n == 0 ? 1_172_000 : nil),
+        progressMs: completed ? 5_400_000 : readMs,
         seriesVolume: nil
       )
       let summary = BookSummary(
@@ -484,6 +486,12 @@ private struct PreviewTransport: Transport {
     index["items"] = try json(
       ["items": page, "current_page": 1, "total_pages": 12, "next_cursor": "more"] as [String: Any]
     )
+    if history {
+      for state in [CatalogFilter.Listening.inProgress, .completed] {
+        let matches = cards.filter { $0.card?.completed == (state == .completed) }
+        index["items/\(state.rawValue)"] = try Wire.encode(["items": matches])
+      }
+    }
     let parts = layout.tracks.map { track in
       let resource = ReaderID()
       let hash = Wire.digest(Data(track.id.description.utf8))
@@ -603,6 +611,13 @@ private struct PreviewTransport: Transport {
 
   func send(_ request: URLRequest) async throws -> Response {
     let path = String((request.url?.path ?? "").dropFirst("/api/v1/".count))
+    if path == "items", let url = request.url,
+      let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+      let state = query.first(where: { $0.name == "listening" })?.value,
+      let data = responses["items/\(state)"]
+    {
+      return Response(200, data: data)
+    }
     guard let data = responses[path] else { return Response(404) }
     return Response(200, data: data)
   }

@@ -27,11 +27,7 @@ struct ReadingHistoryScreen: View {
           Text("未听完").tag(Tab.unfinished)
           Text("已听完").tag(Tab.completed)
         }.pickerStyle(.segmented).padding(.horizontal, 18).padding(.top, 8)
-        TabView(selection: $selection) {
-          page(.unfinished, filter: .inProgress).tag(Tab.unfinished)
-          page(.completed, filter: .completed).tag(Tab.completed)
-        }.tabViewStyle(.page(indexDisplayMode: .never))
-          .animation(motion ? .easeOut(duration: 0.2) : nil, value: selection)
+        historyPages
       } else {
         Label("当前离线 · 只显示这台 iPhone 的记录", systemImage: "wifi.slash")
           .font(.footnote).foregroundStyle(Color.muted).padding(.top, 10)
@@ -48,18 +44,42 @@ struct ReadingHistoryScreen: View {
       if !search.text.isEmpty {
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
       }
-      // A page-style TabView may keep its neighbors alive. Local-only
-      // queries must never be sent by an off-screen server history page.
+      // Each list keeps its own query. Never send a local-only search
+      // when returning to the online history.
       if !Task.isCancelled { terms[search.tab] = search.text.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
     .onChange(of: selection) { _, value in visited.insert(value) }
   }
 
-  @ViewBuilder private func page(_ tab: Tab, filter: CatalogFilter.Listening) -> some View {
+  // Keep both scroll positions after the first visit. A horizontal flick
+  // also works over a result row, an empty page, or a pull-to-refresh list.
+  private var historyPages: some View {
+    GeometryReader { proxy in
+      let width = proxy.size.width
+      ZStack {
+        page(.unfinished, filter: .inProgress, offset: -width)
+        page(.completed, filter: .completed, offset: width)
+      }
+      .frame(width: width, height: proxy.size.height)
+      .clipped()
+      .contentShape(Rectangle())
+      .animation(motion ? .easeOut(duration: 0.2) : nil, value: selection)
+      .simultaneousGesture(
+        DragGesture(minimumDistance: 30).onEnded { value in
+          let delta = value.translation
+          guard value.startLocation.x > 24, abs(delta.width) > max(52, 1.8 * abs(delta.height)) else { return }
+          selection = delta.width < 0 ? .completed : .unfinished
+        }
+      )
+    }
+  }
+
+  @ViewBuilder private func page(_ tab: Tab, filter: CatalogFilter.Listening, offset: CGFloat) -> some View {
     if visited.contains(tab) || selection == tab {
       ServerHistory(state: filter, term: terms[tab, default: ""])
-    } else {
-      Color.clear
+        .offset(x: selection == tab ? 0 : offset)
+        .allowsHitTesting(selection == tab)
+        .accessibilityHidden(selection != tab)
     }
   }
 }

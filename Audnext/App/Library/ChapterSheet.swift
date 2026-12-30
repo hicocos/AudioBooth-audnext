@@ -10,16 +10,18 @@ struct ChapterEntry: View {
   let position: Int64
   let browsing: Bool
   let onDevice: Bool
+  var inSearch = false
   var beforePlaying: () -> Void = {}
 
   var body: some View {
     let chapter = timeline.sections[index]
+    let source = inSearch ? "search" : "album"
     let row = ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position, browsing: browsing)
     if browsing {
       row
         .accessibilityElement(children: .combine)
         .accessibilityHint("缓存章节，仅供浏览")
-        .accessibilityIdentifier("album.cached.chapter.\(index + 1)")
+        .accessibilityIdentifier("\(source).cached.chapter.\(index + 1)")
     } else {
       Button {
         beforePlaying()
@@ -40,7 +42,7 @@ struct ChapterEntry: View {
       .disabled(
         !book.canPlay || !reader.rules.webPlayback || (onDevice && !reader.downloads.hasChapter(chapter, in: book))
       )
-      .accessibilityIdentifier("album.play.chapter.\(index + 1)")
+      .accessibilityIdentifier("\(source).play.chapter.\(index + 1)")
     }
   }
 }
@@ -179,7 +181,8 @@ struct ChapterSheet: View {
                   index: index,
                   position: position,
                   browsing: browsing,
-                  onDevice: onDevice
+                  onDevice: onDevice,
+                  inSearch: true
                 ) { dismiss() }
                 .id(timeline.sections[index].id)
               }

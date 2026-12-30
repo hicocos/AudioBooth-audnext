@@ -102,12 +102,26 @@ check_audio() {
 check_audio "$device"
 
 check_interactions() {
-  local target="$1" bundle="$work/$1.xcresult" status=0
-  xcodebuild -quiet test-without-building -xctestrun "${plans[0]}" \
+  local target="$1" bundle="$work/$1.xcresult" status=0 log="$work/ui-$1.log"
+  xcodebuild test-without-building -xctestrun "${plans[0]}" \
     -destination "platform=iOS Simulator,id=$target,arch=$sim_arch" \
-    -parallel-testing-enabled NO -resultBundlePath "$bundle" || status=$?
-  if [[ "$status" != 0 && "$capture" == true ]]; then
-    xcrun simctl io "$target" screenshot "$out/failed-interactions-$target.png" || true
+    -parallel-testing-enabled NO -resultBundlePath "$bundle" >"$log" 2>&1 || status=$?
+  if [[ "$status" != 0 ]]; then
+    tail -160 "$log"
+    # The app has already exited. Use the state seen by XCTest, not a
+    # screenshot of the simulator's home screen. Only export sample images.
+    if [[ "$capture" == true && -d "$bundle" ]]; then
+      local attachments="$work/failures-$target" file n=0
+      xcrun xcresulttool export attachments --path "$bundle" --output-path "$attachments" --only-failures || true
+      for file in "$attachments"/*; do
+        case "$file" in
+          *.png|*.jpg|*.jpeg|*.heic)
+            n=$((n + 1))
+            sips -s format png "$file" --out "$out/failed-interactions-$target-$n.png" || true
+            ;;
+        esac
+      done
+    fi
   fi
   xcrun xcresulttool get test-results summary --path "$bundle" > "$work/results.json"
   python3 - "$work/results.json" <<'PY'

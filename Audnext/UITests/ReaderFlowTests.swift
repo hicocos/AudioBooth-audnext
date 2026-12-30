@@ -18,6 +18,13 @@ final class ReaderFlowTests: XCTestCase {
     wait(for: [condition], timeout: 12)
   }
 
+  @MainActor private func record(_ app: XCUIApplication, _ name: String) {
+    let scene = XCTAttachment(screenshot: app.screenshot())
+    scene.name = name
+    scene.lifetime = .deleteOnSuccess
+    add(scene)
+  }
+
   @MainActor func testSwipePreviewsAndOpenTheOriginalAlbum() {
     let app = launch("home")
     let first = app.buttons["查看专辑，海风来信"].firstMatch
@@ -48,8 +55,12 @@ final class ReaderFlowTests: XCTestCase {
     field.tap()
     field.typeText("2")
     XCTAssertTrue(app.staticTexts["找到 1 集"].waitForExistence(timeout: 8))
-    XCTAssertTrue(app.descendants(matching: .any)["album.cached.chapter.2"].exists)
-    XCTAssertFalse(app.descendants(matching: .any)["album.cached.chapter.1"].exists)
+    record(app, "cached-search")
+    let results = app.descendants(matching: .any)
+    XCTAssertTrue(results["search.cached.chapter.2"].waitForExistence(timeout: 8))
+    wait(results["search.cached.chapter.1"].firstMatch, for: "exists == false")
+    XCTAssertFalse(results["search.cached.chapter.3"].exists)
+    XCTAssertFalse(app.buttons["search.play.chapter.2"].exists)
     XCTAssertFalse(app.buttons["album.play.chapter.2"].exists)
   }
 
@@ -75,10 +86,21 @@ final class ReaderFlowTests: XCTestCase {
     let finished = tabs.buttons["已听完"]
     XCTAssertTrue(unfinished.waitForExistence(timeout: 12))
     XCTAssertTrue(unfinished.isSelected)
-    app.swipeLeft()
-    wait(finished, for: "selected == true")
-    app.swipeRight()
-    wait(unfinished, for: "selected == true")
+    let readingList = app.staticTexts["本页 7 本"]
+    let finishedList = app.staticTexts["本页 5 本"]
+    XCTAssertTrue(readingList.waitForExistence(timeout: 12))
+    let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.5))
+    let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.5))
+    right.press(forDuration: 0.06, thenDragTo: left)
+    record(app, "finished-after-swipe")
+    XCTAssertTrue(finishedList.waitForExistence(timeout: 12))
+    XCTAssertTrue(finished.isSelected)
+    XCTAssertFalse(readingList.exists)
+    left.press(forDuration: 0.06, thenDragTo: right)
+    record(app, "unfinished-after-swipe")
+    XCTAssertTrue(readingList.waitForExistence(timeout: 12))
+    XCTAssertTrue(unfinished.isSelected)
+    XCTAssertFalse(finishedList.exists)
   }
 }
 #endif
