@@ -18,6 +18,7 @@ struct SiteRules: Codable, Sendable {
   var registration: String? = nil
   var registrationEmailRequired: Bool? = nil
   var presenceState: Bool? = nil
+  var collectionGroupMoves: Bool? = nil
 
   var canRegister: Bool { registration == "open" || registration == "invite" }
 

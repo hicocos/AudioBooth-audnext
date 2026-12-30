@@ -15,16 +15,31 @@ struct CollectionScreen: View {
   @State private var adding = false
   @State private var showing = Set<CollectionGroup.Key>()
   @State private var offline = false
+  @State private var revealFirst = false
+  @State private var pendingOrder: [CollectionGroup]?
+  private var changing: Bool { busy || pendingOrder != nil }
 
   var body: some View {
+    ScrollViewReader { scroll in
+      contents
+        .onChange(of: pendingOrder?.first?.id ?? playback?.groups.first?.id) { _, first in
+          guard revealFirst, first != nil else { return }
+          revealFirst = false
+          scroll.scrollTo("collection-summary", anchor: .top)
+        }
+    }
+  }
+
+  private var contents: some View {
     List {
       if let problem { StatusLine(problem) { Task { await load() } } }
       if let list, let playback {
-        let groups = playback.groups
+        let groups = pendingOrder ?? playback.groups
         if offline { Text("仅显示本机可收听的内容").font(.footnote).foregroundStyle(Color.muted) }
         if !list.items.isEmpty {
           HStack {
             Text("共 \(list.items.count) 项").font(.subheadline).foregroundStyle(Color.muted)
+            if pendingOrder != nil { ProgressView().accessibilityLabel("正在保存顺序") }
             Spacer()
             if reader.player.current != nil && reader.player.resumeChoice == nil && !playback.requests.isEmpty
               && reader.rules.webPlayback
@@ -35,17 +50,13 @@ struct CollectionScreen: View {
               if let first = groups.first?.entries.first { play(from: first) }
             }
             .disabled(!reader.rules.webPlayback || playback.requests.isEmpty)
-          }.listRowBackground(Color.clear)
+          }.listRowBackground(Color.clear).id("collection-summary")
           ForEach(groups) { group in
-            album(group)
+            album(group).id(group.id)
           }
           .onMove { offsets, destination in
-            var ordered = groups
-            ordered.move(fromOffsets: offsets, toOffset: destination)
-            let next = ordered.flatMap { $0.entries.map(\.id) }
-            guard next != groups.flatMap({ $0.entries.map(\.id) }) else { return }
-            edit(removing: list.items.map(\.id), adding: next)
-          }.moveDisabled(offline || !reader.online)
+            reorder(list, offsets: offsets, destination: destination)
+          }.moveDisabled(offline || !reader.online || changing)
         } else {
           ContentUnavailableView("书单里还没有内容", systemImage: "text.badge.plus", description: Text("点右上角的加号，选择整本专辑或单集。"))
             .listRowBackground(Color.clear)
@@ -54,16 +65,16 @@ struct CollectionScreen: View {
         ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
       }
     }
-    .disabled(busy)
+    .disabled(changing)
     .listStyle(.plain)
     .scrollContentBackground(.hidden)
     .readerPage(list?.title ?? "书单")
     .toolbar {
       if reader.online && !offline {
         ToolbarItem(placement: .topBarTrailing) {
-          Button("加入专辑", systemImage: "plus") { adding = true }.disabled(busy || list == nil)
+          Button("加入专辑", systemImage: "plus") { adding = true }.disabled(changing || list == nil)
         }
-        ToolbarItem(placement: .topBarTrailing) { EditButton().disabled(busy || list == nil) }
+        ToolbarItem(placement: .topBarTrailing) { EditButton().disabled(changing || list == nil) }
         ToolbarItem(placement: .topBarTrailing) {
           Menu {
             Button("重命名", systemImage: "pencil") {
@@ -73,7 +84,7 @@ struct CollectionScreen: View {
           } label: {
             Image(systemName: "ellipsis.circle")
           }
-          .disabled(busy || list == nil).accessibilityLabel("管理书单")
+          .disabled(changing || list == nil).accessibilityLabel("管理书单")
         }
       }
     }
@@ -177,6 +188,12 @@ struct CollectionScreen: View {
   private func load() async {
     let token = ReaderID()
     loadID = token
+    defer {
+      if loadID == token {
+        pendingOrder = nil
+        revealFirst = false
+      }
+    }
     do {
       let online = reader.online
       let values = try await reader.lists.load(online: online, tracks: reader.rules.collectionTracks == true)
@@ -197,8 +214,42 @@ struct CollectionScreen: View {
     }
   }
 
+  private func reorder(_ source: BookCollection, offsets: IndexSet, destination: Int) {
+    guard !changing, !offline, reader.online, list?.revision == source.revision,
+      let original = playback?.groups, !offsets.isEmpty, offsets.allSatisfy(original.indices.contains),
+      (0...original.count).contains(destination)
+    else { return }
+    var order = original
+    order.move(fromOffsets: offsets, toOffset: destination)
+    guard order.map(\.id) != original.map(\.id) else { return }
+    revealFirst = order.first?.id != original.first?.id
+    pendingOrder = order
+    busy = true
+    loadID = ReaderID()
+    problem = nil
+    Task {
+      defer { busy = false }
+      do {
+        guard
+          try await reader.api.reorderCollection(
+            source,
+            moving: offsets,
+            to: destination,
+            tracks: reader.rules.collectionTracks == true,
+            groupMoves: reader.rules.collectionGroupMoves == true
+          )
+        else { pendingOrder = nil; return }
+        guard reader.active else { pendingOrder = nil; return }
+        reader.library.collectionsChanged += 1
+      } catch {
+        await load()
+        problem = ReaderError.message(error)
+      }
+    }
+  }
+
   private func edit(title: String? = nil, removing: [CollectionMember] = [], adding: [CollectionMember] = []) {
-    guard reader.online, !offline, let list, !busy else { return }
+    guard reader.online, !offline, let list, !changing else { return }
     busy = true
     Task {
       defer { busy = false }
@@ -219,7 +270,7 @@ struct CollectionScreen: View {
   }
 
   private func remove() async {
-    guard reader.online, !offline, let list, !busy else { return }
+    guard reader.online, !offline, let list, !changing else { return }
     busy = true
     defer { busy = false }
     do {
