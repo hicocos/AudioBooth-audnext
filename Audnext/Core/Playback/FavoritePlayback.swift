@@ -5,6 +5,11 @@ enum FavoriteStep: Sendable, Equatable {
   case previous
   case select(CollectionMember, start: Bool, point: Position?, chapter: Bool)
 
+  var skippingInvalid: Bool {
+    if case .next(_, let skipping) = self { return skipping }
+    return false
+  }
+
   var ended: Bool {
     if case .next(let ended, _) = self { return ended }
     return false
@@ -117,6 +122,11 @@ extension ReaderPlayer {
         guard let self, !Task.isCancelled, favoriteRequest == token, queueAnchor == anchor else { return }
         favoriteJob = nil
         checkingFavorites = false
+        if step.skippingInvalid && !hasSession {
+          notice = nil
+          fail(ReaderError.explanation(ReaderError.message(error)))
+          return
+        }
         if step.ended { pause() }
         favoriteRetry = step
         favoriteIssue = ReaderError.message(error)
@@ -129,7 +139,12 @@ extension ReaderPlayer {
   private func commitFavorite(_ result: FavoriteResult, step: FavoriteStep, from current: PlayRequest) {
     favoriteSource = result.source
     guard let next = result.entries.first else {
-      if step == .previous {
+      if step.skippingInvalid && !hasSession {
+        notice = nil
+        queue = []
+        fail(FavoriteStart.empty)
+        return
+      } else if step == .previous {
         preceding = []
         sequenceID = ReaderID()
         saveQueue()

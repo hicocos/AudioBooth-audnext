@@ -358,3 +358,27 @@ func anObsoleteFirstFavoriteCannotOverridePauseOrInterruptionDuringLookup(_ even
   #expect(player.wantsPlayback == (event == "call"))
   await player.shutDown()
 }
+
+@Test(arguments: [true, false]) @MainActor
+func aChangedTimelineNeverRedirectsAnExplicitFavoriteOrLeavesASpinner(_ exact: Bool) async throws {
+  let rig = try PlaybackRig(favorites: { book, path, _ in
+    if path.hasSuffix("/track-favorites") { return Response(200, data: shelfPage([book.row(1, valid: false)])) }
+    return try book.membership()
+  })
+  defer { rig.clean() }
+  let invalid = rig.edition.row(1).replacingOccurrences(of: "\"offset_ms\":0", with: "\"offset_ms\":1222")
+  let page = try shelf(exact ? [invalid, rig.edition.row(2)] : [invalid], next: "more")
+  let player = rig.player
+  let start = try await player.api.favoriteStart(album: nil, visible: page, selected: exact ? rig.episodes[0].id : nil)
+  player.play(start.current, then: start.following, precededBy: start.earlier, favorites: start.source)
+  await player.operation?.value
+  await rig.finishFavoriteStep()
+  #expect(!player.wantsPlayback && !player.checkingFavorites && player.preparation == nil)
+  #expect(rig.output.playRates.isEmpty && !player.hasSession)
+  if exact {
+    #expect(player.current?.id == rig.episodes[0].id && player.queue.count == 1)
+    #expect(await rig.requests.count("/api/v1/me/track-favorites") == 0)
+  }
+  if case .failed = player.state {} else { Issue.record("A stale opening cannot remain in the loading state") }
+  await player.shutDown()
+}

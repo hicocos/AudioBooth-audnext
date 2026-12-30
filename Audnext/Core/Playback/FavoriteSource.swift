@@ -5,6 +5,7 @@ import Foundation
 struct FavoriteSource: Sendable {
   enum Check: Sendable { case picked, first }
   var initial: Check?
+  var explicit: CollectionMember?
   var approved: FavoriteTracks?
   let album: ReaderID?
   private(set) var next: String?
@@ -99,6 +100,7 @@ extension ReaderAPI {
     }
     try Task.checkCancellation()
     source.initial = selected == nil ? .first : .picked
+    source.explicit = selected
     return FavoriteStart(
       source: source,
       earlier: Array(entries.prefix(index)),
@@ -119,6 +121,7 @@ extension ReaderAPI {
   ) async throws -> FavoriteResult {
     var source = initial
     source.initial = nil
+    source.explicit = nil
     source.approved = nil
     var entries = candidates
     var checks: [ReaderID: (FavoriteTracks, Set<ReaderID>)] = [:]
@@ -139,6 +142,7 @@ extension ReaderAPI {
         if let (album, tracks) = checks[entry.itemId], album.mediaVersionId == selection.version,
           tracks.contains(selection.track.id)
         {
+          source.explicit = exact ? entry.id : nil
           source.approved = album
           return FavoriteResult(source: source, entries: Array(entries.dropFirst(index)), membership: album)
         }

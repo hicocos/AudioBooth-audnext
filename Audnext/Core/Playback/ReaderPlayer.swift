@@ -533,10 +533,10 @@ final class ReaderPlayer {
     // Only skip a permanently stale selection. Authentication, quotas,
     // decoding and connectivity failures require their own recovery paths.
     if let failure = error as? ReaderError, current?.selection != nil, activeLease == nil, offline == nil,
-      wantsPlayback, hasFollowing, failure.invalidatesEntry
+      wantsPlayback, hasFollowing, failure.invalidatesEntry, favoriteSource?.explicit != current?.id
     {
       advanceQueue(skippingInvalid: true)
-      notice = "音频已失效，已跳到下一项。"
+      notice = favoriteSource == nil ? "音频已失效，已跳到下一项。" : "音频已失效，正在核对后续收藏。"
       return
     }
     if let failure = error as? ReaderError, ["SESSION_CLOSED", "SESSION_SUSPENDED"].contains(failure.code ?? ""),
@@ -566,6 +566,10 @@ final class ReaderPlayer {
     if hasSession, let timeline, positionMs < range.upperBound {
       settle()
       pausedSeek = timeline.position(at: min(positionMs, range.upperBound - 1))
+    }
+    if !hasSession, let source = favoriteSource, source.explicit == current?.id {
+      favoriteSource?.initial = .picked
+      favoriteSource?.approved = nil
     }
     let old = retire()
     state = .failed(ReaderError.message(error))
