@@ -18,18 +18,42 @@ enum AlbumTab: String, CaseIterable {
   }
 }
 
+struct AlbumTabBar: View {
+  @Binding var selection: AlbumTab
+  var reveal: (() -> Void)?
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Picker("专辑内容", selection: $selection) {
+        ForEach(AlbumTab.allCases, id: \.self) { tab in
+          Text(tab.rawValue).tag(tab)
+        }
+      }.pickerStyle(.segmented)
+      if let reveal { SymbolButton("返回专辑信息", "arrow.up.to.line") { reveal() } }
+    }.frame(minHeight: 52).padding(.horizontal, 18)
+  }
+}
+
+/// Equatable arrays share storage between renders. A corrected directory on
+/// the same edition invalidates search indices without resetting the pane.
+struct ChapterLookup: Equatable {
+  let query: ChapterSearch
+  let timeline: Timeline
+}
+
 /// Keep a single overview and tab control in the outer scroll view. All
 /// visited panes keep their own scroll view, including empty/loading states.
 struct AlbumSections: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.readerMotion) private var motion
   let book: BookDetail
+  let browsing: Bool
   let position: Int64
   let refresh: Int
   @Binding var selection: AlbumTab
   @Binding var localOnly: Bool
   @State private var filtered: [Int] = []
-  @State private var applied: Set<Int>?
+  @State private var applied: ChapterLookup?
   let outer: ScrollViewProxy
   let openChapters: () -> Void
   @State private var visited: Set<AlbumTab> = [.chapters]
@@ -37,29 +61,29 @@ struct AlbumSections: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 8) {
-        Picker("专辑内容", selection: $selection) {
-          ForEach(AlbumTab.allCases, id: \.self) { tab in
-            Text(tab.rawValue).tag(tab)
-          }
-        }.pickerStyle(.segmented)
-        if docked { SymbolButton("返回专辑信息", "arrow.up.to.line") { revealOverview() } }
-      }.frame(minHeight: 52).padding(.horizontal, 18)
+      AlbumTabBar(selection: $selection, reveal: docked ? revealOverview : nil)
       ZStack(alignment: .top) {
         ForEach(AlbumTab.allCases, id: \.self) { tab in
           if visited.contains(tab) || tab == selection {
             AlbumPane(docked: docked, revealOverview: revealOverview) { inner in
-              switch tab {
-              case .chapters:
-                if let timeline = book.timeline {
-                  directory(timeline, proxy: inner)
-                } else {
-                  ContentUnavailableView("暂无可用音频", systemImage: "waveform.slash")
+              if browsing && tab != .chapters {
+                ContentUnavailableView(
+                  "联网刷新后查看" + tab.rawValue,
+                  systemImage: tab == .bookmarks ? "bookmark" : "books.vertical"
+                )
+              } else {
+                switch tab {
+                case .chapters:
+                  if let timeline = book.timeline {
+                    directory(timeline, proxy: inner)
+                  } else {
+                    ContentUnavailableView("暂无可用音频", systemImage: "waveform.slash")
+                  }
+                case .bookmarks:
+                  BookmarkSheet(book: book, embedded: true, refresh: refresh, albumPosition: position)
+                case .related:
+                  RelatedBooks(book: book, refresh: refresh)
                 }
-              case .bookmarks:
-                BookmarkSheet(book: book, embedded: true, refresh: refresh, albumPosition: position)
-              case .related:
-                RelatedBooks(book: book, refresh: refresh)
               }
             }
             .opacity(tab == selection ? 1 : 0)
@@ -68,6 +92,9 @@ struct AlbumSections: View {
           }
         }
       }
+    }
+    .onChange(of: browsing) { _, _ in
+      if docked { outer.scrollTo(AlbumAnchor.sections, anchor: .top) }
     }
     .onChange(of: selection, initial: true) { _, new in visited.insert(new) }
     .containerRelativeFrame(.vertical, alignment: .top)
@@ -84,9 +111,12 @@ struct AlbumSections: View {
   }
 
   private func directory(_ timeline: Timeline, proxy: ScrollViewProxy) -> some View {
-    let local = reader.downloads.localTracks(in: book)
-    let onDevice = !reader.online || localOnly
+    let local = browsing ? nil : reader.downloads.localTracks(in: book)
+    let onDevice = !browsing && (!reader.online || localOnly)
     let available: Set<Int>? = localOnly ? (local == nil ? [] : local?.available) : nil
+    let lookup = available.map {
+      ChapterLookup(query: ChapterSearch(term: "", reversed: false, available: $0), timeline: timeline)
+    }
     return LazyVStack(spacing: 6) {
       if local?.available != nil || (reader.online && (local != nil || localOnly)) {
         Toggle(isOn: $localOnly) {
@@ -111,15 +141,15 @@ struct AlbumSections: View {
         }
         Button("搜索章节", systemImage: "magnifyingglass", action: openChapters)
       }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
-      if let available {
-        if available != applied {
+      if let lookup {
+        if lookup != applied {
           ProgressView().frame(minHeight: 52)
         } else if filtered.isEmpty {
           Text(local == nil ? "本机副本暂不可用，请检查离线许可。" : "已下载音轨中没有章节起点，可从批量选集播放。")
             .font(.subheadline).foregroundStyle(Color.muted)
         } else {
           ForEach(filtered, id: \.self) { index in
-            row(timeline, index: index, onDevice: onDevice)
+            if timeline.sections.indices.contains(index) { row(timeline, index: index, onDevice: onDevice) }
           }
         }
       } else {
@@ -128,12 +158,11 @@ struct AlbumSections: View {
         }
       }
     }
-    .task(id: available) {
-      guard let available, available != applied else { return }
-      let query = ChapterSearch(term: "", reversed: false, available: available)
-      guard let found = try? await query.results(in: timeline), !Task.isCancelled else { return }
+    .task(id: lookup) {
+      guard let lookup, lookup != applied else { return }
+      guard let found = try? await lookup.query.results(in: timeline), !Task.isCancelled else { return }
       filtered = found
-      applied = available
+      applied = lookup
     }
   }
 
@@ -151,11 +180,12 @@ struct AlbumSections: View {
         )
       )
     } label: {
-      ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position)
+      ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position, browsing: browsing)
     }
     .buttonStyle(.plain)
     .disabled(
-      !book.canPlay || !reader.rules.webPlayback || (onDevice && !reader.downloads.hasChapter(chapter, in: book))
+      browsing || !book.canPlay || !reader.rules.webPlayback
+        || (onDevice && !reader.downloads.hasChapter(chapter, in: book))
     )
     .id(chapter.id)
   }

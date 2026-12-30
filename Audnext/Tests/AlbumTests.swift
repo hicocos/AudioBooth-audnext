@@ -222,3 +222,93 @@ private extension AlbumFixture {
   await earlier.clear(closing: true)
   #expect(await f.cache.album(book.id) != nil)
 }
+
+@MainActor private func albumLibrary(_ api: ReaderAPI) throws -> ReaderLibrary {
+  ReaderLibrary(
+    api: api,
+    rules: try Wire.decode(
+      from: Data(#"{"name":"书房","setup_required":false,"maintenance":false,"web_playback":true}"#.utf8)
+    ),
+    settings: ReaderSettings(scope: "album.\(api.identity.userId)")
+  )
+}
+
+@Test @MainActor func coldDetailsStayReadableDuringOutageThenRefreshInPlaceAndRespectDenial() async throws {
+  let f = AlbumFixture()
+  defer { f.clean() }
+  let edition = Edition()
+  let book = try f.make(edition)
+  let gate = AsyncStream<Void>.makeStream()
+  defer { gate.continuation.finish() }
+  let stub = Stub { request, index in
+    guard request.url?.path.hasSuffix("/\(edition.item)") == true else { return Response(404) }
+    switch index {
+    case 1:
+      for await _ in gate.stream { break }
+      return Response(503)
+    case 2: return Response(200, data: edition.detail)
+    default: return Response(410)
+    }
+  }
+  let seed = try f.api(stub)
+  try await f.save(book, to: seed.cache)
+  let api = try f.api(stub)
+  let library = try albumLibrary(api)
+  await api.onDenied { [weak library] id in library?.deny(id) }
+  let page = AlbumPage()
+  let pending = Task { await page.load(book.id, preview: AlbumPreview(book), library: library, online: true) }
+  for _ in 0..<500 {
+    if page.snapshot != nil, await stub.all().count == 3 { break }
+    try await Task.sleep(for: .milliseconds(4))
+  }
+  #expect(await stub.all().count == 3)
+  #expect(page.snapshot?.book.description == "缓存的简介" && page.live == nil && page.loading)
+  #expect(page.snapshot?.book.canPlay == false && library.favorites[book.id] == nil)
+  gate.continuation.finish()
+  await pending.value
+  #expect(page.problem?.contains("缓存") == true && !page.loading && page.live == nil)
+  #expect(page.snapshot?.book.timeline == book.timeline)
+  await page.load(book.id, preview: nil, library: library, online: false)
+  #expect(await stub.all().count == 3)
+  #expect(page.snapshot?.book.timeline == book.timeline && page.live == nil)
+  await page.load(book.id, preview: nil, library: library, online: true)
+  #expect(page.live?.canPlay == true && page.problem == nil)
+  #expect(library.favorites[book.id] == false && page.snapshot?.book.canPlay == false)
+  await page.load(book.id, preview: nil, library: library, online: true)
+  #expect(page.live == nil && page.snapshot == nil && page.restricted)
+  #expect(library.favorites[book.id] == nil && library.deniedBooks[book.id] != nil)
+  await page.load(book.id, preview: nil, library: library, online: false)
+  #expect(page.snapshot == nil && page.live == nil)
+}
+
+@Test @MainActor func staleDetailDoesNotOverrideARefreshOrAuthorizeAnOfflineCopy() async throws {
+  let f = AlbumFixture()
+  defer { f.clean() }
+  let edition = Edition()
+  let gate = AsyncStream<Void>.makeStream()
+  let started = AsyncStream<Void>.makeStream()
+  let fresh = try Wire.encode(f.make(edition, text: "新简介"))
+  let stub = Stub { request, call in
+    guard request.url?.path.hasSuffix("/\(edition.item)") == true else { return Response(404) }
+    if call == 1 {
+      started.continuation.finish()
+      for await _ in gate.stream { break }
+      return Response(200, data: edition.detail)
+    }
+    return Response(200, data: fresh)
+  }
+  let api = try f.api(stub)
+  let library = try albumLibrary(api)
+  let page = AlbumPage()
+  let pending = Task { await page.load(edition.item, preview: nil, library: library, online: true) }
+  for await _ in started.stream { break }
+  await page.load(edition.item, preview: nil, library: library, online: true)
+  gate.continuation.finish()
+  await pending.value
+  #expect(page.live?.description == "新简介")
+  #expect(library.favorites[edition.item] == true)
+  await page.load(edition.item, preview: nil, library: library, online: false)
+  #expect(page.live == nil && page.snapshot?.book.canPlay == false)
+  page.expire(at: Date().addingTimeInterval(43_201))
+  #expect(page.snapshot == nil && page.problem?.contains("过期") == true)
+}

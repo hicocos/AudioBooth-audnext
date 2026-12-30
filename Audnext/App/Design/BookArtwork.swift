@@ -6,6 +6,8 @@ struct BookArtwork: View {
   let title: String
   var size = 240
   var radius: CGFloat = 12
+  var fit = false
+  var showFallbackTitle = true
   @State private var artwork: UIImage?
   @State private var displayed: Cover?
 
@@ -33,27 +35,33 @@ struct BookArtwork: View {
     .overlay {
       GeometryReader { geometry in
         let unit = min(geometry.size.width, geometry.size.height)
-        VStack(alignment: .leading, spacing: unit * 0.05) {
-          Text(String(title.prefix(15)))
-            .font(.system(size: unit * 0.16, weight: .semibold, design: .serif))
-            .minimumScaleFactor(0.68).lineLimit(3)
-          Spacer(minLength: 0)
-          Image(systemName: "waveform")
-            .font(.system(size: unit * 0.18, weight: .light)).opacity(0.75)
+        if showFallbackTitle {
+          VStack(alignment: .leading, spacing: unit * 0.05) {
+            Text(String(title.prefix(15)))
+              .font(.system(size: unit * 0.16, weight: .semibold, design: .serif))
+              .minimumScaleFactor(0.68).lineLimit(3)
+            Spacer(minLength: 0)
+            Image(systemName: "waveform")
+              .font(.system(size: unit * 0.18, weight: .light)).opacity(0.75)
+          }
+          .foregroundStyle(.white)
+          .padding(unit * 0.12)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+          Image(systemName: "waveform").font(.system(size: unit * 0.28, weight: .thin))
+            .foregroundStyle(.white.opacity(0.75))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .foregroundStyle(.white)
-        .padding(unit * 0.12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       }
     }
   }
 
   var body: some View {
-    Rectangle().fill(Color.mist)
+    Rectangle().fill(fit ? Color.clear : Color.mist)
       .overlay {
         if let artwork = thumbnail {
           GeometryReader { geometry in
-            Image(uiImage: artwork).resizable().scaledToFill()
+            Image(uiImage: artwork).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
               .frame(width: geometry.size.width, height: geometry.size.height)
           }
         } else {
@@ -62,7 +70,9 @@ struct BookArtwork: View {
       }
       .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
       .overlay {
-        RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(.black.opacity(0.07), lineWidth: 0.5)
+        if !fit, radius > 0 {
+          RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(.black.opacity(0.07), lineWidth: 0.5)
+        }
       }
       .accessibilityHidden(true)
       .task(id: ArtworkKey(cover: cover, size: size, online: reader.online)) {

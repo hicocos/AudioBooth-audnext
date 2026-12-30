@@ -34,8 +34,9 @@ struct BookScreen: View {
   @State private var tab: AlbumTab
   @State private var revision = 0
   @State private var introduction: String?
-  @State private var requestID = ReaderID()
-  @State private var onlineBook: BookDetail?
+  @Environment(\.scenePhase) private var phase
+  @State private var page = AlbumPage()
+  private var onlineBook: BookDetail? { page.live }
   private var localCopy: OfflineBook? {
     if reader.online {
       guard localDirectory, let onlineBook, let local = reader.downloads.localTracks(in: onlineBook) else {
@@ -47,15 +48,21 @@ struct BookScreen: View {
       PlayRequest(id, title: "", download: version ?? onlineBook?.mediaVersionId ?? preview?.version)
     )
   }
-  private var detail: BookDetail? { reader.online ? onlineBook : localCopy?.book }
+  private var detail: BookDetail? {
+    guard !page.restricted else { return nil }
+    return reader.online ? onlineBook : localCopy?.book
+  }
+  private var display: BookDetail? { detail ?? page.snapshot?.book }
+  private var header: AlbumPreview? {
+    if let display { return AlbumPreview(display) }
+    return page.restricted ? nil : preview
+  }
   private struct LoadKey: Hashable {
     let id: ReaderID
     let online: Bool
     let local: ReaderID?
   }
-  @State private var progress: ReadingProgress?
   private var completion: Completion? { reader.progress.completions[id] }
-  @State private var problem: String?
   @State private var sheet: Options?
   @State private var changing = false
   private enum Options: String, Identifiable {
@@ -68,49 +75,26 @@ struct BookScreen: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
           Color.clear.frame(height: 0).id(AlbumAnchor.top)
-          if let problem { StatusLine(problem) { Task { await load() } }.padding(.horizontal, 18) }
-          if let book = detail {
-            VStack(alignment: .leading, spacing: 14) {
-              BookHeader(book: book)
-              if let shared, shared.atMs != nil, !ignoredPosition {
-                sharedMoment(shared, book: book)
-              }
-              AlbumControls(
-                book: book,
-                savedMs: savedMs,
-                local: localCopy?.id ?? (localDirectory ? book.mediaVersionId : nil),
-                completed: completion?.completed == true
-              )
-              if reader.online {
-                BookDownload(book: book, usingLocal: localCopy != nil, startMs: savedMs)
-              } else {
-                if let parts = localCopy?.selection {
-                  Label("离线收听 · 本机已下载 \(parts.ready.count) 集", systemImage: "iphone")
-                    .font(.subheadline).foregroundStyle(Color.muted)
-                } else {
-                  Label("离线收听 · 本机副本", systemImage: "iphone").font(.subheadline).foregroundStyle(Color.muted)
-                }
-              }
-              if let introduction {
-                BookIntroduction(text: introduction, space: id) {
-                  proxy.scrollTo(AlbumAnchor.introduction, anchor: .top)
-                }
-                .id(AlbumAnchor.introduction)
-              }
-            }
-            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 8)
+          if let header { BookHeader(preview: header, book: display, browsing: detail == nil) }
+          overview(proxy)
+          if let book = display {
             AlbumSections(
               book: book,
+              browsing: detail == nil,
               position: savedMs,
               refresh: revision,
               selection: $tab,
-              localOnly: Binding(get: { localDirectory }, set: { directoryChoice = $0 }),
+              localOnly: Binding(get: { detail != nil && localDirectory }, set: { directoryChoice = $0 }),
               outer: proxy
             ) {
               sheet = .chapters
             }.id(book.mediaVersionId)
-          } else if problem == nil {
-            ProgressView().frame(maxWidth: .infinity).padding(.top, 100)
+          } else if !page.restricted {
+            AlbumTabBar(selection: $tab)
+            if page.problem == nil {
+              ProgressView("正在读取" + tab.rawValue).font(.subheadline)
+                .frame(maxWidth: .infinity).padding(.vertical, 34)
+            }
           }
         }
       }
@@ -125,8 +109,28 @@ struct BookScreen: View {
     }
     .readerPage("专辑详情")
     .task(id: LoadKey(id: id, online: reader.online, local: reader.online ? nil : localCopy?.id)) { await load() }
-    .refreshable {
-      await load(); revision += 1
+    .refreshable { await retry() }
+    .task(id: display?.description) {
+      let text = await AlbumPage.introduction(display?.description)
+      if !Task.isCancelled { introduction = text }
+    }
+    .task(id: page.snapshot?.savedAt) {
+      guard let saved = page.snapshot?.savedAt else { return }
+      let remaining = max(0, 43_200 + saved.timeIntervalSinceNow)
+      try? await Task.sleep(for: .seconds(min(remaining, 43_200)))
+      if !Task.isCancelled { page.expire() }
+    }
+    .onChange(of: phase) { _, value in if value == .active { page.expire() } }
+    .onChange(of: reader.library.restrictions) { _, _ in invalidate() }
+    .onChange(of: reader.library.deniedBooks[id]) { _, _ in invalidate() }
+    .onChange(of: display?.mediaVersionId) { prior, next in
+      if prior != nil && prior != next {
+        directoryChoice = nil
+        sheet = nil
+      }
+    }
+    .onChange(of: detail == nil) { _, browsing in
+      if browsing && sheet != .chapters { sheet = nil }
     }
     .toolbar {
       if let book = detail {
@@ -174,11 +178,18 @@ struct BookScreen: View {
     }
     .onChange(of: sheet) { previous, _ in if previous == .bookmarks { revision += 1 } }
     .sheet(item: $sheet) { option in
-      if let book = detail {
+      if option == .chapters, let book = display {
+        ChapterSheet(
+          book: book,
+          position: currentMs,
+          preferLocal: detail != nil && localDirectory,
+          browsing: detail == nil
+        )
+      } else if let book = detail {
         switch option {
         case .share: ShareBookSheet(book: book, at: currentMs)
         case .feedback: FeedbackComposer(topic: FeedbackTopic(book))
-        case .chapters: ChapterSheet(book: book, position: currentMs, preferLocal: localDirectory)
+        case .chapters: EmptyView()
         case .bookmarks: BookmarkSheet(book: book, albumPosition: currentMs)
         case .history: ListeningHistorySheet(book: book)
         case .skip: SkipEditor(item: id, downloaded: localCopy?.skip)
@@ -229,49 +240,72 @@ struct BookScreen: View {
     {
       return saved.position.bookMs
     }
-    if let position = progress?.position, detail?.timeline?.contains(position) == true { return position.bookMs }
+    if let position = page.progress?.position, display?.timeline?.contains(position) == true { return position.bookMs }
+    if page.progress == nil, let display, let preview, preview.matches(display), let time = preview.positionMs {
+      return time
+    }
     return 0
   }
 
+  private func overview(_ proxy: ScrollViewProxy) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      if let problem = page.problem {
+        StatusLine(problem) { Task { await retry() } }
+      }
+      if let book = detail {
+        if let shared, shared.atMs != nil, !ignoredPosition { sharedMoment(shared, book: book) }
+        AlbumControls(
+          book: book,
+          savedMs: savedMs,
+          local: localCopy?.id ?? (localDirectory ? book.mediaVersionId : nil),
+          completed: completion?.completed == true
+        )
+        if reader.online {
+          BookDownload(book: book, usingLocal: localCopy != nil, startMs: savedMs)
+        } else if let parts = localCopy?.selection {
+          Label("离线收听 · 本机已下载 \(parts.ready.count) 集", systemImage: "iphone")
+            .font(.subheadline).foregroundStyle(Color.muted)
+        } else {
+          Label("离线收听 · 本机副本", systemImage: "iphone").font(.subheadline).foregroundStyle(Color.muted)
+        }
+      } else if display != nil, page.loading {
+        HStack(spacing: 12) {
+          ProgressView().controlSize(.small)
+          Text("正在刷新详情，可先浏览目录").font(.subheadline).foregroundStyle(Color.muted)
+        }.frame(minHeight: 44)
+      }
+      if display != nil, let introduction {
+        BookIntroduction(text: introduction, space: id) {
+          proxy.scrollTo(AlbumAnchor.introduction, anchor: .top)
+        }.id(AlbumAnchor.introduction)
+      }
+    }
+    .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 8)
+  }
+
+  private func invalidate() {
+    sheet = nil
+    introduction = nil
+    page.invalidate()
+  }
+
+  private func retry() async {
+    if !reader.online { await reader.resumeNetwork() }
+    guard !Task.isCancelled else { return }
+    await load()
+    revision += 1
+  }
+
   private func load() async {
-    let token = ReaderID()
-    requestID = token
-    if !reader.online {
-      guard let copy = localCopy else {
-        problem = "找不到许可有效的本机副本。请联网后重试。"
-        introduction = nil
-        return
-      }
-      introduction = BookDetail.cleanIntroduction(copy.book.description)
-      problem = nil
-      return
-    }
-    let before = reader.library.changes
-    do {
-      async let head = reader.api.book(id)
-      async let position = try? reader.api.progress(id)
-      async let status = try? reader.api.completion(id)
-      let value = try await head
-      try Task.checkCancellation()
-      guard requestID == token else { return }
-      introduction = BookDetail.cleanIntroduction(value.description)
-      onlineBook = value
-      reader.downloads.observePermissions(value)
-      if before == reader.library.changes { reader.library.refreshFavorite(value) }
-      let metadata = await (position, status)
-      guard requestID == token, !Task.isCancelled else { return }
-      progress = metadata.0
-      if !changing, let value = metadata.1 { reader.progress.observeCompletion(value) }
-      problem = nil
-    } catch {
-      guard !Task.isCancelled, requestID == token else { return }
-      if (error as? ReaderError)?.removesPreview == true {
-        onlineBook = nil
-        introduction = nil
-        progress = nil
-      }
-      problem = ReaderError.message(error)
-    }
+    await page.load(
+      id,
+      preview: preview,
+      library: reader.library,
+      online: reader.online,
+      hasLocal: !reader.online && localCopy != nil,
+      permissions: { reader.downloads.observePermissions($0) },
+      completion: { if !changing { reader.progress.observeCompletion($0) } }
+    )
   }
 
   private func toggle(_ current: Completion) async {
@@ -347,61 +381,6 @@ private struct AlbumControls: View {
         Label("已听完", systemImage: "checkmark.circle").font(.caption).foregroundStyle(Color.forest)
       }
     }
-  }
-}
-
-private struct BookHeader: View {
-  @Environment(ReaderContext.self) private var reader
-  @Environment(\.dynamicTypeSize) private var type
-  let book: BookDetail
-
-  var body: some View {
-    let layout =
-      type.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
-      : AnyLayout(HStackLayout(alignment: .center, spacing: 20))
-    layout {
-      BookArtwork(cover: book.cover, title: book.title, size: 480, radius: 16)
-        .frame(width: 128, height: 160)
-        .shadow(color: .black.opacity(0.16), radius: 10, y: 6)
-      VStack(alignment: .leading, spacing: 9) {
-        Text(book.title).font(.title2.bold()).foregroundStyle(Color.ink).textSelection(.enabled)
-        if let subtitle = book.bibliography?.subtitle, !subtitle.isEmpty {
-          Text(subtitle).font(.subheadline).foregroundStyle(Color.muted).lineLimit(3)
-        }
-        people(book.authors, .authors)
-        people(book.narrators, .narrators)
-        people(book.series, .series)
-        if let genres = book.bibliography?.genres, !genres.isEmpty {
-          Text(genres.prefix(3).joined(separator: " · ")).font(.caption).foregroundStyle(Color.muted).lineLimit(2)
-        }
-        Label(ListeningTime.duration(book.durationMs), systemImage: "clock")
-          .font(.caption).foregroundStyle(Color.muted)
-      }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-  }
-
-  @ViewBuilder
-  private func people(_ names: [NamedEntity], _ kind: EntityKind) -> some View {
-    if let first = names.first {
-      let label = Text(kind.label + "  " + names.map(\.name).joined(separator: "、"))
-        .font(.subheadline).multilineTextAlignment(.leading)
-      if !reader.online {
-        label.foregroundStyle(Color.muted).lineLimit(2)
-      } else if names.count == 1 {
-        NavigationLink(value: route(first, kind: kind)) { label }
-      } else {
-        Menu {
-          ForEach(names) { name in NavigationLink(name.name, value: route(name, kind: kind)) }
-        } label: {
-          label.lineLimit(2)
-        }
-      }
-    }
-  }
-
-  private func route(_ person: NamedEntity, kind: EntityKind) -> ReaderRoute {
-    .catalog(person.name, CatalogFilter(sort: kind == .series ? .volume : .title, entity: person.id, kind: kind))
   }
 }
 

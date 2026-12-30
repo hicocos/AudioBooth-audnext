@@ -7,6 +7,7 @@ struct ChapterRow: View {
   let chapter: Chapter
   let number: Int
   let progress: Int64
+  var browsing = false
 
   var body: some View {
     let player = reader.player
@@ -15,7 +16,7 @@ struct ChapterRow: View {
       same ? player.chapter?.id == chapter.id : progress > 0 && book.timeline?.chapter(at: progress)?.id == chapter.id
     let playing = selected && same && player.state == .playing
     let ms = selected && same ? player.clockMs : progress
-    let missing = !reader.online && !reader.downloads.hasChapter(chapter, in: book)
+    let missing = !browsing && !reader.online && !reader.downloads.hasChapter(chapter, in: book)
     HStack(spacing: 10) {
       Group {
         if playing {
@@ -52,12 +53,13 @@ struct ChapterSheet: View {
   let book: BookDetail
   let position: Int64
   var preferLocal = false
+  var browsing = false
   @State private var localChoice: Bool?
-  private var localOnly: Bool { localChoice ?? (preferLocal || !reader.online) }
+  private var localOnly: Bool { !browsing && (localChoice ?? (preferLocal || !reader.online)) }
   @State private var text = ""
   @State private var reverse = false
   @State private var visible: [Int] = []
-  @State private var applied: ChapterSearch?
+  @State private var applied: ChapterLookup?
   @State private var pending: ReaderID?
   @State private var choosing = false
 
@@ -78,6 +80,7 @@ struct ChapterSheet: View {
           }
       }
     }
+    .onChange(of: browsing) { _, readOnly in if readOnly { choosing = false } }
     .presentationDetents([.large])
   }
 
@@ -85,14 +88,15 @@ struct ChapterSheet: View {
     let player = reader.player
     let same = player.book?.id == book.id && player.timeline?.mediaVersionId == timeline.mediaVersionId
     let selected = same ? player.chapter?.id : (position > 0 ? timeline.chapter(at: position)?.id : nil)
-    let local = reader.downloads.localTracks(in: book)
-    let onDevice = !reader.online || localOnly
+    let local = browsing ? nil : reader.downloads.localTracks(in: book)
+    let onDevice = !browsing && (!reader.online || localOnly)
     let available: Set<Int>? = localOnly ? (local == nil ? [] : local?.available) : nil
     let query = ChapterSearch(
       term: text.trimmingCharacters(in: .whitespacesAndNewlines),
       reversed: reverse,
       available: available
     )
+    let lookup = ChapterLookup(query: query, timeline: timeline)
     return ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(spacing: 4) {
@@ -101,7 +105,11 @@ struct ChapterSheet: View {
               Label("仅看本机可听", systemImage: "iphone")
             }.font(.subheadline).frame(minHeight: 44).padding(.horizontal, 10)
           }
-          if query != applied {
+          if browsing {
+            Label("缓存目录 · 联网刷新后可播放", systemImage: "text.book.closed")
+              .font(.caption).foregroundStyle(Color.muted).padding(.vertical, 8)
+          }
+          if lookup != applied {
             ProgressView().frame(minHeight: 80)
           } else if localOnly && local == nil {
             ContentUnavailableView("本机副本暂不可用", systemImage: "iphone", description: Text("请检查下载和离线许可。"))
@@ -119,44 +127,46 @@ struct ChapterSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
             }
             ForEach(visible, id: \.self) { index in
-              let chapter = timeline.sections[index]
-              Button {
-                dismiss()
-                let point = timeline.position(at: chapter.startMs)
-                let local = onDevice ? timeline.mediaVersionId : nil
-                reader.play(
-                  PlayRequest(book.id, title: book.title, position: point, download: local, fromDirectory: true)
+              if timeline.sections.indices.contains(index) {
+                let chapter = timeline.sections[index]
+                Button {
+                  dismiss()
+                  let point = timeline.position(at: chapter.startMs)
+                  let local = onDevice ? timeline.mediaVersionId : nil
+                  reader.play(
+                    PlayRequest(book.id, title: book.title, position: point, download: local, fromDirectory: true)
+                  )
+                } label: {
+                  ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position, browsing: browsing)
+                }
+                .buttonStyle(.plain)
+                .disabled(
+                  browsing || !book.canPlay || !reader.rules.webPlayback
+                    || (onDevice && !reader.downloads.hasChapter(chapter, in: book))
                 )
-              } label: {
-                ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position)
+                .id(chapter.id)
               }
-              .buttonStyle(.plain)
-              .disabled(
-                !book.canPlay || !reader.rules.webPlayback
-                  || (onDevice && !reader.downloads.hasChapter(chapter, in: book))
-              )
-              .id(chapter.id)
             }
           }
         }.padding(.horizontal, 15).padding(.bottom, 20)
       }
       .scrollDismissesKeyboard(.interactively)
-      .task(id: query) {
-        guard query != applied, let found = try? await query.results(in: timeline), !Task.isCancelled else { return }
+      .task(id: lookup) {
+        guard lookup != applied, let found = try? await query.results(in: timeline), !Task.isCancelled else { return }
         visible = found
-        applied = query
+        applied = lookup
       }
       .onChange(of: applied) { previous, current in
-        guard let current else { return }
+        guard let current = current?.query, applied?.timeline == timeline else { return }
         let match = selected.flatMap { id in
-          visible.contains { timeline.sections[$0].id == id } ? id : nil
+          visible.contains { timeline.sections.indices.contains($0) && timeline.sections[$0].id == id } ? id : nil
         }
         let target =
-          pending ?? (current.term.isEmpty && (previous == nil || previous?.reversed != reverse) ? match : nil)
+          pending ?? (current.term.isEmpty && (previous == nil || previous?.query.reversed != reverse) ? match : nil)
         pending = nil
         if let target {
           proxy.scrollTo(target, anchor: .center)
-        } else if let index = visible.first {
+        } else if let index = visible.first, timeline.sections.indices.contains(index) {
           proxy.scrollTo(timeline.sections[index].id, anchor: .top)
         }
       }
@@ -180,11 +190,13 @@ struct ChapterSheet: View {
           } label: {
             Image(systemName: "scope")
           }.accessibilityLabel("定位当前章节").disabled(
-            selected == nil || (available != nil && !visible.contains { timeline.sections[$0].id == selected })
+            selected == nil
+              || (available != nil
+                && !visible.contains { timeline.sections.indices.contains($0) && timeline.sections[$0].id == selected })
           )
           Menu {
             Button(reverse ? "按正序排列" : "按倒序排列", systemImage: "arrow.up.arrow.down") { reverse.toggle() }
-            if book.canPlay && reader.rules.webPlayback {
+            if !browsing && book.canPlay && reader.rules.webPlayback {
               Button("批量选集", systemImage: "checklist") { choosing = true }
             }
           } label: {
@@ -196,7 +208,7 @@ struct ChapterSheet: View {
   }
 
   private func locate(_ id: ReaderID, proxy: ScrollViewProxy) {
-    if applied?.term.isEmpty == true {
+    if applied?.query.term.isEmpty == true {
       pending = nil
       text = ""
       withAnimation(motion ? .easeOut(duration: 0.2) : nil) { proxy.scrollTo(id, anchor: .center) }

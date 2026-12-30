@@ -106,6 +106,15 @@ struct SimulatorPreview: View {
           )
         }
         if mode == "discover" { view.tab = .discover }
+        if ["cached-album", "cached-search"].contains(mode) {
+          let book = try await api.book(fixture.book)
+          if let ticket = await api.cache.startAlbum(book.id) { await api.cache.storeAlbum(book, ticket: ticket) }
+          await api.cache.releaseMemory()
+          if let cover = book.cover { _ = try? await view.covers.image(cover, size: 480) }
+          view.online = false
+          await view.api.setConnectivity(false)
+          if mode == "cached-search" { view.player.book = await api.cache.album(book.id)?.book }
+        }
         if mode == "offline-shelf" {
           view.online = false
           view.player.networkAvailable = false
@@ -214,10 +223,16 @@ struct SimulatorPreview: View {
         RepeatPanel(scope: scope, chapter: reader.player.chapter, loop: nil)
       }
     case "search": NavigationStack { SearchScreen() }
-    case "book", "notes", "related", "intro":
-      if let id = reader.library.home?.recentlyAdded.first?.id {
+    case "cached-search":
+      if let book = reader.player.book { ChapterSheet(book: book, position: 0, browsing: true) }
+    case "large-book":
+      if let item = reader.library.home?.recentlyAdded.first {
+        NavigationStack { BookScreen(id: item.id, preview: AlbumPreview(item)) }.dynamicTypeSize(.accessibility1)
+      }
+    case "book", "notes", "related", "intro", "cached-album":
+      if let item = reader.library.home?.recentlyAdded.first {
         let tab: AlbumTab = mode == "notes" ? .bookmarks : mode == "related" ? .related : .chapters
-        NavigationStack { BookScreen(id: id, initialTab: tab) }
+        NavigationStack { BookScreen(id: item.id, preview: AlbumPreview(item), initialTab: tab) }
       }
     case "large": ReaderTabs().dynamicTypeSize(.accessibility2)
     case "large-home": ReaderTabs().dynamicTypeSize(.accessibility1)
