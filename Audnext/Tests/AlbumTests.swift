@@ -411,3 +411,59 @@ private extension AlbumFixture {
   await page.load(edition.item, preview: nil, library: library, online: false)
   #expect(page.snapshot == nil && page.live == nil)
 }
+
+@Test func cachedCardIndexFollowsEditionChangesRevocationMemoryWarningsAndExpiry() async throws {
+  let f = AlbumFixture()
+  defer { f.clean() }
+  let edition = Edition()
+  let book = try f.make(edition)
+  let cache = f.cache
+  try await f.save(book, to: cache)
+  let initial = try #require(await cache.albums().first)
+  #expect(initial.preview == AlbumPreview(book))
+  #expect(!initial.matches("", library: nil, excluding: [], now: initial.savedAt.addingTimeInterval(-1)))
+  let cold = f.cache
+  let loaded = try #require(await cold.albums().first)
+  #expect(loaded.preview == initial.preview)
+  let next = try f.make()
+  var raw = try #require(JSONSerialization.jsonObject(with: Wire.encode(next)) as? [String: Any])
+  raw["item_id"] = book.id.description
+  raw["title"] = "同一本书的新版本"
+  let replacement = try Wire.decode(BookDetail.self, from: JSONSerialization.data(withJSONObject: raw))
+  try await f.save(replacement, to: cold)
+  #expect(await cold.albums().map(\.preview) == [AlbumPreview(replacement)])
+  await cold.releaseMemory()
+  #expect(await cold.albums().map(\.preview) == [AlbumPreview(replacement)])
+  #expect(await cold.album(book.id, matching: initial.preview) == nil)
+  #expect(await cold.album(book.id)?.book.timeline == next.timeline)
+  await cold.discardAlbum(book.id)
+  #expect(await cold.albums().isEmpty)
+  try await f.save(book, to: cold)
+  #expect(await cold.albums(now: Date().addingTimeInterval(AlbumSnapshot.lifetime + 1)).isEmpty)
+  #expect(await f.cache.albums().isEmpty)
+}
+
+@Test func cachedCardsReadOnlyMetadataAndNeverBypassTimelineValidation() async throws {
+  let f = AlbumFixture()
+  defer { f.clean() }
+  let book = try f.make()
+  try await f.save(book, to: f.cache)
+  let file = try #require(try f.files().first)
+  var raw = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+  var metadata = try #require(raw["book"] as? [String: Any])
+  var timeline = try #require(metadata["timeline"] as? [String: Any])
+  timeline["tracks"] = []
+  metadata["timeline"] = timeline
+  raw["book"] = metadata
+  try JSONSerialization.data(withJSONObject: raw).write(to: file)
+  let cold = f.cache
+  #expect(await cold.albums().map(\.preview) == [AlbumPreview(book)])
+  #expect(await cold.album(book.id) == nil)
+  #expect(await cold.albums().isEmpty)
+  timeline["media_version_id"] = ReaderID().description
+  metadata["timeline"] = timeline
+  raw["book"] = metadata
+  try JSONSerialization.data(withJSONObject: raw).write(to: file)
+  #expect(await f.cache.albums().isEmpty)
+  #expect(try f.files().isEmpty)
+}

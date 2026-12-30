@@ -232,7 +232,7 @@ struct LocalBookResults: View {
         cached = entries
         reading = false
         while let expiry = cached.map(\.expiresAt).min(), !Task.isCancelled {
-          try? await Task.sleep(for: .seconds(min(43_200, max(0, expiry.timeIntervalSinceNow))))
+          try? await Task.sleep(for: .seconds(min(AlbumSnapshot.lifetime, max(0, expiry.timeIntervalSinceNow))))
           guard !Task.isCancelled else { return }
           cached.removeAll { $0.expiresAt <= .now }
         }

@@ -39,6 +39,7 @@ actor LibraryCache {
   private var stopped = false
   private var albumReads: [ReaderID: ReaderID] = [:]
   private var memory: [String: AlbumSnapshot] = [:]
+  private var cards: [String: CachedAlbum] = [:]
   private var recent: [String] = []
   private static let albumLimit = 4 * 1024 * 1024
   private static let rowLimit = 16_000
@@ -81,6 +82,7 @@ actor LibraryCache {
   }
 
   private func remove(_ key: String) {
+    cards[key] = nil
     if memory.removeValue(forKey: key) != nil { recent.removeAll { $0 == key } }
     if let record = records.removeValue(forKey: key) { try? manager.removeItem(at: record.url) }
   }
@@ -95,7 +97,7 @@ actor LibraryCache {
       let home = key.hasPrefix("home-")
       let age = Date().timeIntervalSince(record.date)
       if key.hasPrefix("detail-") {
-        guard (0..<(12 * 3600.0)).contains(age), albums > 0,
+        guard (0..<AlbumSnapshot.lifetime).contains(age), albums > 0,
           (1...Self.albumLimit).contains(record.size), record.size <= albumSpace
         else { remove(key); continue }
         albums -= 1
@@ -200,6 +202,7 @@ actor LibraryCache {
   }
 
   private func remember(_ snapshot: AlbumSnapshot, key: String) {
+    cards[key] = CachedAlbum(preview: AlbumPreview(snapshot.book), savedAt: snapshot.savedAt)
     recent.removeAll { $0 == key }
     memory[key] = nil
     guard snapshot.rowCount <= Self.rowLimit else { return }
@@ -249,7 +252,7 @@ actor LibraryCache {
     if let hit = memory[key] {
       saved = hit
     } else {
-      guard let data = read(key, maximum: Self.albumLimit, seconds: 12 * 3600),
+      guard let data = read(key, maximum: Self.albumLimit, seconds: AlbumSnapshot.lifetime),
         let decoded = try? Wire.decode(AlbumSnapshot.self, from: data),
         let clean = AlbumSnapshot(decoded.book, now: decoded.savedAt)
       else { remove(key); return nil }
@@ -257,6 +260,17 @@ actor LibraryCache {
     }
     guard albumKey(saved.book.id) == key, saved.valid(at: now) else { remove(key); return nil }
     return saved
+  }
+
+  private func card(_ key: String, now: Date) -> CachedAlbum? {
+    if cards[key] == nil, let data = read(key, maximum: Self.albumLimit, seconds: AlbumSnapshot.lifetime) {
+      cards[key] = try? CachedAlbum.read(data)
+    }
+    guard let card = cards[key], card.valid(at: now), albumKey(card.id) == key else {
+      remove(key)
+      return nil
+    }
+    return card
   }
 
   /// At most 24 entries, newest first. Let individual cover reads and
@@ -268,8 +282,7 @@ actor LibraryCache {
     var pending: [(String, Date, CachedAlbum)] = []
     for (key, record) in ordered {
       guard !stopped, !Task.isCancelled else { return [] }
-      if records[key]?.date == record.date, let saved = readAlbum(key: key, now: now) {
-        let card = CachedAlbum(preview: AlbumPreview(saved.book), expiresAt: saved.savedAt.addingTimeInterval(43_200))
+      if records[key]?.date == record.date, let card = card(key, now: now) {
         pending.append((key, record.date, card))
       }
       await Task.yield()
@@ -278,6 +291,7 @@ actor LibraryCache {
   }
 
   func releaseMemory() {
+    cards.removeAll()
     memory.removeAll()
     recent.removeAll()
   }

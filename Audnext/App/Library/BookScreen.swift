@@ -121,8 +121,8 @@ struct BookScreen: View {
     }
     .task(id: page.snapshot?.savedAt) {
       guard let saved = page.snapshot?.savedAt else { return }
-      let remaining = max(0, 43_200 + saved.timeIntervalSinceNow)
-      try? await Task.sleep(for: .seconds(min(remaining, 43_200)))
+      let remaining = max(0, AlbumSnapshot.lifetime + saved.timeIntervalSinceNow)
+      try? await Task.sleep(for: .seconds(min(remaining, AlbumSnapshot.lifetime)))
       if !Task.isCancelled { page.expire() }
     }
     .onChange(of: phase) { _, value in if value == .active { page.expire() } }
