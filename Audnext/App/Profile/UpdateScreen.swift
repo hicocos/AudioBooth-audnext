@@ -60,7 +60,7 @@ struct UpdateScreen: View {
           HStack(spacing: 15) {
             Image("CloudMark").resizable().scaledToFit().frame(width: 65)
             VStack(alignment: .leading, spacing: 6) {
-              Text("Audnext \(update.id)").font(.title2.bold())
+              Text("Audnext \(update.displayVersion)").font(.title2.bold())
               Text(ByteCountFormatter.string(fromByteCount: update.size, countStyle: .file) + " · iPhone · 未签名").font(
                 .subheadline
               ).foregroundStyle(Color.muted)

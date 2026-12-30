@@ -208,3 +208,55 @@ private func documentedRelease(package: Data, version: String = "0.0.9") -> Data
   gate.continuation.finish()
   await #expect(throws: CancellationError.self) { try await task.value }
 }
+
+private func rebuilt(_ number: Int, version: String = "0.0.6", extra: String = "") throws -> PublishedUpdate {
+  let data = releaseJSON(version)
+  var fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  fields["body"] = "Audnext \(version) IPA　·　构建号 **\(number)**　·　iPhone\(extra)\n\n## 本次更新\n\n- 修复上一构建号 **500** 的问题。"
+  return try PublishedUpdate(JSONSerialization.data(withJSONObject: fields))
+}
+
+@Test @MainActor func sameVersionReissueRequiresAHigherBuildAndHasIndependentReminder() async throws {
+  let suite = ReaderID().description
+  let store = try #require(UserDefaults(suiteName: suite))
+  defer { store.removePersistentDomain(forName: suite) }
+  let installed = try #require(AppVersion("0.0.6"))
+  let updates = AppUpdates(defaults: store, current: "0.0.6", installedBuild: 6)
+  updates.automatic = true
+  let new = try rebuilt(7)
+  let next = try rebuilt(8)
+  #expect(new.build == 7 && new.filename == "Audnext-0.0.6-unsigned.ipa")
+  #expect(new.id != next.id && new.ipa == next.ipa && new.page == next.page)
+  #expect(!new.isNewer(than: installed, installedBuild: nil))
+  #expect(try !rebuilt(6).isNewer(than: installed, installedBuild: 6))
+  #expect(try !rebuilt(5).isNewer(than: installed, installedBuild: 6))
+  #expect(try !rebuilt(50, version: "0.0.5").isNewer(than: installed, installedBuild: 6))
+  #expect(try rebuilt(1, version: "0.0.7").isNewer(than: installed, installedBuild: 6))
+  #expect(try rebuilt(0).build == nil)
+  #expect(try rebuilt(7, extra: " · 构建号 **8**").build == nil)
+  #expect(try PublishedUpdate(releaseJSON("0.0.6")).build == nil)
+  let now = Date()
+  await updates.check(now: now) { new }
+  #expect(updates.offered?.id == new.id)
+  updates.later(new, now: now)
+  await updates.check(now: now.addingTimeInterval(22_000)) { new }
+  #expect(updates.offered == nil)
+  await updates.check(now: now.addingTimeInterval(44_000)) { next }
+  #expect(updates.offered?.build == 8)
+}
+
+@Test func mirrorAndReleaseAgreeOnTheBuildWithoutChangingTheIPAPath() throws {
+  let data = documentedRelease(package: Data([80, 75, 3, 4]), version: "0.0.6")
+  var feed = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  let legacy = try PublishedUpdate(documentation: data)
+  let official = try rebuilt(6)
+  #expect(legacy.build == nil)
+  feed["build"] = 6
+  let mirror = try PublishedUpdate(documentation: JSONSerialization.data(withJSONObject: feed))
+  #expect(mirror.id == official.id && mirror.ipa == official.ipa && mirror.filename == legacy.filename)
+  for invalid in [-1, 0, 1_000_000_000] {
+    feed["build"] = invalid
+    let damaged = try JSONSerialization.data(withJSONObject: feed)
+    #expect(throws: ReaderError.invalidResponse) { try PublishedUpdate(documentation: damaged) }
+  }
+}
