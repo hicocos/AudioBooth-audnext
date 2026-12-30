@@ -6,7 +6,9 @@ import Testing
 @Test func presenceFollowsPlaybackAndDoesNotQueueOffline() async throws {
   let site = Data(#"{"name":"test","setup_required":false,"maintenance":false,"web_playback":true}"#.utf8)
   #expect(try Wire.decode(SiteRules.self, from: site).presenceState == nil)
-  let modern = Data(#"{"name":"test","setup_required":false,"maintenance":false,"web_playback":true,"presence_state":true}"#.utf8)
+  let modern = Data(
+    #"{"name":"test","setup_required":false,"maintenance":false,"web_playback":true,"presence_state":true}"#.utf8
+  )
   #expect(try Wire.decode(SiteRules.self, from: modern).presenceState == true)
   let stub = Stub { request, _ in
     #expect(request.httpMethod == "PUT")

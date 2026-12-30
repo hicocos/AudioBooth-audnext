@@ -580,8 +580,8 @@ final class ReaderPlayer {
 
   func pause() {
     interruptionResume = false
-    guard wantsPlayback else { return }
     if checkingFavorites { cancelFavoriteCheck() }
+    guard wantsPlayback else { return }
     pausedSince = hasRecorded && !resumeAtChapter && !waitingForConnection && outputId != nil ? .now : nil
     wantsPlayback = false
     output.pause()

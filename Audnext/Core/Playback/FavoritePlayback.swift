@@ -34,12 +34,20 @@ extension ReaderPlayer {
       favoriteSource = resolved.source
       return true
     }
+    // The read can outlive a pause, route disconnect or phone call.
+    // Transfer the user's intent along with the verified replacement.
+    let requested = wantsPlayback
+    let resumeAfterCall = interruptionResume
     play(
       first,
       then: Array(resolved.entries.dropFirst()),
       precededBy: preceding,
       favorites: resolved.source
     )
+    if !requested {
+      pause()
+      interruptionResume = resumeAfterCall
+    }
     return false
   }
 

@@ -333,3 +333,28 @@ func abandonedFavoritePageDoesNotUndoNewPlaybackOrAnEditedQueue(_ action: String
   #expect(await rig.requests.count("/api/v1/playback/sessions") == 1)
   await player.shutDown()
 }
+
+@Test(arguments: ["pause", "unplug", "call"]) @MainActor
+func anObsoleteFirstFavoriteCannotOverridePauseOrInterruptionDuringLookup(_ event: String) async throws {
+  let started = AsyncStream<Void>.makeStream()
+  let gate = AsyncStream<Void>.makeStream()
+  let rig = try PlaybackRig(favorites: { book, _, _ in
+    started.continuation.finish()
+    for await _ in gate.stream { break }
+    return try book.membership([book.second])
+  })
+  defer { gate.continuation.finish(); rig.clean() }
+  let player = rig.player
+  let opening = Task { try await rig.playShelf(startOn: 0, visible: [1, 2], later: false) }
+  for await _ in started.stream { break }
+  rig.output.control?(event == "pause" ? .pause : event == "unplug" ? .unplug : .interrupt)
+  gate.continuation.finish()
+  try await opening.value
+  await rig.finishFavoriteStep()
+  #expect(player.current?.id == rig.episodes[1].id && player.state == .paused)
+  #expect(!player.wantsPlayback && rig.output.playRates.isEmpty)
+  #expect(player.interruptionResume == (event == "call"))
+  rig.output.control?(.interruptionEnded(resume: true))
+  #expect(player.wantsPlayback == (event == "call"))
+  await player.shutDown()
+}
