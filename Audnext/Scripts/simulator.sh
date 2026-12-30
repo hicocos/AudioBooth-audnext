@@ -18,7 +18,7 @@ xcrun simctl list runtimes
 # 3.2, which can parse quotes in the embedded Python as shell syntax.
 python3 - "$work" "$(xcrun --sdk iphonesimulator --show-sdk-version)" <<'PY'
 from pathlib import Path
-import json,sys
+import json,os,sys
 root = Path(sys.argv[1])
 sdk = ".iOS-" + sys.argv[2].replace(".", "-")
 devices = json.loads((root / "devices.json").read_text())["devices"]
@@ -26,6 +26,16 @@ phones = [(runtime,d) for runtime,group in devices.items() if ".iOS-" in runtime
           for d in group if d["name"].startswith("iPhone") and d["isAvailable"]]
 if not phones:
     raise SystemExit("iOS simulator runtime unavailable")
+requested = os.environ.get("AUDNEXT_SIMULATOR")
+if requested:
+    selected = [(r,d) for r,d in phones if d["udid"] == requested]
+    if len(selected) != 1:
+        raise SystemExit("Requested iPhone simulator unavailable")
+    runtime,primary = selected[0]
+    print("Selected runtime", runtime, primary["name"])
+    (root / "primary").write_text(primary["udid"])
+    (root / "small").write_text("")
+    sys.exit(0)
 for name in ("iPhone 17", "iPhone 16", "iPhone 16 Pro", "iPhone 15"):
     preferred = [v for v in phones if v[1]["name"] == name]
     if preferred:

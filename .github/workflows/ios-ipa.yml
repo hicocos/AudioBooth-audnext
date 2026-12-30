@@ -7,7 +7,11 @@ on:
         type: boolean
         default: false
       playback:
-        description: Check simulator playback without saving screenshots
+        description: Check audio and gestures without saving screenshots
+        type: boolean
+        default: false
+      ios17:
+        description: Also check iOS 17.5 on an iPhone SE (downloads the runtime via Xcode)
         type: boolean
         default: false
       runner:
@@ -28,7 +32,7 @@ jobs:
     runs-on: ${{ inputs.runner || 'macos-26' }}
     # Launching both simulator runtimes on Intel can take longer than
     # building the device IPA and running the core tests combined.
-    timeout-minutes: ${{ inputs.screenshots && 80 || inputs.playback && 55 || 35 }}
+    timeout-minutes: ${{ inputs.ios17 && 110 || inputs.screenshots && 80 || inputs.playback && 55 || 35 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -74,3 +78,18 @@ jobs:
           path: Audnext/build/screens/*.png
           if-no-files-found: warn
           retention-days: 3
+      - name: Check iOS 17.5 playback and gestures
+        if: inputs.ios17
+        env:
+          AUDNEXT_CAPTURE: 'false'
+        run: |
+          set -euo pipefail
+          runtime=com.apple.CoreSimulator.SimRuntime.iOS-17-5
+          if ! xcrun simctl list runtimes -j | jq -e --arg runtime "$runtime" \
+            '.runtimes | any(.identifier == $runtime and .isAvailable)' >/dev/null; then
+            xcodebuild -downloadPlatform iOS -buildVersion 17.5
+          fi
+          type=$(xcrun simctl list devicetypes -j | jq -er '.devicetypes[] | select(.name == "iPhone SE (3rd generation)") | .identifier')
+          device=$(xcrun simctl create "iPhone SE (Audnext)" "$type" "$runtime")
+          trap 'xcrun simctl delete "$device"' EXIT
+          AUDNEXT_SIMULATOR="$device" Audnext/Scripts/simulator.sh
