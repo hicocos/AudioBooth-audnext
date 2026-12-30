@@ -1,10 +1,10 @@
 # Audnext
 
-Audnext 是面向 iOS 17 及以上系统的原生有声书客户端。使用自己的 Audnext 站点账号，在 iPhone、网页、Android 和桌面端之间接着听。
+Audnext 是面向 iOS 17 及以上系统的原生有声书客户端。使用自己的 Audnext 站点账号，在 iPhone、网页、Android、鸿蒙和桌面端之间接着听。
 
 **[下载 Audnext 0.0.5 IPA](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.5/Audnext-0.0.5-unsigned.ipa)** · [发行说明与校验文件](https://github.com/hicocos/AudioBooth-audnext/releases/tag/v0.0.5) · [安装与构建](Audnext/README.md) · [更新日志](Audnext/CHANGELOG.md) · [许可证](LICENSE)
 
-[安装与升级图解](https://docs.audnext.com/docs/reader/ios/) · [iPhone 播放与离线收听](https://docs.audnext.com/docs/reader/ios-player/) · [下载 15 页 PDF](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.4/Audnext-iOS-0.0.4-guide.pdf)
+[安装与升级图解](https://docs.audnext.com/docs/reader/ios/) · [iPhone 播放与离线收听](https://docs.audnext.com/docs/reader/ios-player/) · [下载 15 页 PDF](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.5/Audnext-iOS-0.0.5-guide.pdf)
 
 ## 安装
 
@@ -12,7 +12,7 @@ Audnext 是面向 iOS 17 及以上系统的原生有声书客户端。使用自�
 
 首次打开时输入或扫描 HTTPS 站点地址。家庭 NAS 使用明文 HTTP 时，只能手动输入私有 IP 和端口，并在可信的局域网中确认风险。站点需允许同源播放，下载还需要相应的站点与书库权限。
 
-[![Audnext 0.0.4 在 iPhone 模拟器中的界面，使用示例书库](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.4/Audnext-iOS-0.0.4-preview.jpg)](https://github.com/hicocos/AudioBooth-audnext/releases/tag/v0.0.4)
+[![Audnext 0.0.5 在 iPhone 模拟器中的界面，使用示例书库](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.5/Audnext-iOS-0.0.5-preview.jpg)](https://github.com/hicocos/AudioBooth-audnext/releases/tag/v0.0.5)
 
 ## 功能
 

@@ -8,7 +8,7 @@
 2. 发行版不含 Apple 签名和描述文件。可以在自己的 Mac 或 Windows 电脑上用 [Sideloadly](https://sideloadly.io/) 选择 iPhone 和 IPA，使用自己的 Apple ID 进行签名安装。也可在已配置 [AltStore Classic](https://faq.altstore.io/) 的设备上导入 IPA。
 3. 按系统提示信任自己的开发者证书，必要时在“设置 → 隐私与安全性”开启开发者模式并重启设备。免费个人签名通常需要每 7 天续签。账号和签名材料请仅在你信任的设备上使用。
 
-从 0.0.3 或更早版本升级时，使用与已安装版本相同的开发团队和应用标识（Bundle ID），避免 iOS 将新版本视作另一款应用。建议先同步进度，再覆盖安装。请勿为升级提前卸载旧版，卸载会删除本机下载等数据。
+从旧版升级时，使用与已安装版本相同的开发团队和应用标识（Bundle ID），避免 iOS 将新版本视作另一款应用。建议先同步进度，再覆盖安装。请勿为升级提前卸载旧版，卸载会删除本机下载等数据。
 
 可将 IPA 和同名的 [.sha256 校验文件](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.5/Audnext-0.0.5-unsigned.ipa.sha256) 放在同一目录，在 Mac 上校验下载是否完整。
 
@@ -16,7 +16,7 @@
 shasum -a 256 -c Audnext-0.0.5-unsigned.ipa.sha256
 ```
 
-[iPhone 安装与升级](https://docs.audnext.com/docs/reader/ios/) · [播放和离线收听图解](https://docs.audnext.com/docs/reader/ios-player/) · [下载离线 PDF 指南](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.4/Audnext-iOS-0.0.4-guide.pdf)
+[iPhone 安装与升级](https://docs.audnext.com/docs/reader/ios/) · [播放和离线收听图解](https://docs.audnext.com/docs/reader/ios-player/) · [下载离线 PDF 指南](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.5/Audnext-iOS-0.0.5-guide.pdf)
 
 ## 在 Mac 上运行
 
@@ -79,6 +79,7 @@ xcodebuild -workspace Audnext.xcworkspace -scheme Audnext \
 - 在字幕跟读中选择不超过 4 MB 的 SRT、VTT 或 LRC 文件，按整书或单条音轨保存。字幕支持校时、字号、搜索、点句播放和跟读时保持亮屏。长按句子可用校时后的位置和原文添加书签，时长至少 2 秒还可复听。清除本机副本不会修改原文件。
 - 播放设置可分别开启「长按封面直接保存书签」和「允许系统播放器添加书签」，默认关闭。快速书签先保存在本机，联网后补传。到「我的 → 我的书签」可导出当前筛选结果为文本，按需包含待同步草稿。明文笔记请保存在可信位置。
 - 在站点支持单集收藏时，Audnext 会将收藏状态提供给系统。锁屏、灵动岛和外设能显示哪些控件由 iOS 决定。开启锁屏隐私会隐藏书名、封面、收藏和书签操作。混音模式下其他播放器可能接管系统媒体控制。
+- 在支持[在线统计](https://docs.audnext.com/docs/admin/operations/#在线统计)的站点上，前台浏览会计入在线人数，锁屏后继续播放仍计入收听人数。状态请求只包含平台和当前状态，断网期间的状态不会补传。
 - 在「我的 → 关于 Audnext」查看[更新日志](CHANGELOG.md)或手动检查更新。开启自动检查后，每 6 小时最多请求一次本项目的 GitHub Release 信息。选择「稍后」会延迟同一版本的提醒 24 小时。
 - 从 0.0.4 起，也可点「从文档站检查更新」。发现新版本后，用「校验并保存 IPA」从文档站获取对应文件。文件大小与所选来源给出的 SHA-256 都匹配后才能保存到“文件”。文档站仅在手动选择时访问，自动检查仍只查询 GitHub。安装包没有摘要或超过 32 MiB 时请用浏览器下载。安装仍需自行签名。
 

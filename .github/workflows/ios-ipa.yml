@@ -28,7 +28,7 @@ jobs:
     runs-on: ${{ inputs.runner || 'macos-26' }}
     # Launching both simulator runtimes on Intel can take longer than
     # building the device IPA and running the core tests combined.
-    timeout-minutes: ${{ inputs.screenshots && 55 || 35 }}
+    timeout-minutes: ${{ inputs.screenshots && 80 || inputs.playback && 55 || 35 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:

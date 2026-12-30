@@ -90,22 +90,32 @@ check_audio() {
 check_audio "$device"
 
 capture_layouts() {
-  local target="$1" prefix="$2" screen name data marker i
+  local target="$1" prefix="$2" screen name data marker attempt deadline
   shift 2
   data="$(xcrun simctl get_app_container "$target" com.audnext.preview data)"
   marker="$data/tmp/audnext-preview-ready.txt"
   local files=()
   for screen in "$@"; do
     name="$prefix$screen"
-    rm -f "$marker"
-    SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$target" com.audnext.preview \
-      -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
-    for ((i=0; i<160; i++)); do
+    # A cold simulator can stall during launch. Retry only the missing
+    # preview, keeping the exact marker and distinct-image checks below.
+    for attempt in 1 2; do
+      rm -f "$marker"
+      SIMCTL_CHILD_AUDNEXT_SCREEN="$screen" xcrun simctl launch --terminate-running-process "$target" com.audnext.preview \
+        -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+      deadline=$((SECONDS + 75))
+      while [[ ! -s "$marker" && $SECONDS -lt $deadline ]]; do
+        sleep 0.3
+      done
       [[ -s "$marker" ]] && break
-      sleep 0.2
+      if [[ "$attempt" == 1 ]]; then
+        echo "Preview $name did not signal readiness. Relaunching once."
+        xcrun simctl terminate "$target" com.audnext.preview || true
+      fi
     done
     [[ -s "$marker" && "$(cat "$marker")" == "$screen" ]] || {
       echo "No rendered preview for $name"
+      xcrun simctl io "$target" screenshot "$out/failed-$name.png" || true
       exit 1
     }
     xcrun simctl io "$target" screenshot "$out/$name.png"
