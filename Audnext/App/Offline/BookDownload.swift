@@ -65,8 +65,8 @@ struct BookDownload: View {
       Task {
         defer { starting = false }
         do {
-          try await reader.downloads.enqueue(book)
-          reader.message = "已加入下载队列。"
+          let result = try await reader.downloads.enqueue(book)
+          reader.message = result.message()
         } catch { reader.message = ReaderError.message(error) }
       }
     } label: {

@@ -2,9 +2,16 @@
 
 Audnext 是面向 iOS 17 及以上系统的原生有声书客户端。使用自己的 Audnext 站点账号，在 iPhone、网页、Android、鸿蒙和桌面端之间接着听。
 
-**[下载 Audnext 0.0.6 未签名 IPA](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.6/Audnext-0.0.6-unsigned.ipa)** · [发行说明与校验文件](https://github.com/hicocos/AudioBooth-audnext/releases/tag/v0.0.6) · [安装与构建](Audnext/README.md) · [更新日志](Audnext/CHANGELOG.md) · [许可证](LICENSE)
+**[下载 Audnext 0.0.7 未签名 IPA](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.7/Audnext-0.0.7-unsigned.ipa)** · [发行说明与校验文件](https://github.com/hicocos/AudioBooth-audnext/releases/tag/v0.0.7) · [安装与构建](Audnext/README.md) · [更新日志](Audnext/CHANGELOG.md) · [许可证](LICENSE)
 
-[安装与升级图解](https://docs.audnext.com/docs/reader/ios/) · [iPhone 播放与离线收听](https://docs.audnext.com/docs/reader/ios-player/) · [下载 19 页 PDF](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.6/Audnext-iOS-0.0.6-guide.pdf)
+[安装与升级图解](https://docs.audnext.com/docs/reader/ios/) · [iPhone 播放与离线收听](https://docs.audnext.com/docs/reader/ios-player/) · [下载 19 页 PDF](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.7/Audnext-iOS-0.0.7-guide.pdf)
+
+## 0.0.7 修复了什么
+
+- 新书开始播放后才更新连播记录。取消准备、播放失败或连续切书，保留上次收听的选集和位置。
+- 打开专辑或申请播放时断网，可按设置接上同版、许可有效的本机音频。重试前不会从未确认的开头误快进。
+- 撤销连播编辑时恢复被缩短的按集定时，边下边听也能继续接入新下载的集数。
+- 正在读取下载清单时也能全部暂停。立即点继续，正在收尾的任务仍会回到队列。
 
 ## 安装
 
@@ -12,7 +19,7 @@ Audnext 是面向 iOS 17 及以上系统的原生有声书客户端。使用自�
 
 首次打开时输入或扫描 HTTPS 站点地址。家庭 NAS 使用明文 HTTP 时，只能手动输入私有 IP 和端口，并在可信的局域网中确认风险。站点需允许同源播放，下载还需要相应的站点与书库权限。
 
-[![Audnext 0.0.6 在 iPhone 模拟器中的界面，使用示例书库](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.6/Audnext-iOS-0.0.6-preview.jpg)](https://github.com/hicocos/AudioBooth-audnext/releases/tag/v0.0.6)
+[![Audnext 0.0.7 在 iPhone 模拟器中的界面，使用示例书库](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.7/Audnext-iOS-0.0.7-preview.jpg)](https://github.com/hicocos/AudioBooth-audnext/releases/tag/v0.0.7)
 
 ## 功能
 

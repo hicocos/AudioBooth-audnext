@@ -166,9 +166,6 @@ extension ReaderPlayer {
       publish()
       return
     }
-    // The final page supplies the actual limit, including for manual
-    // next and exact jumps that did not consume a full episode.
-    defer { clampQueueTimer() }
     switch step {
     case .next(let ended, let skippingInvalid):
       if ended, case .episodes(let remaining) = sleep {

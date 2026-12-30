@@ -4,19 +4,19 @@
 
 ## 安装发行版 IPA
 
-1. 从 [0.0.6 发布页](https://github.com/hicocos/AudioBooth-audnext/releases/tag/v0.0.6) 下载 [Audnext-0.0.6-unsigned.ipa](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.6/Audnext-0.0.6-unsigned.ipa)。此包为 iPhone 真机编译，最低系统版本为 iOS 17。
+1. 从 [0.0.7 发布页](https://github.com/hicocos/AudioBooth-audnext/releases/tag/v0.0.7) 下载 [Audnext-0.0.7-unsigned.ipa](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.7/Audnext-0.0.7-unsigned.ipa)。此包为 iPhone 真机编译，最低系统版本为 iOS 17。
 2. 发行版不含 Apple 签名和描述文件。可以在自己的 Mac 或 Windows 电脑上用 [Sideloadly](https://sideloadly.io/) 选择 iPhone 和 IPA，使用自己的 Apple ID 进行签名安装。也可在已配置 [AltStore Classic](https://faq.altstore.io/) 的设备上导入 IPA。
 3. 按系统提示信任自己的开发者证书，必要时在“设置 → 隐私与安全性”开启开发者模式并重启设备。免费个人签名通常需要每 7 天续签。账号和签名材料请仅在你信任的设备上使用。
 
 从旧版升级时，使用与已安装版本相同的开发团队和应用标识（Bundle ID），避免 iOS 将新版本视作另一款应用。建议先同步进度，再覆盖安装。请勿为升级提前卸载旧版，卸载会删除本机下载等数据。
 
-可将 IPA 和同名的 [.sha256 校验文件](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.6/Audnext-0.0.6-unsigned.ipa.sha256) 放在同一目录，在 Mac 上校验下载是否完整。
+可将 IPA 和同名的 [.sha256 校验文件](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.7/Audnext-0.0.7-unsigned.ipa.sha256) 放在同一目录，在 Mac 上校验下载是否完整。
 
 ```bash
-shasum -a 256 -c Audnext-0.0.6-unsigned.ipa.sha256
+shasum -a 256 -c Audnext-0.0.7-unsigned.ipa.sha256
 ```
 
-[iPhone 安装与升级](https://docs.audnext.com/docs/reader/ios/) · [播放和离线收听图解](https://docs.audnext.com/docs/reader/ios-player/) · [下载 19 页离线 PDF 指南](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.6/Audnext-iOS-0.0.6-guide.pdf)
+[iPhone 安装与升级](https://docs.audnext.com/docs/reader/ios/) · [播放和离线收听图解](https://docs.audnext.com/docs/reader/ios-player/) · [下载 19 页离线 PDF 指南](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.7/Audnext-iOS-0.0.7-guide.pdf)
 
 ## 在 Mac 上运行
 
@@ -57,6 +57,8 @@ xcodebuild -workspace Audnext.xcworkspace -scheme Audnext \
 | 收听历史 | 默认显示「未听完」，左右滑动切换到「已听完」。从首页或书架可直达已听完列表。离线时显示本机记录。点「足迹日历」或「我的」里的今日收听卡片，查看近 30 天足迹、对比近两周、设置每日目标和睡前回听 |
 | 本机下载 | 按标题或集数选集下载、追加或补齐整本。可优先下载、暂停和继续、批量复核许可、检查本机音频和整理空间 |
 | 我的 | 查看书签、进度冲突、设备与反馈，管理账号安全、积分、外观和播放设置。连接检查可分别核对站点、登录和当前书目权限，不占播放名额 |
+
+从 0.0.7 起，切书后等新书开始播放才替换本机连播记录。准备时取消或播放失败，可从播放器继续上次的选集。撤销连播编辑会恢复同时缩短的按集定时，另行设置的定时优先。
 
 使用中途断网时，书架切换到本机书目、离线书单和本机记录。离线启动后可从底栏「下载」管理本机副本。遇到尚未下载的连播条目，可以返回上一项。手动暂停后，联网不会自动播放。
 
@@ -117,6 +119,8 @@ xcodebuild -workspace Audnext.xcworkspace -scheme Audnext \
 - 书单选集、单集收藏、最近入库排序和管理员消息分别需要站点启用对应接口。片头片尾在断网时保留待同步修改，遇到版本冲突采用站点新值。
 - 收听、暂停、跳转和停止事件先保存在本机，按分支顺序提交。收到匹配的持久回执后才清理。发生跨设备冲突时，到 **我的 → 进度同步** 选择本次位置、站点位置或指定章节。两边的实际听时都会保留。
 - 下载采用 512 KiB 分段、强 ETag 和完整文件 SHA-256 校验。下载在前台进行，切到后台保存断点，回来后继续。系统回收应用后可恢复未手动暂停的队列。在 **我的 → 播放与外观 → 网络** 可限制为 Wi-Fi 下载、优先播放本机副本或调整断网切换策略。
+- 读取专辑或申请播放时断网，开启断网切换后可以接上同版本、许可有效的本机音频。此时保留书签或使用本机进度。手动指定在线来源、站点拒绝访问或音频换版时不会自动切换。
+- 获取下载清单时也可以在「本机下载」菜单点「全部暂停」，仍会保留所选集数。需要恢复时选择「继续下载与修复」。
 - 离线冷启动要求已保持登录、登录记录仍在有效期内、存在已下载书目且许可有效。音频受 iOS 文件保护，离线授权和进度回传有各自的截止时间。联网时复核权限，过期副本可更新许可或由读者确认清理。到期前 3 天会在下载页显示提示，批量清理跳过正在播放、排队下载、传输或状态已变化的条目。没有可用同步会话时，播放器会提示只保存本机位置，已保存的待同步事件仍会保留。若本机独有的位置与站点进度不同，下次联网打开副本时可以选择从哪一处继续。
 - 系统播放控制采用整书或所选单集时间轴。暂停后通常保留在线名额 2 分钟，应用被系统挂起时以站点会话状态为准，需要马上让出名额时请选择播放器菜单里的 **停止并释放名额**。切书、明确停止和退出都会尝试关闭旧会话，网络中断时保留释放指令。
 
@@ -129,6 +133,8 @@ swift test --package-path Audnext
 ```
 
 Apple 平台使用 CryptoKit。Linux 使用系统 OpenSSL，Debian 环境需要 `libssl-dev`。Linux 测试和类型检查不覆盖 Apple SDK、签名、实际音频输出或系统行为。
+
+0.0.7 新增播放和下载回归用例，覆盖首次播放前的取消与失败、断网切换、定时和连播撤销、获取下载清单时暂停与立即恢复。测试分别检查播放器状态、提交的进度事件和重新打开后的磁盘记录。
 
 0.0.6 在两套隔离的 Audnext 测试站分别核对原有排序接口和支持跨组移动的接口。使用 6 本合成静音样书，共 197 条音轨，验证长书单排序冲突、收藏跨页连播、单名额下切集和按集定时。另核对了撤销阅读权限后的缓存清理、离线下载、书签和按集修复。测试站的播放事件由测试输出模拟，iOS 模拟器另用本机音频检查 AVQueuePlayer。
 

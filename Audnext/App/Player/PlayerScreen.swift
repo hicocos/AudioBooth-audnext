@@ -223,8 +223,8 @@ struct PlayerScreen: View {
             Button("下载整本", systemImage: "arrow.down.circle") {
               Task {
                 do {
-                  try await reader.downloads.enqueue(book)
-                  reader.message = "已加入下载队列。"
+                  let result = try await reader.downloads.enqueue(book)
+                  reader.message = result.message()
                 } catch { reader.message = ReaderError.message(error) }
               }
             }.disabled(reader.downloads.busy.contains(version))

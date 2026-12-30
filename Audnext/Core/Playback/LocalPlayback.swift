@@ -147,9 +147,34 @@ extension ReaderPlayer {
 }
 
 extension ReaderPlayer {
+  /// Before a session is granted there is no live cursor to carry over.
+  /// Use the same exact-position and local resume checks as an explicit
+  /// download. A cover from a newer edition must not select an old copy.
+  func downloadForOpening(_ entry: PlayRequest) -> OfflineBook? {
+    guard !networkAvailable, switchOnDisconnect, entry.download == nil, entry.stream == nil,
+      !hasSession, favoriteSource?.initial == nil, let downloads, !downloads.connected,
+      let copy = downloads.localMatch(entry), !downloads.busy.contains(copy.id),
+      preparation?.preview.matches(copy.book) != false,
+      book == nil || (book?.id == copy.book.id && book?.canPlay == true && book?.permissions.download == true),
+      timeline == nil || timeline == copy.manifest.timeline
+    else { return nil }
+    return copy
+  }
+
   /// Called only for an actual loss of connectivity, never for rejected
   /// credentials, certificate errors, a quota response or revoked rights.
   func switchToLocalCopy() -> Bool {
+    if awaitingFirstPlayback, let current, let copy = downloadForOpening(current) {
+      waitingForConnection = false
+      state = .loading
+      opening = true
+      replace { player in
+        let operation = player.generation
+        defer { if player.generation == operation { player.opening = false } }
+        try await player.openDownloaded(copy.id, entry: current)
+      }
+      return true
+    }
     guard switchOnDisconnect, !networkAvailable, let downloads, let current,
       let activeLease, let timeline, positionMs < range.upperBound,
       downloads.books[timeline.mediaVersionId]?.covers(current) == true,
@@ -163,6 +188,7 @@ extension ReaderPlayer {
     self.current = current.onDevice(copy.version)
     self.activeLease = nil
     offline = copy
+    waitingForConnection = false
     renewal?.cancel()
     playback = nil
     mode = nil

@@ -63,6 +63,11 @@ extension ReaderPlayer {
       guard state != .playing || playEventNeeded else { return }
       if preparation != nil, sleep != nil, sleepOrigin == nil { captureStart() }
       preparation = nil
+      awaitingFirstPlayback = false
+      if initialSeekPending {
+        initialSeekPending = false
+        record(.seek)
+      }
       state = .playing
       if playEventNeeded {
         record(.play)
@@ -146,6 +151,12 @@ extension ReaderPlayer {
     localTime: Date = Date()
   ) {
     guard let timeline, let book else { return }
+    // Intro skipping, resume rewind or a drag may position a buffering
+    // item several times. Only the final audible point belongs in history.
+    if awaitingFirstPlayback, action == .seek {
+      initialSeekPending = true
+      return
+    }
     hasRecorded = true
     if current?.selection != nil || action == .play || resumeAtChapter { saveQueue() }
     let instant = ms ?? positionMs

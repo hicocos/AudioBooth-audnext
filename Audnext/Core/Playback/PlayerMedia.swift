@@ -228,7 +228,7 @@ extension ReaderPlayer {
       playEventNeeded = true
       replace { player in try await player.select(at: target) }
     } else {
-      play(entry, then: queue, precededBy: preceding, favorites: favoriteSource)
+      reopen(entry)
     }
   }
 

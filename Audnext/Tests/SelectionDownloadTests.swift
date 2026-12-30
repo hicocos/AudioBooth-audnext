@@ -306,7 +306,7 @@ import Testing
   #expect(manager.busy.contains(copy.id))
   manager.observePermissions(try Wire.decode(from: edition.detail))
   gate.continuation.finish()
-  await #expect(throws: ReaderError.downloadDenied) { try await task.value }
+  await #expect(throws: ReaderError.downloadDenied) { _ = try await task.value }
   #expect(manager.books.isEmpty && manager.waiting.isEmpty && manager.active == nil)
   #expect(await stub.all().count == 1)
   await manager.shutdown()
@@ -604,6 +604,12 @@ private func fiveFileDownload() throws -> OfflineBook {
     #expect(updated.point.bookMs == 7_111 && updated.expires == back.expires)
     player.undoSeek(updated)
     #expect(player.positionMs == 7_111)
+    let anchor = try #require(player.queueAnchor)
+    let edit = try #require(player.clearUpcoming(at: anchor))
+    #expect(player.growingSelection == nil)
+    player.undoQueueEdit(edit)
+    #expect(player.savedQueue?.growingDownload == copy.id)
+    #expect(player.queue.first?.selection?.track.id == edition.second && player.sleep == timer)
     player.next()
     await player.operation?.value
     #expect(player.state == .playing && player.current?.selection?.track.id == edition.second)
@@ -908,4 +914,109 @@ private func fiveFileDownload() throws -> OfflineBook {
   #expect(player.state == .playing && player.preceding.first?.download == copy.id)
   await player.shutDown()
   await downloads.shutdown()
+}
+
+@Test(arguments: ["pause", "pauseAll", "continue"])
+@MainActor func pauseWhileReadingTheInitialManifestSurvivesRestart(_ action: String) async throws {
+  let copy = try authorizedBook(Edition())
+  let gate = AsyncStream<Void>.makeStream()
+  let requested = AsyncStream<Void>.makeStream()
+  defer { gate.continuation.finish() }
+  let stub = Stub { _, _ in
+    requested.continuation.finish()
+    for await _ in gate.stream { break }
+    return Response(200, data: try Wire.encode(copy.manifest))
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  let manager = try Downloads(
+    api: api,
+    files: files,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files)
+  )
+  manager.networkPolicy(wifiOnly: true, available: false)
+  let request = Task { try await manager.enqueue(copy.book, tracks: [copy.manifest.timeline.tracks[1].id]) }
+  for await _ in requested.stream { break }
+  #expect(manager.canPauseAll)
+  if action == "pause" { manager.pause(copy.id) } else { manager.pauseAll() }
+  #expect(!manager.canPauseAll)
+  if action == "continue" { manager.resumeAll() }
+  gate.continuation.finish()
+  let outcome = try await request.value
+  #expect(outcome == (action == "continue" ? .queued : .paused))
+  let expected = action == "continue" ? [copy.id] : []
+  #expect(manager.waiting == expected)
+  #expect(manager.books[copy.id]?.selection?.requested == [2])
+  #expect(try DownloadInventory(files: files, identity: api.identity).waitingForStartup == expected)
+  #expect(await stub.all().count == 1 && manager.active == nil)
+  await manager.shutdown()
+}
+
+@Test(arguments: [true, false])
+@MainActor func resumeDuringCancellationDoesNotDropTheActiveDownload(_ all: Bool) async throws {
+  let copy = try authorizedBook(Edition())
+  let started = AsyncStream<Void>.makeStream()
+  let gate = AsyncStream<Void>.makeStream()
+  defer { gate.continuation.finish() }
+  let stub = Stub { request, _ in
+    if request.url?.path.hasSuffix("/download") == true { return Response(200, data: try Wire.encode(copy.manifest)) }
+    started.continuation.finish()
+    for await _ in gate.stream { break }
+    return Response(200, data: try Wire.encode(copy.book))
+  }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  let manager = try Downloads(
+    api: api,
+    files: files,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files)
+  )
+  try await manager.enqueue(copy.book)
+  for await _ in started.stream { break }
+  try #require(manager.active == copy.id)
+  if all { manager.pauseAll() } else { manager.pause(copy.id) }
+  manager.networkPolicy(wifiOnly: true, available: false)
+  if all { manager.resumeAll() } else { manager.resume(copy.id) }
+  gate.continuation.finish()
+  for _ in 0..<200 where manager.active != nil { try await Task.sleep(for: .milliseconds(5)) }
+  #expect(manager.waiting == [copy.id] && manager.active == nil)
+  #expect(try DownloadInventory(files: files, identity: api.identity).waitingForStartup == [copy.id])
+  await manager.shutdown()
+}
+
+@Test(arguments: [OfflineBook.Status.revoked, .changed, .ready])
+@MainActor func aWholeDownloadNeverReportsAQueueThatDidNotStart(_ status: OfflineBook.Status) async throws {
+  var copy = try authorizedBook(Edition())
+  copy.status = status
+  let stub = Stub { _, _ in throw ReaderError.invalidResponse }
+  let api = try Fixture.client(stub)
+  let files = try deviceFiles(api)
+  defer {
+    try? FileManager.default.removeItem(at: files.folder.deletingLastPathComponent().deletingLastPathComponent())
+  }
+  try files.save(copy, as: copy.file)
+  let manager = try Downloads(
+    api: api,
+    files: files,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files)
+  )
+  if status == .ready {
+    #expect(try await manager.enqueue(copy.book) == .available)
+  } else {
+    await #expect(throws: status == .revoked ? ReaderError.downloadDenied : ReaderError.mediaChanged) {
+      _ = try await manager.enqueue(copy.book)
+    }
+  }
+  #expect(manager.waiting.isEmpty && manager.active == nil)
+  #expect(await stub.all().isEmpty)
+  await manager.shutdown()
 }

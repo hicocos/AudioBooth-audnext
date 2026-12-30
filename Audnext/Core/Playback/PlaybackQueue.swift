@@ -150,6 +150,9 @@ struct QueueEdit: Sendable {
   let anchor: QueueAnchor
   fileprivate let previous: [PlayRequest]
   fileprivate let favorites: FavoriteSource?
+  fileprivate let growing: Bool
+  fileprivate let shortenedTimer: SleepPlan?
+  fileprivate let sleepRevision: ReaderID
 }
 
 enum QueuePlacement: Sendable {
@@ -194,23 +197,42 @@ extension ReaderPlayer {
 
   func undoQueueEdit(_ edit: QueueEdit) {
     guard edit.anchor == queueAnchor else { return }
-    _ = applyUpcoming(edit.previous, restoring: edit.favorites)
+    // Even a new timer with the same displayed count is a separate choice.
+    let restore = sleepRevision == edit.sleepRevision ? edit.shortenedTimer : nil
+    guard applyUpcoming(edit.previous, restoring: edit.favorites, growing: edit.growing) != nil else { return }
+    if edit.growing, let version = current?.download {
+      // A file may have finished after the temporary edit froze this list.
+      refreshDownloadedQueue(version)
+    }
+    if let restore {
+      sleep = restore
+      clampQueueTimer()
+    }
   }
 
-  private func applyUpcoming(_ replacement: [PlayRequest], restoring: FavoriteSource? = nil) -> QueueEdit? {
+  private func applyUpcoming(
+    _ replacement: [PlayRequest],
+    restoring: FavoriteSource? = nil,
+    growing: Bool = false
+  ) -> QueueEdit? {
     guard let current, replacement != queue || restoring != nil || (replacement.isEmpty && moreFavorites) else {
       return nil
     }
     let favorites = favoriteSource
+    let wasGrowing = growingSelection == sequenceID
+    let timer = sleep
     if checkingFavorites, favoriteRetry?.ended == true { pause() }
     let old = queue
-    replaceFollowing(replacement, after: current, precededBy: preceding, favorites: restoring)
+    replaceFollowing(replacement, after: current, precededBy: preceding, growing: growing, favorites: restoring)
     clampQueueTimer()
     publish()
     return QueueEdit(
       anchor: QueueAnchor(sequence: sequenceID, current: current.id),
       previous: old,
-      favorites: favorites
+      favorites: favorites,
+      growing: wasGrowing,
+      shortenedTimer: timer != sleep ? timer : nil,
+      sleepRevision: sleepRevision
     )
   }
 
@@ -305,7 +327,7 @@ extension ReaderPlayer {
   }
 
   func saveQueue() {
-    guard queueFiles != nil, let current else { return }
+    guard !awaitingFirstPlayback, queueFiles != nil, let current else { return }
     if resumeAtChapter, timeline != nil, positionMs >= range.upperBound,
       let next = queue.first
     {
@@ -349,31 +371,30 @@ extension ReaderPlayer {
   }
 
   func removeDownloadedEntries(_ version: ReaderID) {
+    // The saved list and the one being prepared can refer to different
+    // downloads. Deleting one must not resurrect it on a later cancel.
+    if current == nil || awaitingFirstPlayback, let saved = savedQueue {
+      if saved.current.download == version {
+        forgetQueue()
+      } else {
+        let earlier = (saved.preceding ?? []).filter { $0.download != version }
+        let following = saved.following.filter { $0.download != version }
+        if earlier.count != (saved.preceding?.count ?? 0) || following.count != saved.following.count {
+          persist(
+            SavedPlaybackQueue(saved.current, following: following, cursor: saved.current.position, preceding: earlier)
+          )
+        }
+      }
+    }
     if let current {
-      if current.download == version { stop(); return }
+      if current.download == version { endPlayback(keepList: awaitingFirstPlayback); return }
       let earlier = preceding.filter { $0.download != version }
       let following = queue.filter { $0.download != version }
       guard earlier.count != preceding.count || following.count != queue.count else { return }
       replaceFollowing(following, after: current, precededBy: earlier)
       clampQueueTimer()
       publish()
-    } else if let saved = savedQueue {
-      if saved.current.download == version { forgetQueue(); return }
-      persist(
-        SavedPlaybackQueue(
-          saved.current,
-          following: saved.following.filter { $0.download != version },
-          cursor: saved.current.position,
-          preceding: (saved.preceding ?? []).filter { $0.download != version }
-        )
-      )
     }
-  }
-
-  func restoreBeforeOpening(_ previous: SavedPlaybackQueue?) {
-    sequenceID = ReaderID()
-    growingSelection = nil
-    if let previous { persist(previous) } else { forgetQueue() }
   }
 
   func forgetQueue() {

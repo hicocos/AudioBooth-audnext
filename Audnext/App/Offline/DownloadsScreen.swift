@@ -126,7 +126,7 @@ struct DownloadsScreen: View {
           }.disabled(!reader.online || !downloads.allowed)
           Button("全部暂停", systemImage: "pause") {
             downloads.pauseAll()
-          }.disabled(downloads.active == nil && downloads.waiting.isEmpty)
+          }.disabled(!downloads.canPauseAll)
           Divider()
           sorting
           Button("复核离线许可", systemImage: "checkmark.shield") { batch = .check }
@@ -173,7 +173,9 @@ struct DownloadsScreen: View {
   }
 
   private func remove(_ id: ReaderID) async {
-    if reader.player.current?.download == id { reader.player.stop() }
+    if reader.player.current?.download == id {
+      reader.player.endPlayback(keepList: reader.player.awaitingFirstPlayback)
+    }
     do {
       try await downloads.remove(id)
       guard downloads.books[id] == nil else { return }

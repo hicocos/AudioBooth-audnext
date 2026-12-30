@@ -5,10 +5,8 @@ import Foundation
 struct PlaybackPreparation: Identifiable, Sendable {
   let id = ReaderID()
   let preview: AlbumPreview
-  let previous: SavedPlaybackQueue?
 
-  init(_ entry: PlayRequest, card: AlbumPreview?, previous: SavedPlaybackQueue?) {
-    self.previous = previous
+  init(_ entry: PlayRequest, card: AlbumPreview?) {
     let version = entry.download ?? entry.selection?.version ?? entry.position?.mediaVersionId
     let source = card.flatMap { hint in
       hint.id == entry.itemId && (version == nil || hint.version == nil || version == hint.version) ? hint : nil
@@ -38,7 +36,7 @@ extension ReaderPlayer {
   /// The directory can arrive before the playback session. Until its
   /// starting point arrives, neither the preview nor positionMs is a clock
   /// for relative controls, bookmarks or the current chapter.
-  var awaitingPosition: Bool { preparation != nil && !hasSession && pausedSeek == nil }
+  var awaitingPosition: Bool { (awaitingFirstPlayback || preparation != nil) && !hasSession && pausedSeek == nil }
 
   func tracksPosition(in album: BookDetail) -> Bool {
     guard !awaitingPosition, resumeChoice == nil, let version = album.mediaVersionId,
@@ -50,9 +48,10 @@ extension ReaderPlayer {
 
   /// Prefer the real media clock as soon as a position is confirmed.
   var preparingCard: AlbumPreview? {
-    guard awaitingPosition, let hint = preparation?.preview, resumeChoice == nil else { return nil }
+    guard awaitingPosition, resumeChoice == nil else { return nil }
+    let hint = preparation?.preview
     if let book {
-      return AlbumPreview(book, at: hint.matches(book) ? hint.positionMs : nil)
+      return AlbumPreview(book, at: hint?.matches(book) == true ? hint?.positionMs : nil)
     }
     return hint
   }

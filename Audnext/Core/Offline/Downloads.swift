@@ -39,7 +39,12 @@ final class Downloads {
   private var retries: [ReaderID: Task<Void, Never>] = [:]
   @ObservationIgnored private var attempts: [ReaderID: Int] = [:]
   @ObservationIgnored private var invalidations: [ReaderID: ReaderID] = [:]
-  @ObservationIgnored private var registering: [ReaderID: ReaderID] = [:]
+  private var registering: [ReaderID: ReaderID] = [:]
+  private var pausedRegistrations: Set<ReaderID> = []
+  var canPauseAll: Bool {
+    !waiting.isEmpty || !waitingForStartup.isEmpty || active != nil
+      || registering.keys.contains { !pausedRegistrations.contains($0) }
+  }
   private let releaseFile = "download-release.json"
   private let queueFile = DownloadInventory.queueFile
 
@@ -69,6 +74,7 @@ final class Downloads {
   // Record intent before starting a transfer. A manual pause removes it,
   // while losing connectivity retains the same place in the queue.
   private func saveQueue() {
+    restorePendingTransfers()
     var next = waiting
     if let active, worker?.isCancelled != true, !next.contains(active) { next.insert(active, at: 0) }
     do {
@@ -131,7 +137,19 @@ final class Downloads {
     books[copy.id] = copy
   }
 
-  func enqueue(_ book: BookDetail, tracks: Set<ReaderID>? = nil) async throws {
+  enum EnqueueResult: Sendable {
+    case queued, paused, available
+    func message(count: Int? = nil) -> String {
+      switch self {
+      case .queued: count.map { "已加入下载队列 · \($0) 集" } ?? "已加入下载队列。"
+      case .paused: "下载已暂停，可在「本机下载」中继续。"
+      case .available: "所选音频已下载。"
+      }
+    }
+  }
+
+  @discardableResult
+  func enqueue(_ book: BookDetail, tracks: Set<ReaderID>? = nil) async throws -> EnqueueResult {
     guard allowed, let version = book.mediaVersionId else { throw ReaderError.downloadDenied }
     guard connected, !shuttingDown else { throw ReaderError.network }
     guard book.canPlay, book.permissions.download else { throw ReaderError.downloadDenied }
@@ -141,15 +159,22 @@ final class Downloads {
     defer { busy.remove(version) }
     if var copy = books[version] {
       guard copy.book.id == book.id, copy.manifest.timeline == book.timeline else { throw ReaderError.mediaChanged }
+      if copy.status == .changed || copy.status == .revoked { try copy.authorize() }
       if copy.selection != nil {
         guard copy.status != .damaged else { throw ReaderError.damagedAudio }
-        guard copy.status == .ready || copy.status == .incomplete else { try copy.authorize(); return }
         try copy.choose(tracks)
         try store(copy)
       }
+      if copy.status == .ready {
+        try copy.authorize()
+        return .available
+      }
     } else {
       registering[version] = book.id
-      defer { registering[version] = nil }
+      defer {
+        registering[version] = nil
+        pausedRegistrations.remove(version)
+      }
       let token = invalidations[version]
       let manifest = try await api.downloadManifest(for: book)
       try Task.checkCancellation()
@@ -165,13 +190,18 @@ final class Downloads {
       )
       if tracks != nil { try copy.choose(tracks) }
       try store(copy)
+      // The user may have paused while the manifest was in flight. Keep
+      // the chosen ordinals without initiating or scheduling any transfer.
+      if pausedRegistrations.contains(version) { return .paused }
     }
     resume(version)
+    return .queued
   }
 
   func resume(_ version: ReaderID) {
+    if registering[version] != nil { pausedRegistrations.remove(version); return }
     guard !shuttingDown, let copy = books[version], copy.status == .incomplete || copy.status == .damaged,
-      active != version,
+      active != version || (worker?.isCancelled == true && !busy.contains(version)),
       !waiting.contains(version)
     else { return }
     problems[version] = nil
@@ -190,10 +220,12 @@ final class Downloads {
 
   func resumeAll() {
     guard !shuttingDown else { return }
+    pausedRegistrations.removeAll()
+    restorePendingTransfers()
     var known = Set(waiting)
     for copy in ordered
     where (copy.status == .incomplete || copy.status == .damaged)
-      && copy.id != active && !busy.contains(copy.id) && known.insert(copy.id).inserted
+      && (copy.id != active || worker?.isCancelled == true) && !busy.contains(copy.id) && known.insert(copy.id).inserted
     {
       problems[copy.id] = nil
       waiting.append(copy.id)
@@ -203,6 +235,7 @@ final class Downloads {
   }
 
   func pauseAll() {
+    pausedRegistrations.formUnion(registering.keys)
     waiting = []
     waitingForStartup = []
     attempts.removeAll()
@@ -235,6 +268,7 @@ final class Downloads {
   }
 
   func pause(_ version: ReaderID) {
+    if registering[version] != nil { pausedRegistrations.insert(version) }
     waitingForStartup.removeAll { $0 == version }
     waiting.removeAll { $0 == version }
     retries.removeValue(forKey: version)?.cancel()

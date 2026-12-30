@@ -533,8 +533,8 @@ struct TrackPicker: View {
     saving = true
     defer { saving = false }
     do {
-      try await reader.downloads.enqueue(book, tracks: selection)
-      reader.message = "已加入下载队列 · \(selection.count) 集"
+      let result = try await reader.downloads.enqueue(book, tracks: selection)
+      reader.message = result.message(count: selection.count)
       dismiss()
     } catch { problem = ReaderError.message(error) }
   }
