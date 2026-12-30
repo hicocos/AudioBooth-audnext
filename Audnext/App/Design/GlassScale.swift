@@ -23,10 +23,10 @@ struct GlassScale: View {
 
 private struct ScaleDrawing: View, Animatable {
   let fraction: Double
-  var pressure: CGFloat
+  nonisolated var pressure: CGFloat
   let sample: Bool
 
-  var animatableData: CGFloat {
+  nonisolated var animatableData: CGFloat {
     get { pressure }
     set { pressure = newValue }
   }

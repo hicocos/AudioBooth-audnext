@@ -49,10 +49,10 @@ private struct FieldDrawing: View, Animatable {
   let pattern: GlassPattern
   let tint: Color
   let center: CGPoint
-  var pressure: CGFloat
+  nonisolated var pressure: CGFloat
   let preview: Bool
 
-  var animatableData: CGFloat {
+  nonisolated var animatableData: CGFloat {
     get { pressure }
     set { pressure = newValue }
   }
