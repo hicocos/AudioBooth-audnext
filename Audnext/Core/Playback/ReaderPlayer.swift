@@ -13,7 +13,16 @@ final class ReaderPlayer {
   var sequenceID = ReaderID() { didSet { if sequenceID != oldValue { clearReturnPoint() } } }
   var preceding: [PlayRequest] = []
   var sequenceOffset: Int { preceding.count }
-  var hasSequence: Bool { !preceding.isEmpty || !queue.isEmpty }
+  var favoriteSource: FavoriteSource?
+  @ObservationIgnored var favoriteJob: Task<Void, Never>?
+  @ObservationIgnored var favoriteRequest = ReaderID()
+  @ObservationIgnored var favoriteRetry: FavoriteStep?
+  var checkingFavorites = false
+  var favoriteIssue: String?
+  var moreFavorites: Bool { favoriteSource?.hasMore == true }
+  var hasFollowing: Bool { !queue.isEmpty || moreFavorites }
+  var hasSequence: Bool { !preceding.isEmpty || hasFollowing }
+  var selectionCount: String { "\(sequenceOffset + 1 + queue.count)" + (moreFavorites ? "+" : "") }
   var journal: ListeningJournal?
   var settings: ReaderSettings?
   @ObservationIgnored var addSystemBookmark: (@MainActor () -> Void)?
@@ -186,7 +195,7 @@ final class ReaderPlayer {
     return 0...durationMs
   }
 
-  var canNext: Bool { nextPosition != nil || !queue.isEmpty }
+  var canNext: Bool { nextPosition != nil || hasFollowing }
   var canPrevious: Bool { timeline != nil || !preceding.isEmpty }
 
   private func updateClock(force: Bool) {
@@ -271,7 +280,8 @@ final class ReaderPlayer {
     precededBy earlier: [PlayRequest] = [],
     decision: OfflineResumeChoice.Decision? = nil,
     continuingDownload: ReaderID? = nil,
-    preview: AlbumPreview? = nil
+    preview: AlbumPreview? = nil,
+    favorites: FavoriteSource? = nil
   ) {
     // Resolve the implicit cursor only after checking the site's progress.
     // A direct tap on the same local selection must not reload a stale
@@ -290,10 +300,10 @@ final class ReaderPlayer {
       current?.id == entry.id && current?.selection == entry.selection
       && current?.download == entry.download && (entry.stream == nil || entry.stream == current?.stream)
     let keepList = sameEntry && entry.selection == nil && following == nil
-    if sameEntry, entry.position == nil, hasSession, book != nil {
+    if sameEntry, entry.position == nil, hasSession, book != nil, favorites?.initial == nil {
       if !keepList {
         loop = nil
-        replaceFollowing(following ?? [], after: entry, precededBy: earlier)
+        replaceFollowing(following ?? [], after: entry, precededBy: earlier, favorites: favorites)
         if positionMs >= range.upperBound { seek(chapterStart(range.lowerBound)) }
         if case .episodes(let count) = sleep { setSleep(chapters: count) }
         publish()
@@ -303,7 +313,8 @@ final class ReaderPlayer {
     }
     let pending = preparation
     let hint =
-      preview ?? (book?.id == entry.itemId ? book.map { AlbumPreview($0, at: displayedMs) } : nil)
+      preview ?? favorites?.preview(for: entry)
+      ?? (book?.id == entry.itemId ? book.map { AlbumPreview($0, at: displayedMs) } : nil)
       ?? pending?.preview
     let old = retire()
     preparation = PlaybackPreparation(entry, card: hint, previous: pending == nil ? savedQueue : pending?.previous)
@@ -326,7 +337,7 @@ final class ReaderPlayer {
       let growing =
         continuingDownload != nil && continuingDownload == entry.download
         && continuingDownload == entry.selection?.version
-      replaceFollowing(following ?? [], after: entry, precededBy: earlier, growing: growing)
+      replaceFollowing(following ?? [], after: entry, precededBy: earlier, growing: growing, favorites: favorites)
     }
     recoveryCount = 0
     stableAfter = nil
@@ -340,6 +351,7 @@ final class ReaderPlayer {
     replace(releasing: old) { player in
       let operation = player.generation
       defer { if player.generation == operation { player.opening = false } }
+      if let favorites, try await player.verifyInitialFavorite(entry, source: favorites) == false { return }
       try await player.open(entry, decision: decision, expand: expand)
     }
   }
@@ -442,6 +454,7 @@ final class ReaderPlayer {
   /// Seal the listening interval before handing the lease back. The close
   /// request can now finish in the background without touching a new player.
   private func retire() -> PlaybackLease? {
+    cancelFavoriteCheck()
     preparation = nil
     clearReturnPoint()
     settle()
@@ -498,6 +511,7 @@ final class ReaderPlayer {
     timeline = nil
     positionMs = 0
     preceding = []
+    favoriteSource = nil
     queue = []
     if !keepList { forgetQueue() }
     state = .idle
@@ -519,7 +533,7 @@ final class ReaderPlayer {
     // Only skip a permanently stale selection. Authentication, quotas,
     // decoding and connectivity failures require their own recovery paths.
     if let failure = error as? ReaderError, current?.selection != nil, activeLease == nil, offline == nil,
-      wantsPlayback, !queue.isEmpty, failure.invalidatesEntry
+      wantsPlayback, hasFollowing, failure.invalidatesEntry
     {
       advanceQueue(skippingInvalid: true)
       notice = "音频已失效，已跳到下一项。"
@@ -534,7 +548,7 @@ final class ReaderPlayer {
       settle()
       let point = timeline.position(at: min(positionMs, range.upperBound - 1))
       let plan = sleep
-      play(current.resuming(point), then: queue, precededBy: preceding)
+      play(current.resuming(point), then: queue, precededBy: preceding, favorites: favoriteSource)
       sleep = plan
       reopenedLease = true
       stableAfter = point.bookMs + 5000
@@ -567,6 +581,7 @@ final class ReaderPlayer {
   func pause() {
     interruptionResume = false
     guard wantsPlayback else { return }
+    if checkingFavorites { cancelFavoriteCheck() }
     pausedSince = hasRecorded && !resumeAtChapter && !waitingForConnection && outputId != nil ? .now : nil
     wantsPlayback = false
     output.pause()
@@ -615,15 +630,20 @@ final class ReaderPlayer {
         if self.current?.id == item, let plan { sleep = plan }
       }
       if let pausedSeek {
-        play(current.resuming(pausedSeek), then: queue, precededBy: preceding)
+        play(current.resuming(pausedSeek), then: queue, precededBy: preceding, favorites: favoriteSource)
       } else if case .failed = state {
-        play(current, then: queue, precededBy: preceding)
-      } else if timeline != nil, positionMs >= range.upperBound, !queue.isEmpty {
+        play(current, then: queue, precededBy: preceding, favorites: favoriteSource)
+      } else if timeline != nil, positionMs >= range.upperBound, hasFollowing {
         wantsPlayback = true
         advanceQueue()
       } else if current.selection != nil, let timeline, positionMs < range.upperBound {
         let start = shouldRewind ? rewindStart(positionMs) : positionMs
-        play(current.resuming(timeline.position(at: start)), then: queue, precededBy: preceding)
+        play(
+          current.resuming(timeline.position(at: start)),
+          then: queue,
+          precededBy: preceding,
+          favorites: favoriteSource
+        )
       } else {
         play(
           PlayRequest(
@@ -634,7 +654,8 @@ final class ReaderPlayer {
             stream: current.stream
           ),
           then: queue,
-          precededBy: preceding
+          precededBy: preceding,
+          favorites: favoriteSource
         )
       }
       return
@@ -646,7 +667,7 @@ final class ReaderPlayer {
     let boundary = resumeAtChapter
     resumeAtChapter = false
     if positionMs >= range.upperBound, timeline != nil {
-      if !queue.isEmpty { advanceQueue() } else { seek(chapterStart(range.lowerBound)) }
+      if hasFollowing { advanceQueue() } else { seek(chapterStart(range.lowerBound)) }
     } else if boundary {
       transition(to: positionMs)
     } else if shouldRewind && rewindStart(positionMs) < positionMs {
@@ -715,7 +736,7 @@ final class ReaderPlayer {
       guard previous[i].itemId == current.itemId && previous[i].selection?.version == version else { break }
       previous[i] = updated(previous[i])
     }
-    play(target, then: continuation, precededBy: previous)
+    play(target, then: continuation, precededBy: previous, favorites: favoriteSource)
     if let previousPlan { sleep = previousPlan }
     if !playing { pause() }
   }
@@ -777,6 +798,10 @@ final class ReaderPlayer {
   }
 
   func previous() {
+    if favoriteSource != nil, !preceding.isEmpty {
+      followFavorites(.previous)
+      return
+    }
     guard let timeline else {
       // There is no chapter clock when the next book is unavailable.
       // The previous entry is still playable and retains the pause intent.
@@ -797,7 +822,7 @@ final class ReaderPlayer {
 
   /// Adjacent selections of one edition share the same validated timeline,
   /// slot and sync sequence. A different edition always opens a new session.
-  var nextEpisode: Track? { queue.first.flatMap(compatibleEpisode) }
+  var nextEpisode: Track? { favoriteSource == nil ? queue.first.flatMap(compatibleEpisode) : nil }
 
   private func compatibleEpisode(_ next: PlayRequest) -> Track? {
     guard let current, current.selection != nil,
@@ -811,6 +836,11 @@ final class ReaderPlayer {
   }
 
   func advanceQueue(skippingInvalid: Bool = false) {
+    if favoriteSource != nil, hasFollowing {
+      let ended = timeline != nil && positionMs >= range.upperBound
+      followFavorites(.next(ended: ended, skippingInvalid: skippingInvalid))
+      return
+    }
     guard let current, let next = queue.first else { stop(); return }
     var earlier = preceding
     if !skippingInvalid { earlier.append(current.inSequence) }
@@ -819,6 +849,10 @@ final class ReaderPlayer {
 
   func selectEntry(_ id: CollectionMember, startPlayback: Bool = false) {
     guard let current, current.id != id else { return }
+    if favoriteSource != nil {
+      followFavorites(.select(id, start: startPlayback, point: nil, chapter: false))
+      return
+    }
     let all = preceding + [current.inSequence] + queue
     guard let index = all.firstIndex(where: { $0.id == id }) else { return }
     move(to: all[index], earlier: Array(all.prefix(index)), following: Array(all.dropFirst(index + 1)))
@@ -845,6 +879,10 @@ final class ReaderPlayer {
     if let offline {
       guard let downloads, downloads.allowed, downloads.books[offline.version]?.valid == true else { return false }
     }
+    if favoriteSource != nil {
+      followFavorites(.select(member, start: true, point: point, chapter: entry.startsChapter))
+      return true
+    }
     move(
       to: entries[index],
       earlier: Array(entries.prefix(index)),
@@ -856,7 +894,7 @@ final class ReaderPlayer {
     return true
   }
 
-  private func move(
+  func move(
     to next: PlayRequest,
     earlier: [PlayRequest],
     following: [PlayRequest],
@@ -879,7 +917,7 @@ final class ReaderPlayer {
       } else {
         destination = next
       }
-      play(destination, then: following, precededBy: earlier)
+      play(destination, then: following, precededBy: earlier, favorites: favoriteSource)
       if case .episodes = plan, next.selection != nil { sleep = plan }
       if !playing { pause() }
       return
@@ -906,6 +944,7 @@ final class ReaderPlayer {
 
   func seek(_ ms: Int64) {
     guard let timeline, let current else { return }
+    if checkingFavorites || favoriteIssue != nil { cancelFavoriteCheck() }
     pausedSince = nil
     resumeAtChapter = false
     let target = max(range.lowerBound, min(ms, range.upperBound - 1))
@@ -925,7 +964,12 @@ final class ReaderPlayer {
         saveQueue()
       } else {
         let plan = sleep
-        play(current.resuming(timeline.position(at: target)), then: queue, precededBy: preceding)
+        play(
+          current.resuming(timeline.position(at: target)),
+          then: queue,
+          precededBy: preceding,
+          favorites: favoriteSource
+        )
         if let plan { sleep = plan }
       }
       return

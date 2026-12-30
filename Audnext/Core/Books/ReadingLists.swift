@@ -275,24 +275,4 @@ extension ReaderAPI {
   func favoriteAlbums(cursor: String? = nil) async throws -> Page<FavoriteAlbum> {
     try await page("me/track-favorites/albums", cursor: cursor)
   }
-
-  func allFavoriteRequests(album: ReaderID?) async throws -> [PlayRequest] {
-    var requests: [PlayRequest] = []
-    var cursor: String?
-    var seen = Set<CollectionMember>()
-    var visited = Set<String>()
-    repeat {
-      try Task.checkCancellation()
-      let page = try await trackFavorites(item: album, cursor: cursor, limit: 100)
-      for entry in page.items {
-        guard album == nil || entry.item.id == album else { throw ReaderError.invalidResponse }
-        guard let selection = entry.selection else { continue }
-        let request = PlayRequest(entry.item.id, title: entry.item.title, selection: selection)
-        if seen.insert(request.id).inserted { requests.append(request) }
-      }
-      cursor = page.nextCursor
-      if let cursor, !visited.insert(cursor).inserted { throw ReaderError.invalidResponse }
-    } while cursor != nil
-    return requests
-  }
 }

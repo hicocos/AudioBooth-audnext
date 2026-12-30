@@ -1,0 +1,335 @@
+import Foundation
+import Testing
+
+@testable import AudnextCore
+
+private extension Edition {
+  func row(_ number: Int, valid: Bool = true) -> String {
+    let first = number == 1
+    return """
+      {"item":{"item_id":"\(item)","title":"海岸","availability":"available","media_version_id":"\(version)","duration_ms":150000},
+      "media_version_id":"\(version)","playable":\(valid),
+      "track":{"track_id":"\(first ? self.first : second)","ordinal":\(number),"offset_ms":\(first ? 0 : 60000),"duration_ms":\(first ? 60000 : 90000)}}
+      """
+  }
+
+  func membership(_ ids: [ReaderID]? = nil) throws -> Response {
+    let members = ids ?? [first, second]
+    let json = try JSONSerialization.data(withJSONObject: [
+      "media_version_id": version.description, "track_ids": members.map(\.description),
+    ])
+    return Response(200, data: json)
+  }
+}
+
+private func shelfPage(_ rows: [String], next: String? = nil) -> Data {
+  let cursor = next.map { "\"" + $0 + "\"" } ?? "null"
+  return Data(
+    """
+    {"items":[\(rows.joined(separator: ","))],"next_cursor":\(cursor)}
+    """.utf8
+  )
+}
+
+private func shelf(_ rows: [String], next: String? = nil) throws -> Page<FavoriteTrack> {
+  try Wire.decode(from: shelfPage(rows, next: next))
+}
+
+@Test func singleTapUsesVisibleFavoritePrefixAndOnlyChecksChosenAlbum() async throws {
+  let edition = Edition()
+  let other = Edition()
+  let stub = Stub { request, _ in
+    #expect(request.url?.path.hasSuffix("/track-favorites/\(edition.item)") == true)
+    return try edition.membership()
+  }
+  let api = try Fixture.client(stub)
+  let page = try shelf([other.row(2), edition.row(1), edition.row(1), edition.row(2)], next: "later")
+  let selected = CollectionMember(edition.item, track: edition.first)
+  let start = try await api.favoriteStart(album: nil, visible: page, selected: selected)
+  #expect(start.exact && start.current.id == selected && start.earlier.map(\.itemId) == [other.item])
+  #expect(start.following.count == 1 && start.source.hasMore)
+  #expect(await stub.all().isEmpty)
+  let result = try await api.resolveFavorites([start.current] + start.following, source: start.source, exact: true)
+  #expect(result.entries.first?.id == selected && result.source.next == "later")
+  #expect(await stub.all().count == 1)
+  await #expect(throws: FavoriteStart.missing) {
+    try await api.favoriteStart(album: nil, visible: page, selected: CollectionMember(other.item, track: other.first))
+  }
+  #expect(await stub.all().count == 1)
+}
+
+@Test func failedFavoritePageRetriesOriginalCursorAndSkipsDuplicatesWithoutEatingTheTail() async throws {
+  let book = Edition()
+  let other = Edition()
+  let stub = Stub { request, attempt in
+    let query = request.url?.query ?? ""
+    if request.url?.path.hasSuffix("/track-favorites") == true {
+      #expect(query.contains("item_id=\(book.item)"))
+      #expect(query.contains("limit=100"))
+      if query.contains("cursor=later") {
+        return Response(200, data: shelfPage([book.row(1), other.row(1), book.row(2, valid: false)], next: "tail"))
+      }
+      #expect(query.contains("cursor=tail"))
+      if attempt == 2 { return Response(503) }
+      return Response(200, data: shelfPage([book.row(2)]))
+    }
+    return try book.membership()
+  }
+  let api = try Fixture.client(stub)
+  let start = try await api.favoriteStart(album: book.item, visible: shelf([book.row(1)], next: "later"))
+  await #expect(throws: ReaderError.self) { try await api.resolveFavorites([], source: start.source) }
+  #expect(start.source.next == "later")
+  let result = try await api.resolveFavorites([], source: start.source)
+  #expect(result.entries.map(\.itemId) == [book.item])
+  #expect(result.entries.first?.selection?.track.id == book.second)
+  #expect(!result.source.hasMore && result.membership?.trackIds.count == 2)
+  #expect(await stub.all().count == 5)
+}
+
+@Test func favoriteMembershipIsCurrentForEveryTransitionAndSharedOnlyWithinThatTransition() async throws {
+  let book = Edition()
+  let stub = Stub { request, call in
+    #expect(request.url?.path.hasSuffix("/\(book.item)") == true)
+    return try book.membership(call < 3 ? [book.second] : [book.first])
+  }
+  let api = try Fixture.client(stub)
+  let start = try await api.favoriteStart(album: nil, visible: shelf([book.row(1), book.row(2)], next: "later"))
+  let candidates = [start.current] + start.following
+  await #expect(throws: FavoriteStart.missing) {
+    try await api.resolveFavorites(candidates, source: start.source, exact: true)
+  }
+  let second = try await api.resolveFavorites(candidates, source: start.source)
+  #expect(second.entries.count == 1 && second.entries.first?.selection?.track.id == book.second)
+  let first = try await api.resolveFavorites(candidates, source: start.source)
+  #expect(first.entries.count == 2 && first.entries.first?.selection?.track.id == book.first)
+  #expect(await stub.all().count == 3)
+}
+
+@Test func favoriteCursorLoopSpanningTheScrolledPrefixIsRejected() async throws {
+  let book = Edition()
+  let stub = Stub { _, _ in
+    Response(200, data: shelfPage([book.row(2)], next: "earliest"))
+  }
+  let api = try Fixture.client(stub)
+  let start = try await api.favoriteStart(
+    album: nil,
+    visible: shelf([book.row(1)], next: "later"),
+    visited: ["earliest"]
+  )
+  await #expect(throws: ReaderError.self) { try await api.resolveFavorites([], source: start.source) }
+  #expect(await stub.all().count == 1)
+  #expect(start.source.next == "later")
+}
+
+@Test func favoriteLookupDoesNotConvertAQuotaOrNetworkErrorIntoASkip() async throws {
+  let book = Edition()
+  let second = Edition()
+  let stub = Stub { request, call in
+    if request.url?.path.hasSuffix("/\(book.item)") == true {
+      if call == 1 { return Response(429) }
+      return Response(403)
+    }
+    return try second.membership()
+  }
+  let api = try Fixture.client(stub)
+  let start = try await api.favoriteStart(album: nil, visible: shelf([book.row(1), second.row(2)]))
+  let candidates = [start.current] + start.following
+  await #expect(throws: ReaderError.self) { try await api.resolveFavorites(candidates, source: start.source) }
+  #expect(await stub.all().count == 1)
+  let result = try await api.resolveFavorites(candidates, source: start.source)
+  #expect(result.entries.map(\.itemId) == [second.item])
+  #expect(await stub.all().count == 3)
+}
+
+@MainActor private extension PlaybackRig {
+  func playShelf(startOn: Int = 1, visible: [Int] = [1], later: Bool = true) async throws {
+    player.supportsFavorites = true
+    let page = try shelf(visible.map { edition.row($0) }, next: later ? "more" : nil)
+    let selected: CollectionMember? =
+      startOn == 0 ? nil : CollectionMember(edition.item, track: startOn == 1 ? edition.first : edition.second)
+    let start = try await player.api.favoriteStart(album: edition.item, visible: page, selected: selected)
+    player.play(start.current, then: start.following, precededBy: start.earlier, favorites: start.source)
+    await player.operation?.value
+  }
+
+  func finishFavoriteStep() async {
+    await player.favoriteJob?.value
+    await player.operation?.value
+  }
+}
+
+@Test @MainActor func favoritePageCanExtendSleepByOneAndStopOnTheLastTrackWithoutAnotherSlot() async throws {
+  let rig = try PlaybackRig(favorites: { book, path, _ in
+    if path.hasSuffix("/track-favorites") { return Response(200, data: shelfPage([book.row(1), book.row(2)])) }
+    return try book.membership()
+  })
+  defer { rig.clean() }
+  let player = rig.player
+  try await rig.playShelf()
+  #expect(player.current?.id == rig.episodes[0].id && player.state == .playing && player.queue.isEmpty)
+  #expect(player.hasSequence && player.canNext && player.selectionCount == "1+")
+  #expect(rig.output.info?.hasNext == true && rig.output.info?.favorite == true)
+  #expect(await rig.requests.count("/api/v1/me/track-favorites") == 0)
+  #expect(await rig.requests.count("/api/v1/me/track-favorites/\(rig.edition.item)") == 1)
+  player.setSleep(chapters: 1)
+  #expect(player.extendedChapterPlan == .episodes(2))
+  player.extendSleepByOne()
+  rig.output.tick(60_000)
+  await rig.finishFavoriteStep()
+  #expect(player.current?.id == rig.episodes[1].id && player.state == .playing)
+  #expect(player.sleep == .episodes(1) && !player.canNext && player.selectionCount == "2")
+  #expect(player.preceding.map(\.id) == [rig.episodes[0].id])
+  #expect(await rig.requests.count("/api/v1/playback/sessions") == 1)
+  #expect(await rig.requests.count("/api/v1/me/track-favorites/\(rig.edition.item)") == 2)
+  rig.output.tick(90_000)
+  #expect(player.state == .paused && player.resumeAtChapter && player.sleep == nil)
+  #expect(player.positionMs == 150_000 && player.current?.selection?.track.id == rig.edition.second)
+  await player.shutDown()
+}
+
+@Test(arguments: [false, true]) @MainActor
+func manualAndAutomaticNextKeepTheCurrentTrackOnPageErrorAndRetryOnce(ended: Bool) async throws {
+  let rig = try PlaybackRig(favorites: { book, path, count in
+    if path.hasSuffix("/track-favorites") {
+      return count == 1 ? Response(503) : Response(200, data: shelfPage([book.row(2)]))
+    }
+    return try book.membership()
+  })
+  defer { rig.clean() }
+  let player = rig.player
+  try await rig.playShelf()
+  player.setSleep(chapters: 2)
+  let output = rig.output.current
+  rig.output.tick(20_000)
+  if ended { rig.output.tick(60_000) } else { rig.output.control?(.next) }
+  await rig.finishFavoriteStep()
+  #expect(player.favoriteIssue != nil && player.favoriteRetry != nil && !player.checkingFavorites)
+  #expect(player.sleep == .episodes(2) && player.current?.id == rig.episodes[0].id && player.moreFavorites)
+  #expect(player.positionMs == (ended ? 60_000 : 20_000))
+  #expect(player.state == (ended ? .paused : .playing) && player.wantsPlayback != ended)
+  if !ended { #expect(rig.output.current == output) }
+  player.retryFavorites()
+  await rig.finishFavoriteStep()
+  #expect(player.current?.id == rig.episodes[1].id && player.state == .playing && player.favoriteIssue == nil)
+  #expect(player.sleep == .episodes(1))
+  #expect(await rig.requests.count("/api/v1/me/track-favorites") == 2)
+  await player.shutDown()
+}
+
+@Test @MainActor func sleepingAtThePageBoundaryDoesNotReadAheadAndResumesOnTheNextTrack() async throws {
+  let rig = try PlaybackRig(favorites: { book, path, _ in
+    if path.hasSuffix("/track-favorites") { return Response(200, data: shelfPage([book.row(2)])) }
+    return try book.membership()
+  })
+  defer { rig.clean() }
+  let player = rig.player
+  try await rig.playShelf()
+  player.setSleep(chapters: 1)
+  rig.output.tick(60_000)
+  await rig.finishFavoriteStep()
+  #expect(player.state == .paused && player.resumeAtChapter && player.sleep == nil)
+  #expect(player.current?.id == rig.episodes[0].id && player.canNext)
+  #expect(await rig.requests.count("/api/v1/me/track-favorites") == 0)
+  player.releasePausedSession()
+  await player.operation?.value
+  rig.output.control?(.play)
+  await rig.finishFavoriteStep()
+  #expect(player.state == .playing && player.current?.id == rig.episodes[1].id)
+  #expect(player.preceding.map(\.id) == [rig.episodes[0].id])
+  #expect(await rig.requests.count("/api/v1/me/track-favorites") == 1)
+  await player.shutDown()
+}
+
+@Test @MainActor func exactFavoriteDoesNotPlayRemovedAudioButPlayAllSkipsToNextCurrentEntry() async throws {
+  let rig = try PlaybackRig(favorites: { book, path, _ in
+    if path.hasSuffix("/track-favorites") { return Response(200, data: shelfPage([book.row(2)])) }
+    return try book.membership([book.second])
+  })
+  defer { rig.clean() }
+  let player = rig.player
+  try await rig.playShelf()
+  #expect(player.state == .failed(ReaderError.message(FavoriteStart.missing)))
+  #expect(await rig.requests.count("/api/v1/me/track-favorites") == 0)
+  #expect(rig.output.playRates.isEmpty)
+  try await rig.playShelf(startOn: 0)
+  await rig.finishFavoriteStep()
+  #expect(player.current?.id == rig.episodes[1].id && player.state == .playing)
+  #expect(player.preceding.isEmpty && !player.canNext)
+  #expect(await rig.requests.count("/api/v1/me/track-favorites") == 1)
+  await player.shutDown()
+}
+
+@Test(arguments: ["pause", "stop", "seek", "edit", "replace", "shutdown"]) @MainActor
+func abandonedFavoritePageDoesNotUndoNewPlaybackOrAnEditedQueue(_ action: String) async throws {
+  let started = AsyncStream<Void>.makeStream()
+  let gate = AsyncStream<Void>.makeStream()
+  let rig = try PlaybackRig(favorites: { book, path, _ in
+    if path.hasSuffix("/track-favorites") {
+      started.continuation.finish()
+      for await _ in gate.stream { break }
+      return Response(200, data: shelfPage([book.row(2)]))
+    }
+    return try book.membership()
+  })
+  defer { gate.continuation.finish(); rig.clean() }
+  let player = rig.player
+  try await rig.playShelf()
+  rig.output.tick(12_000)
+  player.next()
+  let job = try #require(player.favoriteJob)
+  for await _ in started.stream { break }
+  #expect(player.checkingFavorites && player.state == .playing && player.positionMs == 12_000)
+  var edit: QueueEdit?
+  switch action {
+  case "pause": player.pause()
+  case "stop": player.stop()
+  case "seek": player.userSeek(18_765)
+  case "edit": edit = player.clearUpcoming(at: try #require(player.queueAnchor))
+  case "replace": player.play(rig.whole)
+  default: await player.shutDown()
+  }
+  gate.continuation.finish()
+  await job.value
+  await rig.finishFavoriteStep()
+  #expect(!player.checkingFavorites && player.favoriteIssue == nil)
+  #expect(player.queue.isEmpty && player.preceding.isEmpty)
+  switch action {
+  case "pause":
+    #expect(player.state == .paused && player.moreFavorites && player.current?.id == rig.episodes[0].id)
+  case "seek":
+    #expect(player.positionMs == 18_765 && player.moreFavorites && player.current?.id == rig.episodes[0].id)
+  case "edit":
+    #expect(!player.moreFavorites && !player.canNext)
+    player.undoQueueEdit(try #require(edit))
+    #expect(player.moreFavorites && player.canNext && player.current?.id == rig.episodes[0].id)
+  case "replace":
+    #expect(player.state == .playing && player.current?.id == rig.whole.id && player.favoriteSource == nil)
+  default:
+    #expect(player.current == nil && !player.hasSession && !player.moreFavorites)
+  }
+  await player.shutDown()
+}
+
+@Test @MainActor func favoriteQueuePreviousAndExplicitSelectionRecheckEvenWithinTheSameAlbum() async throws {
+  let rig = try PlaybackRig(favorites: { book, path, count in
+    #expect(!path.hasSuffix("/track-favorites"))
+    return try book.membership(count == 3 ? [book.first] : nil)
+  })
+  defer { rig.clean() }
+  let player = rig.player
+  try await rig.playShelf(startOn: 2, visible: [1, 2], later: false)
+  #expect(player.current?.id == rig.episodes[1].id && player.preceding.map(\.id) == [rig.episodes[0].id])
+  rig.output.control?(.previous)
+  await rig.finishFavoriteStep()
+  #expect(player.current?.id == rig.episodes[0].id && player.queue.map(\.id) == [rig.episodes[1].id])
+  player.selectEntry(rig.episodes[1].id)
+  await rig.finishFavoriteStep()
+  #expect(player.current?.id == rig.episodes[0].id && player.state == .playing)
+  #expect(player.favoriteIssue == ReaderError.message(FavoriteStart.missing))
+  player.selectEntry(rig.episodes[1].id)
+  await rig.finishFavoriteStep()
+  #expect(player.current?.id == rig.episodes[1].id && player.state == .playing && player.favoriteIssue == nil)
+  #expect(await rig.requests.count("/api/v1/me/track-favorites/\(rig.edition.item)") == 4)
+  #expect(await rig.requests.count("/api/v1/playback/sessions") == 1)
+  await player.shutDown()
+}

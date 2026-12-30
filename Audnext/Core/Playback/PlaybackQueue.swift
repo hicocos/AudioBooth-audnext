@@ -149,6 +149,7 @@ struct QueueAnchor: Equatable, Sendable {
 struct QueueEdit: Sendable {
   let anchor: QueueAnchor
   fileprivate let previous: [PlayRequest]
+  fileprivate let favorites: FavoriteSource?
 }
 
 enum QueuePlacement: Sendable {
@@ -193,16 +194,24 @@ extension ReaderPlayer {
 
   func undoQueueEdit(_ edit: QueueEdit) {
     guard edit.anchor == queueAnchor else { return }
-    _ = applyUpcoming(edit.previous)
+    _ = applyUpcoming(edit.previous, restoring: edit.favorites)
   }
 
-  private func applyUpcoming(_ replacement: [PlayRequest]) -> QueueEdit? {
-    guard let current, replacement != queue else { return nil }
+  private func applyUpcoming(_ replacement: [PlayRequest], restoring: FavoriteSource? = nil) -> QueueEdit? {
+    guard let current, replacement != queue || restoring != nil || (replacement.isEmpty && moreFavorites) else {
+      return nil
+    }
+    let favorites = favoriteSource
+    if checkingFavorites, favoriteRetry?.ended == true { pause() }
     let old = queue
-    replaceFollowing(replacement, after: current, precededBy: preceding)
+    replaceFollowing(replacement, after: current, precededBy: preceding, favorites: restoring)
     clampQueueTimer()
     publish()
-    return QueueEdit(anchor: QueueAnchor(sequence: sequenceID, current: current.id), previous: old)
+    return QueueEdit(
+      anchor: QueueAnchor(sequence: sequenceID, current: current.id),
+      previous: old,
+      favorites: favorites
+    )
   }
 
   /// Preserve history and the playing source. Adding an existing upcoming
@@ -243,7 +252,8 @@ extension ReaderPlayer {
     return entries.map(\.id)
   }
 
-  private func clampQueueTimer() {
+  func clampQueueTimer() {
+    guard !moreFavorites else { return }
     guard case .episodes(let count) = sleep, current?.selection != nil else { return }
     // Preserve the original bedtime marker when editing future entries.
     let limit = 1 + queue.prefix(98).prefix { $0.selection != nil }.count
@@ -254,8 +264,11 @@ extension ReaderPlayer {
     _ entries: [PlayRequest],
     after entry: PlayRequest,
     precededBy earlier: [PlayRequest],
-    growing: Bool = false
+    growing: Bool = false,
+    favorites: FavoriteSource? = nil
   ) {
+    cancelFavoriteCheck()
+    favoriteSource = favorites
     var seen: Set<CollectionMember> = [entry.id]
     let history = earlier.filter { seen.insert($0.id).inserted }
     let replacement = entries.filter { seen.insert($0.id).inserted }

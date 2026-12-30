@@ -162,7 +162,7 @@ struct PlayerScrubber: View {
         .accessibilityLabel("当前时间 \(ListeningTime.clock(elapsed))，跳转到指定时间")
         Spacer()
         if player.current?.selection != nil && player.hasSequence {
-          Text("选集 \(player.sequenceOffset + 1) / \(player.sequenceOffset + 1 + player.queue.count)")
+          Text("选集 \(player.sequenceOffset + 1) / \(player.selectionCount)")
             .lineLimit(1).minimumScaleFactor(0.75)
         } else if player.current?.selection == nil {
           Button {

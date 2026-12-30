@@ -203,7 +203,7 @@ struct PlaybackQueueSheet: View {
       )
     }
     .confirmationDialog(
-      "清空接下来的 \(player.queue.count) 项？",
+      player.moreFavorites ? "清空接下来的内容并停止加载后续收藏？" : "清空接下来的 \(player.queue.count) 项？",
       isPresented: Binding(get: { clearing != nil }, set: { if !$0 { clearing = nil } }),
       titleVisibility: .visible,
       presenting: clearing
@@ -233,12 +233,16 @@ struct PlaybackQueueSheet: View {
         }
       }
       if reader.online {
-        Button("全部加入书单", systemImage: "text.badge.plus") { save(fromCurrent: false) }
+        Button(player.moreFavorites ? "已加载的加入书单" : "全部加入书单", systemImage: "text.badge.plus") {
+          save(fromCurrent: false)
+        }
         if !player.preceding.isEmpty {
-          Button("从当前项加入书单", systemImage: "text.append") { save(fromCurrent: true) }
+          Button(player.moreFavorites ? "从当前项加到已加载末尾" : "从当前项加入书单", systemImage: "text.append") {
+            save(fromCurrent: true)
+          }
         }
       }
-      if !player.queue.isEmpty {
+      if player.hasFollowing {
         Button("清空接下来", systemImage: "minus.circle") { clearing = player.queueAnchor }
       }
       Divider()
@@ -282,12 +286,21 @@ struct PlaybackQueueSheet: View {
       }
     }
     if let entry = player.current {
-      Section("当前 · \(player.sequenceOffset + 1) / \(player.sequenceOffset + 1 + player.queue.count)") {
+      Section("当前 · \(player.sequenceOffset + 1) / \(player.selectionCount)") {
         current(entry)
       }
     }
     Section {
-      if player.queue.isEmpty {
+      if player.checkingFavorites {
+        ProgressView("正在核对收藏音频")
+      } else if let issue = player.favoriteIssue {
+        if player.favoriteRetry != nil { StatusLine(issue) { player.retryFavorites() } } else { StatusLine(issue) }
+      } else if player.queue.isEmpty && player.moreFavorites {
+        Button("切到下一集收藏", systemImage: "forward.end.fill") {
+          player.next()
+          dismiss()
+        }
+      } else if player.queue.isEmpty {
         Text("当前连播已到最后一项。").foregroundStyle(Color.muted)
       }
       ForEach(player.queue) { entry in
@@ -300,9 +313,11 @@ struct PlaybackQueueSheet: View {
       }
       .moveDisabled(!editMode.isEditing)
     } header: {
-      Text("接下来 · \(player.queue.count) 项")
+      Text(player.moreFavorites ? "接下来 · 还有后续收藏" : "接下来 · \(player.queue.count) 项")
     } footer: {
-      if editMode.isEditing {
+      if player.moreFavorites {
+        Text("总数后的「+」表示到页尾再读取后续收藏。搜索和加入书单只包含已加载的音频。手动编辑后按新队列连播，不再自动翻页。")
+      } else if editMode.isEditing {
         Text("拖动右侧手柄调整顺序，完成后点右上角对勾。")
       } else {
         Text("可从专辑、选集或书单加入内容。左滑可移除或安排下一项，只影响本次连播。")

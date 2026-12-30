@@ -228,7 +228,7 @@ extension ReaderPlayer {
       playEventNeeded = true
       replace { player in try await player.select(at: target) }
     } else {
-      play(entry, then: queue, precededBy: preceding)
+      play(entry, then: queue, precededBy: preceding, favorites: favoriteSource)
     }
   }
 
@@ -341,16 +341,18 @@ extension ReaderPlayer {
         record(.seek)
       }
       if case .episodes(let remaining) = sleep {
-        guard remaining > 1, queue.first?.selection != nil else { endSleep(); return }
-        sleep = .episodes(remaining - 1)
-      } else if !queue.isEmpty, settings?.automaticNext == false {
+        guard remaining > 1, queue.first?.selection != nil || moreFavorites else { endSleep(); return }
+        // A remote page may fail or contain only stale favorites. Count
+        // down only when a verified next favorite replaces the current one.
+        if favoriteSource == nil { sleep = .episodes(remaining - 1) }
+      } else if hasFollowing, settings?.automaticNext == false {
         resumeAtChapter = true
         clearOutput()
         pause()
         notice = "本项已播完，点播放可继续下一项。"
         return
       }
-      if queue.isEmpty { finishBedtime() }
+      if !hasFollowing { finishBedtime() }
       advanceQueue()
       return
     }

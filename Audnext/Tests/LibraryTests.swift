@@ -79,9 +79,9 @@ import Testing
     return Response(200, data: Data(body.utf8))
   }
   let api = try Fixture.client(stub)
-  let requests = try await api.allFavoriteRequests(album: edition.item)
-  #expect(requests.count == 1)
-  #expect(requests.first?.selection?.track.id == edition.second)
+  let start = try await api.favoriteStart(album: edition.item, visible: nil)
+  #expect(start.earlier.isEmpty && start.following.isEmpty)
+  #expect(start.current.selection?.track.id == edition.second)
 }
 
 @Test func largeBookmarkIndexPreservesOrderingAndCancelsObsoleteSearches() async throws {

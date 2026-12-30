@@ -155,7 +155,7 @@ extension ReaderPlayer {
   }
 
   private var availableEpisodes: Int {
-    1 + queue.prefix(98).prefix { $0.selection != nil }.count
+    moreFavorites ? 99 : 1 + queue.prefix(98).prefix { $0.selection != nil }.count
   }
 
   var sleepChapterLimit: Int {

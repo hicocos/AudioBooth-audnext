@@ -103,7 +103,8 @@ extension ReaderPlayer {
     lastNowPlayingSecond = positionMs / 1000
     if supportsFavorites && networkAvailable, let timeline {
       let track = timeline.track(at: min(displayedMs, range.upperBound - 1)).id
-      hearts.select(item: book.id, version: timeline.mediaVersionId, track: track)
+      hearts.select(item: book.id, version: timeline.mediaVersionId, track: track, verified: favoriteSource?.approved)
+      if favoriteSource?.approved != nil { favoriteSource?.approved = nil }
     } else if hearts.target != nil {
       hearts.reset()
     }

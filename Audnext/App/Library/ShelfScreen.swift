@@ -190,6 +190,7 @@ struct FavoriteTracksList: View {
   var album: ReaderID?
   @State private var preparing = false
   @State private var command: Task<Void, Never>?
+  @State private var choosing = ReaderID()
   @State private var problem: String?
   @Environment(ReaderContext.self) private var reader
   @State private var store = PageStore<FavoriteTrack>()
@@ -201,7 +202,7 @@ struct FavoriteTracksList: View {
         if let problem { StatusLine(problem) }
         if !store.items.isEmpty && reader.rules.webPlayback {
           Button {
-            if preparing { command?.cancel() } else { command = Task { await playAll() } }
+            if preparing { cancelSelection() } else { start() }
           } label: {
             Label(
               preparing ? "正在整理单集，点此取消" : album == nil ? "全部单集连播" : "本专辑收藏连播",
@@ -216,7 +217,7 @@ struct FavoriteTracksList: View {
         ForEach(store.items) { favorite in
           HStack(spacing: 10) {
             Button {
-              if let selected = request(favorite) { reader.play(selected) }
+              if let selected = favorite.request { start(from: selected.id) }
             } label: {
               HStack(spacing: 12) {
                 BookArtwork(cover: favorite.item.cover, title: favorite.item.title, radius: 9)
@@ -233,10 +234,12 @@ struct FavoriteTracksList: View {
             }
             .buttonStyle(.plain).disabled(favorite.selection == nil || !reader.rules.webPlayback)
             Menu {
-              if let chosen = request(favorite), reader.rules.webPlayback {
-                Button("从这集开始连播", systemImage: "play.circle") {
-                  command = Task { await playAll(from: chosen.id) }
-                }.disabled(preparing)
+              if let chosen = favorite.request, reader.rules.webPlayback {
+                Button("从这集开始连播", systemImage: "play.circle") { start(from: chosen.id) }
+                Button("只播放这一集", systemImage: "play") {
+                  cancelSelection()
+                  reader.play(chosen, then: [], preview: AlbumPreview(favorite.item))
+                }
               }
               NavigationLink(value: ReaderRoute.book(favorite.item.id, preview: AlbumPreview(favorite.item))) {
                 Label("专辑详情", systemImage: "book")
@@ -262,50 +265,53 @@ struct FavoriteTracksList: View {
     }
     .task(id: reader.library.tracksChanged) { await load(false) }
     .refreshable { await load(false) }
-    .onDisappear { command?.cancel() }
+    .onDisappear { cancelSelection() }
     .sheet(item: $pick) { favorite in
       AddToCollection(members: [CollectionMember(favorite.item.id, track: favorite.track.id)])
     }
   }
 
-  private func playAll(from selection: CollectionMember? = nil) async {
-    guard !preparing else { return }
-    preparing = true
-    problem = nil
-    defer { preparing = false; command = nil }
-    do {
-      let revision = reader.library.tracksChanged
-      let requests = try await reader.api.allFavoriteRequests(album: album)
-      guard reader.active, !Task.isCancelled else { return }
-      guard reader.library.tracksChanged == revision else {
-        problem = "收藏已变化，请重新开始连播。"
-        return
-      }
-      guard !requests.isEmpty else {
-        problem = "收藏的音频暂时都不可播放。"
-        return
-      }
-      let index: Int
-      if let selection {
-        guard let selected = requests.firstIndex(where: { $0.id == selection }) else {
-          problem = "这集已移除或音频版本有变化，请刷新收藏后重试。"
-          return
-        }
-        index = selected
-      } else {
-        index = 0
-      }
-      reader.play(
-        requests[index],
-        then: Array(requests.dropFirst(index + 1)),
-        precededBy: Array(requests.prefix(index))
-      )
-    } catch { if !Task.isCancelled { problem = ReaderError.message(error) } }
+  private func cancelSelection() {
+    command?.cancel()
+    choosing = ReaderID()
+    command = nil
+    preparing = false
   }
 
-  private func request(_ item: FavoriteTrack) -> PlayRequest? {
-    guard let selection = item.selection else { return nil }
-    return PlayRequest(item.item.id, title: item.item.title, selection: selection)
+  private func start(from selection: CollectionMember? = nil) {
+    cancelSelection()
+    let token = choosing
+    let revision = reader.library.tracksChanged
+    let sequence = reader.playSequence
+    let prefix = Page(items: store.items, nextCursor: store.nextCursor)
+    let visited = store.visited
+    preparing = true
+    problem = nil
+    command = Task {
+      defer { if choosing == token { preparing = false; command = nil } }
+      do {
+        let start = try await reader.api.favoriteStart(
+          album: album,
+          visible: prefix,
+          visited: visited,
+          selected: selection
+        )
+        guard reader.active, !Task.isCancelled, choosing == token, sequence == reader.playSequence else { return }
+        guard reader.library.tracksChanged == revision else {
+          problem = "收藏已变化，请重新开始连播。"
+          return
+        }
+        reader.play(
+          start.current,
+          then: start.following,
+          precededBy: start.earlier,
+          preview: start.source.preview(for: start.current),
+          favorites: start.source
+        )
+      } catch {
+        if !Task.isCancelled && choosing == token { problem = ReaderError.message(error) }
+      }
+    }
   }
 
   private func load(_ more: Bool) async {

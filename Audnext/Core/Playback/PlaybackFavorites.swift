@@ -31,12 +31,13 @@ final class PlaybackFavorites {
 
   init(api: ReaderAPI) { self.api = api }
 
-  func select(item: ReaderID, version: ReaderID, track: ReaderID) {
+  func select(item: ReaderID, version: ReaderID, track: ReaderID, verified: FavoriteTracks? = nil) {
     if let old = target, old.item == item && old.version == version && old.track == track { return }
     let reuse = target?.item == item && target?.version == version && !writing
     reset(keepSnapshot: reuse)
     let address = FavoriteTarget(item: item, version: version, track: track, binding: ReaderID())
     target = address
+    if let verified, verified.mediaVersionId == version { snapshot = Set(verified.trackIds) }
     if let snapshot { active = snapshot.contains(track) } else { fetch(address) }
   }
 

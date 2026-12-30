@@ -31,7 +31,13 @@ extension ReaderPlayer {
       play(PlayRequest(current.itemId, title: current.title, stream: preference))
       return
     }
-    play(current, then: queue, precededBy: preceding, decision: .init(choice: choice, useLocal: useLocal))
+    play(
+      current,
+      then: queue,
+      precededBy: preceding,
+      decision: .init(choice: choice, useLocal: useLocal),
+      favorites: favoriteSource
+    )
   }
 
   func openDownloaded(

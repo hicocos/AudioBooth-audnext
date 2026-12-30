@@ -350,7 +350,8 @@ final class ReaderContext {
     then queue: [PlayRequest]? = nil,
     precededBy earlier: [PlayRequest] = [],
     continuingDownload: ReaderID? = nil,
-    preview: AlbumPreview? = nil
+    preview: AlbumPreview? = nil,
+    favorites: FavoriteSource? = nil
   ) {
     guard active else { return }
     guard rules.webPlayback else {
@@ -368,7 +369,14 @@ final class ReaderContext {
       let card =
         preview ?? local.map { AlbumPreview($0.book, at: downloads.positions[$0.id]?.position.bookMs) }
         ?? library.listening.items.first(where: { $0.id == entry.itemId })?.card
-      player.play(entry, then: queue, precededBy: earlier, continuingDownload: continuingDownload, preview: card)
+      player.play(
+        entry,
+        then: queue,
+        precededBy: earlier,
+        continuingDownload: continuingDownload,
+        preview: card,
+        favorites: favorites
+      )
     }
     if tab != .player { lastReadingTab = tab }
     playSequence += 1

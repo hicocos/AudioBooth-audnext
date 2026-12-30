@@ -3,6 +3,12 @@ import Testing
 
 @testable import AudnextCore
 
+/// A seek changes the target position, never the lease's initial cursor.
+private actor RigSession {
+  private(set) var start: Int64 = 0
+  func reserve(at point: Int64) { start = point }
+}
+
 /// Two tracks with three embedded chapters. The first boundary is inside
 /// the first file. Simulated media time and system controls are independent.
 @MainActor
@@ -23,7 +29,8 @@ struct PlaybackRig {
   init(
     progressRead: (@Sendable (Edition) async throws -> ReadingProgress)? = nil,
     firstOpenDenied: Bool = false,
-    beforeFirstReservation: (@Sendable () async -> Void)? = nil
+    beforeFirstReservation: (@Sendable () async -> Void)? = nil,
+    favorites: (@Sendable (Edition, String, Int) async throws -> Response)? = nil
   ) throws {
     let book = Edition()
     let chapterList = """
@@ -35,8 +42,10 @@ struct PlaybackRig {
     @Sendable func withChapters(_ data: Data) -> Data {
       Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: #""chapters":[]"#, with: chapterList).utf8)
     }
+    let session = RigSession()
     let stub = Stub { request, count in
       let path = request.url?.path ?? ""
+      if path.contains("/track-favorites"), let favorites { return try await favorites(book, path, count) }
       if path.hasSuffix("/\(book.item)") { return Response(200, data: withChapters(book.detail)) }
       if path.hasSuffix("/skip-settings") { return Response(404) }
       if path.hasSuffix("/progress"), let progressRead {
@@ -49,14 +58,17 @@ struct PlaybackRig {
         struct Creation: Decodable { let startPosition: Position? }
         let start: Creation = try Wire.decode(from: #require(request.httpBody))
         let ms = start.startPosition?.bookMs ?? (firstOpenDenied ? 62_000 : 0)
+        await session.reserve(at: ms)
         return Response(201, data: withChapters(book.playback(at: ms, start: ms)))
       }
       if path.hasSuffix("/playback") {
         struct Target: Decodable { let position: Position }
         let target: Target = try Wire.decode(from: #require(request.httpBody))
-        return Response(200, data: withChapters(book.playback(at: target.position.bookMs)))
+        return Response(200, data: withChapters(book.playback(at: target.position.bookMs, start: await session.start)))
       }
-      if path.hasSuffix("/close") { return Response(200, data: Data(book.lease("closed").utf8)) }
+      if path.hasSuffix("/close") {
+        return Response(200, data: Data(book.lease("closed", start: await session.start).utf8))
+      }
       if path.hasSuffix("/sync/batches") { return try Edition.receipt(#require(request.httpBody)) }
       throw ReaderError.invalidResponse
     }

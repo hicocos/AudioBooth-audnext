@@ -13,7 +13,7 @@ final class PageStore<Item: Decodable & Identifiable & Sendable> {
   private(set) var retryMore = false
   @ObservationIgnored private var requestId = ReaderID()
   @ObservationIgnored private var known = Set<Item.ID>()
-  @ObservationIgnored private var visited = Set<String>()
+  @ObservationIgnored private(set) var visited = Set<String>()
 
   func cancelRead() {
     requestId = ReaderID()

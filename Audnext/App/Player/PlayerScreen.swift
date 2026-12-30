@@ -306,6 +306,15 @@ struct PlayerScreen: View {
           FavoriteTrackButton()
         }
       }
+      if player.checkingFavorites {
+        ProgressView("正在核对收藏音频").font(.subheadline).controlSize(.small)
+      } else if let issue = player.favoriteIssue {
+        if player.favoriteRetry != nil {
+          StatusLine(issue) { player.retryFavorites() }
+        } else {
+          StatusLine(issue)
+        }
+      }
       if case .failed(let text) = player.state {
         StatusLine(text) { player.resume() }
         NavigationLink(value: ReaderRoute.diagnostics(current.itemId)) {

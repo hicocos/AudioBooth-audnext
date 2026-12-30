@@ -49,7 +49,8 @@ struct SimulatorPreview: View {
         if mode == "sleep" { view.settings.theme = "dark" }
         if [
           "player", "night", "effects", "repeat", "speed", "sleep", "captions", "chapters", "wide", "large", "queue",
-          "skip", "choose-download", "large-choose-download", "review-tracks", "undo",
+          "skip", "choose-download", "large-choose-download", "review-tracks", "undo", "favorite-queue",
+          "favorite-player",
         ].contains(
           mode
         ) {
@@ -71,6 +72,16 @@ struct SimulatorPreview: View {
             view.player.current = entries[0]
             view.player.queue =
               Array(entries.dropFirst()) + fixture.samples.dropFirst().map { PlayRequest($0.id, title: $0.title) }
+          }
+          if ["favorite-queue", "favorite-player"].contains(mode),
+            let timeline = detail.timeline, let album = fixture.samples.first
+          {
+            let entries = timeline.tracks.map {
+              FavoriteTrack(item: album, track: $0, playable: true, mediaVersionId: timeline.mediaVersionId)
+            }
+            let start = try await api.favoriteStart(album: album.id, visible: Page(items: entries, nextCursor: "later"))
+            view.player.current = start.current
+            view.player.replaceFollowing(start.following, after: start.current, favorites: start.source)
           }
           if mode == "skip" { view.player.positionMs = 78_300 }
           if mode == "undo" {
@@ -217,7 +228,7 @@ struct SimulatorPreview: View {
     case "inspect": DownloadBatchSheet(mode: .inspect, reader: reader)
     case "storage": DownloadBatchSheet(mode: .remove, reader: reader)
     case "skip": if let item = reader.player.book?.id { SkipEditor(item: item) }
-    case "queue": PlaybackQueueSheet()
+    case "queue", "favorite-queue": PlaybackQueueSheet()
     case "export": NavigationStack { RecordExportScreen() }
     case "chapters":
       if let book = reader.player.book { ChapterSheet(book: book, position: reader.player.positionMs) }

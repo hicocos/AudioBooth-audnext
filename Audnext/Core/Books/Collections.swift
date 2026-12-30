@@ -27,7 +27,11 @@ struct FavoriteTrack: Decodable, Identifiable, Sendable {
   let mediaVersionId: ReaderID
   var id: ReaderID { track.id }
   var selection: TrackSelection? {
-    guard playable, mediaVersionId == item.mediaVersionId, track.ordinal > 0, track.durationMs > 0, track.offsetMs >= 0
+    guard playable, !item.id.isEmpty, !mediaVersionId.isEmpty, !track.id.isEmpty,
+      item.availability == "available", item.card?.hasAudio != false, !item.title.isEmpty,
+      mediaVersionId == item.mediaVersionId, track.ordinal > 0, track.durationMs > 0, track.offsetMs >= 0,
+      track.offsetMs <= 9_007_199_254_740_991 - track.durationMs,
+      track.offsetMs + track.durationMs <= (item.durationMs ?? 9_007_199_254_740_991)
     else { return nil }
     return TrackSelection(version: mediaVersionId, track: track)
   }

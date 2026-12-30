@@ -104,6 +104,7 @@ struct SleepPanel: View {
           } header: {
             Text(player.current?.selection == nil ? "按章节 · 包含当前章" : "按选集顺序 · 包含当前集")
           } footer: {
+            if player.moreFavorites { Text("收藏连播可跨页定时。若剩余集数不足，将在最后一集结束时暂停。") }
             if player.loop != nil { Text("按集定时会结束片段复听。") }
           }
         }
