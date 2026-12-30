@@ -2,16 +2,13 @@ import SwiftUI
 
 struct ReadingHistoryScreen: View {
   @Environment(ReaderContext.self) private var reader
-  @Environment(\.readerMotion) private var motion
   @State private var selection: Tab
-  @State private var visited: Set<Tab>
   @State private var drafts: [Tab: String] = [:]
   @State private var terms: [Tab: String] = [:]
   private enum Tab: Hashable { case unfinished, completed, local }
   init(completed: Bool = false) {
     let first: Tab = completed ? .completed : .unfinished
     _selection = State(initialValue: first)
-    _visited = State(initialValue: [first])
   }
   private struct Search: Equatable {
     let tab: Tab
@@ -27,7 +24,7 @@ struct ReadingHistoryScreen: View {
           Text("未听完").tag(Tab.unfinished)
           Text("已听完").tag(Tab.completed)
         }.pickerStyle(.segmented).padding(.horizontal, 18).padding(.top, 8)
-        historyPages
+        ServerHistory(selection: $selection, terms: terms)
       } else {
         Label("当前离线 · 只显示这台 iPhone 的记录", systemImage: "wifi.slash")
           .font(.footnote).foregroundStyle(Color.muted).padding(.top, 10)
@@ -48,22 +45,46 @@ struct ReadingHistoryScreen: View {
       // when returning to the online history.
       if !Task.isCancelled { terms[search.tab] = search.text.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
-    .onChange(of: selection) { _, value in visited.insert(value) }
   }
 
-  // Keep both scroll positions after the first visit. A horizontal flick
-  // also works over a result row, an empty page, or a pull-to-refresh list.
-  private var historyPages: some View {
-    GeometryReader { proxy in
-      let width = proxy.size.width
-      ZStack {
-        page(.unfinished, filter: .inProgress, offset: -width)
-        page(.completed, filter: .completed, offset: width)
+  /// Keep the library picker and count stationary. Only the results scroll
+  /// and switch. Detaching the online view also drops both sets of results.
+  private struct ServerHistory: View {
+    @Environment(ReaderContext.self) private var reader
+    @Environment(\.readerMotion) private var motion
+    @Binding var selection: Tab
+    let terms: [Tab: String]
+    @State private var visited: Set<Tab> = []
+    @State private var unfinished = CatalogPages<Input, BookSummary>()
+    @State private var completed = CatalogPages<Input, BookSummary>()
+    private struct Input: Equatable {
+      let filter: CatalogFilter
+      let revision: Int
+    }
+
+    var body: some View {
+      let current = selection == .completed ? completed : unfinished
+      VStack(spacing: 0) {
+        HStack {
+          LibraryPicker()
+          Spacer()
+          if current.loaded {
+            Text("本页 \(current.items.count) 本").font(.caption).foregroundStyle(Color.muted)
+              .fixedSize(horizontal: true, vertical: false)
+          }
+        }.padding(.horizontal, 18)
+        GeometryReader { proxy in
+          let width = proxy.size.width
+          ZStack {
+            page(.unfinished, store: unfinished, offset: -width)
+            page(.completed, store: completed, offset: width)
+          }
+          .frame(width: width, height: proxy.size.height)
+          .clipped()
+          .animation(motion ? .easeOut(duration: 0.2) : nil, value: selection)
+        }
       }
-      .frame(width: width, height: proxy.size.height)
-      .clipped()
       .contentShape(Rectangle())
-      .animation(motion ? .easeOut(duration: 0.2) : nil, value: selection)
       .simultaneousGesture(
         DragGesture(minimumDistance: 30).onEnded { value in
           let delta = value.translation
@@ -71,54 +92,36 @@ struct ReadingHistoryScreen: View {
           selection = delta.width < 0 ? .completed : .unfinished
         }
       )
+      .onChange(of: selection, initial: true) { _, value in visited.insert(value) }
     }
-  }
 
-  @ViewBuilder private func page(_ tab: Tab, filter: CatalogFilter.Listening, offset: CGFloat) -> some View {
-    if visited.contains(tab) || selection == tab {
-      ServerHistory(state: filter, term: terms[tab, default: ""])
-        .offset(x: selection == tab ? 0 : offset)
-        .allowsHitTesting(selection == tab)
-        .accessibilityHidden(selection != tab)
-    }
-  }
-}
-
-private struct ServerHistory: View {
-  let state: CatalogFilter.Listening
-  let term: String
-  @Environment(ReaderContext.self) private var reader
-  private struct Input: Equatable {
-    let filter: CatalogFilter
-    let revision: Int
-  }
-  @State private var store = CatalogPages<Input, BookSummary>()
-
-  var body: some View {
-    let filter = CatalogFilter(
-      library: reader.library.selectedLibrary,
-      text: term,
-      sort: term.isEmpty ? .title : .relevance,
-      listening: state
-    )
-    let input = Input(filter: filter, revision: reader.library.changes)
-    VStack(spacing: 0) {
-      HStack {
-        LibraryPicker()
-        Spacer()
-        if store.loaded { Text("本页 \(store.items.count) 本").font(.caption).foregroundStyle(Color.muted) }
-      }.padding(.horizontal, 18)
-      CatalogViewport(
-        store: store,
-        query: input,
-        empty: "暂无匹配的收听记录",
-        load: { move in
-          await store.load(input, move: move) { cursor, numbered in
-            try await reader.api.books(filter, cursor: cursor, numbered: numbered)
+    @ViewBuilder private func page(_ tab: Tab, store: CatalogPages<Input, BookSummary>, offset: CGFloat) -> some View {
+      let visible = selection == tab
+      if visited.contains(tab) || visible {
+        let term = terms[tab, default: ""]
+        let filter = CatalogFilter(
+          library: reader.library.selectedLibrary,
+          text: term,
+          sort: term.isEmpty ? .title : .relevance,
+          listening: tab == .completed ? .completed : .inProgress
+        )
+        let input = Input(filter: filter, revision: reader.library.changes)
+        CatalogViewport(
+          store: store,
+          query: input,
+          empty: "暂无匹配的收听记录",
+          load: { move in
+            await store.load(input, move: move) { cursor, numbered in
+              try await reader.api.books(filter, cursor: cursor, numbered: numbered)
+            }
           }
+        ) {
+          BookResults(books: store.items, grid: false)
         }
-      ) {
-        BookResults(books: store.items, grid: false)
+        .offset(x: visible ? 0 : offset)
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+        .accessibilityHidden(!visible)
       }
     }
   }

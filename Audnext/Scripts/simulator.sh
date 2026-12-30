@@ -107,7 +107,8 @@ check_interactions() {
     -destination "platform=iOS Simulator,id=$target,arch=$sim_arch" \
     -parallel-testing-enabled NO -resultBundlePath "$bundle" >"$log" 2>&1 || status=$?
   if [[ "$status" != 0 ]]; then
-    tail -160 "$log"
+    grep -E 'Test Case |: error:|XCTAssert|Asynchronous wait' "$log" || true
+    tail -120 "$log"
     # The app has already exited. Use the state seen by XCTest, not a
     # screenshot of the simulator's home screen. Only export sample images.
     if [[ "$capture" == true && -d "$bundle" ]]; then

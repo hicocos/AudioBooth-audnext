@@ -88,19 +88,26 @@ final class ReaderFlowTests: XCTestCase {
     XCTAssertTrue(unfinished.isSelected)
     let readingList = app.staticTexts["本页 7 本"]
     let finishedList = app.staticTexts["本页 5 本"]
+    let readingBook = app.buttons["播放 海风来信"].firstMatch
+    let finishedBook = app.buttons["播放 沉睡的港口"].firstMatch
     XCTAssertTrue(readingList.waitForExistence(timeout: 12))
+    wait(readingBook, for: "hittable == true")
     let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.5))
     let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.5))
     right.press(forDuration: 0.06, thenDragTo: left)
     record(app, "finished-after-swipe")
     XCTAssertTrue(finishedList.waitForExistence(timeout: 12))
+    wait(finishedBook, for: "hittable == true")
     XCTAssertTrue(finished.isSelected)
     XCTAssertFalse(readingList.exists)
+    XCTAssertFalse(readingBook.exists && readingBook.isHittable)
     left.press(forDuration: 0.06, thenDragTo: right)
     record(app, "unfinished-after-swipe")
     XCTAssertTrue(readingList.waitForExistence(timeout: 12))
+    wait(readingBook, for: "hittable == true")
     XCTAssertTrue(unfinished.isSelected)
     XCTAssertFalse(finishedList.exists)
+    XCTAssertFalse(finishedBook.exists && finishedBook.isHittable)
   }
 }
 #endif
