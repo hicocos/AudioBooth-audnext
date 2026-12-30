@@ -30,6 +30,7 @@
 		1BC799BF010A785F0A9E245A /* RecommendationDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AD3B24DFFEF5762BA7E233F /* RecommendationDeck.swift */; };
 		1FE71FDCEB5B50D62AFB3126 /* ReadingHistoryScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1AB743414A7EA66AB9A83CC /* ReadingHistoryScreen.swift */; };
 		21657B501E70041D7AAFA6AE30219BB0 /* TimeJumpSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C62FBDA352CE4B84897A4F3A5DBDA9FF /* TimeJumpSheet.swift */; };
+		255A3CDCCFCC2D08ED4F71D0 /* ReaderFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A07518154EF099E280449F4 /* ReaderFlowTests.swift */; };
 		272530E32CB734C0D13B0F7A46EE20B7 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 84008BBE94AC3F011E6768FCE697D64B /* Foundation.framework */; };
 		27E1A56FA9FCBBEFFAA5E5D2 /* BoundedSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A9963AEC6DCAAB4B42C6EDD /* BoundedSession.swift */; };
 		2960CF385651066790B220D1530C4585 /* DeviceFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3574F68CA75A3891DAF1802966C74472 /* DeviceFiles.swift */; };
@@ -177,6 +178,16 @@
 		FFEB7AE5D33E49F4C2EC3166879671D3 /* ListeningScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8013DB47A535A336D0EC589DDCF776AC /* ListeningScreen.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		B85C16ED85D58FF2189B1C98 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8DDDE17D5E1C6505095D56BAED5A0E0C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F1CE83638B60DB82D619C0A99CF69AE1;
+			remoteInfo = Audnext;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		0034E0861C7CCE8FAD25741A225C0660 /* AudnextApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudnextApp.swift; sourceTree = "<group>"; };
 		0069DC4F909AFECAAD327B2D /* RenewalScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RenewalScreen.swift; sourceTree = "<group>"; };
@@ -213,6 +224,7 @@
 		30D77236C07A6C0648E34F8D /* ConnectionCheck.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConnectionCheck.swift; sourceTree = "<group>"; };
 		31A31978D18EA03060C605EDA58AF50E /* Transport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Transport.swift; sourceTree = "<group>"; };
 		336705BC89B6C7359F926681 /* LocalNetwork.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocalNetwork.swift; sourceTree = "<group>"; };
+		336CE96E2DB6279BDAFA49B9 /* AudnextUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AudnextUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		34E2237E7E8CF272FFE9B5B2 /* PasswordRecoveryScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PasswordRecoveryScreen.swift; sourceTree = "<group>"; };
 		3574F68CA75A3891DAF1802966C74472 /* DeviceFiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceFiles.swift; sourceTree = "<group>"; };
 		3584B64F7B2ECE205F699AB6 /* AccountSecurity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccountSecurity.swift; sourceTree = "<group>"; };
@@ -229,6 +241,7 @@
 		44643CBE2520F97765DACB4E /* SimulatorPreview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SimulatorPreview.swift; sourceTree = "<group>"; };
 		44A3C952F9448FD144B18CEB /* DownloadTools.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DownloadTools.swift; sourceTree = "<group>"; };
 		49B2136A773205C7F1E28BACDF575A9D /* ListeningHistory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ListeningHistory.swift; sourceTree = "<group>"; };
+		4A07518154EF099E280449F4 /* ReaderFlowTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReaderFlowTests.swift; sourceTree = "<group>"; };
 		4BF4E0624199C1DEDC9A57BD /* MembershipScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MembershipScreen.swift; sourceTree = "<group>"; };
 		4C889920A98F4B3173639D283E67AB57 /* PlaybackQueue.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlaybackQueue.swift; sourceTree = "<group>"; };
 		4D60ABB882201B578AD7F515 /* CatalogPages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CatalogPages.swift; sourceTree = "<group>"; };
@@ -354,6 +367,13 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		3E56C55CE6603B333AB80A31 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D6FD55E5ADAB2FE6F0F187F4218B31E4 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -365,6 +385,15 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		02B5C8489BFDEC059E0B27BA /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				4A07518154EF099E280449F4 /* ReaderFlowTests.swift */,
+			);
+			name = UITests;
+			path = UITests;
+			sourceTree = "<group>";
+		};
 		0F96555A874D881F96054037A69061CC /* App */ = {
 			isa = PBXGroup;
 			children = (
@@ -406,6 +435,7 @@
 				C7EC5CC3D7BEBB48514E75FB9B5AEBF4 /* Resources */,
 				D2CA338C3BCEFBE66D3DE4D2 /* DSP */,
 				AEB0884681634069590329C4 /* CHANGELOG.md */,
+				02B5C8489BFDEC059E0B27BA /* UITests */,
 			);
 			sourceTree = "<group>";
 		};
@@ -611,6 +641,7 @@
 			isa = PBXGroup;
 			children = (
 				25A57FF304FEE22AA2554E1143977F8B /* Audnext.app */,
+				336CE96E2DB6279BDAFA49B9 /* AudnextUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -724,6 +755,24 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		51EBCA2B557084B3CD5D2B28 /* AudnextUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8E5E89FEFD65F35D3CA1E47B /* Build configuration list for PBXNativeTarget "AudnextUITests" */;
+			buildPhases = (
+				3EEEB6EACC9B939652E924A8 /* Sources */,
+				3E56C55CE6603B333AB80A31 /* Frameworks */,
+				8AC76C2B3103DEAC7222423A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5E63F0E55127295C8FAB1556 /* PBXTargetDependency */,
+			);
+			name = AudnextUITests;
+			productName = AudnextUITests;
+			productReference = 336CE96E2DB6279BDAFA49B9 /* AudnextUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		F1CE83638B60DB82D619C0A99CF69AE1 /* Audnext */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 46E9316425FCBB34DD0547B29FDECB38 /* Build configuration list for PBXNativeTarget "Audnext" */;
@@ -750,6 +799,10 @@
 				LastSwiftUpdateCheck = 1600;
 				LastUpgradeCheck = 1620;
 				TargetAttributes = {
+					51EBCA2B557084B3CD5D2B28 = {
+						CreatedOnToolsVersion = 26.3;
+						TestTargetID = F1CE83638B60DB82D619C0A99CF69AE1;
+					};
 					F1CE83638B60DB82D619C0A99CF69AE1 = {
 						CreatedOnToolsVersion = 16.2;
 						ProvisioningStyle = Automatic;
@@ -772,11 +825,19 @@
 			projectRoot = "";
 			targets = (
 				F1CE83638B60DB82D619C0A99CF69AE1 /* Audnext */,
+				51EBCA2B557084B3CD5D2B28 /* AudnextUITests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		8AC76C2B3103DEAC7222423A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C6FF1A87435B3B4AC4EDFA2511CBE584 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -961,9 +1022,42 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		3EEEB6EACC9B939652E924A8 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				255A3CDCCFCC2D08ED4F71D0 /* ReaderFlowTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		5E63F0E55127295C8FAB1556 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = Audnext;
+			target = F1CE83638B60DB82D619C0A99CF69AE1 /* Audnext */;
+			targetProxy = B85C16ED85D58FF2189B1C98 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		3F5F46426646A5AF8840DDC7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.audnext.preview.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = Audnext;
+			};
+			name = Debug;
+		};
 		7CEA1C3BF17EDFD85184E5C96E42DBC0 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1119,6 +1213,22 @@
 			};
 			name = Release;
 		};
+		D3466049518139E88A7CF754 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.audnext.preview.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = Audnext;
+			};
+			name = Release;
+		};
 		E17E6CD784E96908E51075F87AF1CFDF /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 6D8D2A7F2405AED1C94FAD7C02A0D363 /* Signing.xcconfig */;
@@ -1158,6 +1268,15 @@
 			buildConfigurations = (
 				C63A15AD067DC2F8A8B0D1145D87E889 /* Release */,
 				E17E6CD784E96908E51075F87AF1CFDF /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		8E5E89FEFD65F35D3CA1E47B /* Build configuration list for PBXNativeTarget "AudnextUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D3466049518139E88A7CF754 /* Release */,
+				3F5F46426646A5AF8840DDC7 /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

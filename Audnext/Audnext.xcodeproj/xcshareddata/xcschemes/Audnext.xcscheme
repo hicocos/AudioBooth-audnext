@@ -37,6 +37,17 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "51EBCA2B557084B3CD5D2B28"
+               BuildableName = "AudnextUITests.xctest"
+               BlueprintName = "AudnextUITests"
+               ReferencedContainer = "container:Audnext.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

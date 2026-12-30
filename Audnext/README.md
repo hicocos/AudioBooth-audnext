@@ -32,7 +32,7 @@ xcodebuild -workspace Audnext.xcworkspace -scheme Audnext \
   CODE_SIGN_IDENTITY="-" build
 ```
 
-在 Mac 上执行 `Audnext/Scripts/package-ipa.sh` 可生成未签名的真机 IPA 和 SHA-256 校验文件，输出在 `Audnext/build/`。GitHub 上也可以从 Actions 页手动运行 **Build Audnext IPA**。流程使用只读仓库权限，不需要上传证书。勾选模拟器检查后会单独构建 Debug 版，在本地示例书库中验证播放和界面。真机 Release 不包含示例书库或静音测试音频。
+在 Mac 上执行 `Audnext/Scripts/package-ipa.sh` 可生成未签名的真机 IPA 和 SHA-256 校验文件，输出在 `Audnext/build/`。GitHub 上也可以从 Actions 页手动运行 **Build Audnext IPA**。流程使用只读仓库权限，不需要上传证书。勾选模拟器检查后会单独构建 Debug 版，在本地示例书库中验证播放和界面。执行 `Audnext/Scripts/simulator.sh` 可重复播放与手势检查并保存截图，设置 `AUDNEXT_CAPTURE=false` 可跳过截图。交互用例位于独立的 `AudnextUITests` 模拟器目标中。真机 Release 不包含示例书库或静音测试音频。
 
 ## 连接站点
 

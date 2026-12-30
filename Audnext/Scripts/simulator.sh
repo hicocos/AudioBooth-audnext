@@ -64,9 +64,11 @@ trap cleanup EXIT
 xcodebuild -quiet -workspace Audnext.xcworkspace -scheme Audnext \
   -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device,arch=$sim_arch" \
   -derivedDataPath "$work/DerivedData" CODE_SIGN_IDENTITY="-" \
-  PRODUCT_BUNDLE_IDENTIFIER=com.audnext.preview \
-  SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG AUDNEXT_SCREENSHOTS" build
+  AUDNEXT_BUNDLE_ID=com.audnext.preview \
+  SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG AUDNEXT_SCREENSHOTS" build-for-testing
 app="$work/DerivedData/Build/Products/Debug-iphonesimulator/Audnext.app"
+plans=("$work"/DerivedData/Build/Products/*.xctestrun)
+[[ ${#plans[@]} -eq 1 && -s "${plans[0]}" ]]
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 xcrun simctl status_bar "$device" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
@@ -88,6 +90,29 @@ check_audio() {
   xcrun simctl terminate "$target" com.audnext.preview
 }
 check_audio "$device"
+
+check_interactions() {
+  local target="$1" bundle="$work/$1.xcresult" status=0
+  xcodebuild -quiet test-without-building -xctestrun "${plans[0]}" \
+    -destination "platform=iOS Simulator,id=$target,arch=$sim_arch" \
+    -parallel-testing-enabled NO -resultBundlePath "$bundle" || status=$?
+  if [[ "$status" != 0 && "$capture" == true ]]; then
+    xcrun simctl io "$target" screenshot "$out/failed-interactions-$target.png" || true
+  fi
+  xcrun xcresulttool get test-results summary --path "$bundle" > "$work/results.json"
+  python3 - "$work/results.json" <<'PY'
+import json, sys
+summary = json.load(open(sys.argv[1]))
+for failure in summary.get("testFailures", []):
+    print(failure.get("testName"), failure.get("failureText", "")[:600])
+count = summary["totalTestCount"]
+if summary["result"] != "Passed" or count < 4 or count != summary["passedTests"]:
+    raise SystemExit("Incomplete simulator interaction checks")
+print("Reader interactions passed:", count)
+PY
+  return "$status"
+}
+check_interactions "$device"
 
 capture_layouts() {
   local target="$1" prefix="$2" screen name data marker attempt deadline
@@ -148,6 +173,7 @@ if [[ -n "$small" ]]; then
   xcrun simctl install "$small" "$app"
   xcrun simctl status_bar "$small" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
   check_audio "$small"
+  check_interactions "$small"
   if [[ "$capture" == true ]]; then
     capture_layouts "$small" "small-" home long-home mini book cached-album cached-shelf preparing player favorite-player favorite-queue history sleep search journal login renewal recovery wide preferences choose-download downloads update
   fi
