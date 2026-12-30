@@ -20,7 +20,8 @@ enum AlbumTab: String, CaseIterable {
 
 struct AlbumTabBar: View {
   @Binding var selection: AlbumTab
-  var reveal: (() -> Void)?
+  var docked = false
+  var reveal: @MainActor () -> Void = {}
 
   var body: some View {
     HStack(spacing: 8) {
@@ -29,7 +30,7 @@ struct AlbumTabBar: View {
           Text(tab.rawValue).tag(tab)
         }
       }.pickerStyle(.segmented)
-      if let reveal { SymbolButton("返回专辑信息", "arrow.up.to.line") { reveal() } }
+      if docked { SymbolButton("返回专辑信息", "arrow.up.to.line") { reveal() } }
     }.frame(minHeight: 52).padding(.horizontal, 18)
   }
 }
@@ -61,34 +62,11 @@ struct AlbumSections: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      AlbumTabBar(selection: $selection, reveal: docked ? revealOverview : nil)
+      AlbumTabBar(selection: $selection, docked: docked) { revealOverview() }
       ZStack(alignment: .top) {
         ForEach(AlbumTab.allCases, id: \.self) { tab in
           if visited.contains(tab) || tab == selection {
-            AlbumPane(docked: docked, revealOverview: revealOverview) { inner in
-              if browsing && tab != .chapters {
-                ContentUnavailableView(
-                  "联网刷新后查看" + tab.rawValue,
-                  systemImage: tab == .bookmarks ? "bookmark" : "books.vertical"
-                )
-              } else {
-                switch tab {
-                case .chapters:
-                  if let timeline = book.timeline {
-                    directory(timeline, proxy: inner)
-                  } else {
-                    ContentUnavailableView("暂无可用音频", systemImage: "waveform.slash")
-                  }
-                case .bookmarks:
-                  BookmarkSheet(book: book, embedded: true, refresh: refresh, albumPosition: position)
-                case .related:
-                  RelatedBooks(book: book, refresh: refresh)
-                }
-              }
-            }
-            .opacity(tab == selection ? 1 : 0)
-            .accessibilityHidden(tab != selection)
-            .allowsHitTesting(tab == selection)
+            pane(tab)
           }
         }
       }
@@ -103,6 +81,39 @@ struct AlbumSections: View {
       $0.frame(in: .named(book.id)).minY < 1
     } action: {
       docked = $0
+    }
+  }
+
+  private func pane(_ tab: AlbumTab) -> some View {
+    AlbumPane(docked: docked, revealOverview: revealOverview) { inner in
+      content(for: tab, proxy: inner)
+    }
+    .opacity(tab == selection ? 1 : 0)
+    .accessibilityHidden(tab != selection)
+    .allowsHitTesting(tab == selection)
+  }
+
+  @ViewBuilder
+  private func content(for tab: AlbumTab, proxy: ScrollViewProxy) -> some View {
+    switch tab {
+    case .chapters:
+      if let timeline = book.timeline {
+        directory(timeline, proxy: proxy)
+      } else {
+        ContentUnavailableView("暂无可用音频", systemImage: "waveform.slash")
+      }
+    case .bookmarks:
+      if browsing {
+        ContentUnavailableView("联网刷新后查看书签", systemImage: "bookmark")
+      } else {
+        BookmarkSheet(book: book, embedded: true, refresh: refresh, albumPosition: position)
+      }
+    case .related:
+      if browsing {
+        ContentUnavailableView("联网刷新后查看相关作品", systemImage: "books.vertical")
+      } else {
+        RelatedBooks(book: book, refresh: refresh)
+      }
     }
   }
 
