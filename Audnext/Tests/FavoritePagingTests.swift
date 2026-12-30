@@ -382,3 +382,121 @@ func aChangedTimelineNeverRedirectsAnExplicitFavoriteOrLeavesASpinner(_ exact: B
   if case .failed = player.state {} else { Issue.record("A stale opening cannot remain in the loading state") }
   await player.shutDown()
 }
+
+@Test(arguments: ["manual", "ended", "timer", "previous"]) @MainActor
+func disappearingFavoritesLeaveNoDeadQueueOrPendingTimer(_ event: String) async throws {
+  let rig = try PlaybackRig(favorites: { book, path, count in
+    if path.hasSuffix("/track-favorites") { return Response(200, data: shelfPage([book.row(1), book.row(2)])) }
+    return try book.membership(count == 1 ? nil : [])
+  })
+  defer { rig.clean() }
+  let player = rig.player
+  if event == "previous" {
+    try await rig.playShelf(startOn: 2, visible: [1, 2], later: false)
+    rig.output.tick(8_100)
+    player.previous()
+  } else {
+    try await rig.playShelf()
+    if event != "ended" { player.setSleep(chapters: 3) }
+    if event == "manual" {
+      rig.output.tick(12_345)
+      player.next()
+    } else {
+      rig.output.tick(60_000)
+    }
+  }
+  await rig.finishFavoriteStep()
+  #expect(!player.checkingFavorites && !player.moreFavorites && !player.hasSequence)
+  #expect(player.queue.isEmpty && player.preceding.isEmpty)
+  switch event {
+  case "previous":
+    #expect(player.state == .playing && player.positionMs == 68_100)
+    #expect(player.notice?.contains("前面") == true && player.current?.id == rig.episodes[1].id)
+  case "manual":
+    #expect(player.current?.id == rig.episodes[0].id && player.state == .playing)
+    #expect(player.positionMs == 12_345 && player.sleep == .episodes(1))
+    rig.output.tick(60_000)
+    #expect(player.sleep == nil && player.state == .paused)
+  case "timer":
+    #expect(player.state == .paused && !player.wantsPlayback && player.sleep == nil)
+    #expect(player.positionMs == 60_000 && player.current?.id == rig.episodes[0].id)
+  default:
+    #expect(player.state == .idle && player.current == nil && player.savedQueue == nil)
+  }
+  let saved = try SavedPlaybackQueue.read(from: rig.files)
+  #expect(saved == player.savedQueue && saved?.following.isEmpty != false && saved?.preceding == nil)
+  await player.shutDown()
+}
+
+@Test @MainActor func shortenTimerDuringFavoritePageReadHonorsThePendingStop() async throws {
+  let gate = AsyncStream<Void>.makeStream()
+  let started = AsyncStream<Void>.makeStream()
+  let rig = try PlaybackRig(favorites: { book, path, _ in
+    if path.hasSuffix("/track-favorites") {
+      started.continuation.finish()
+      for await _ in gate.stream { break }
+      return Response(200, data: shelfPage([book.row(2)]))
+    }
+    return try book.membership()
+  })
+  defer { rig.clean(); gate.continuation.finish() }
+  let player = rig.player
+  try await rig.playShelf()
+  player.setSleep(chapters: 3)
+  rig.output.tick(60_000)
+  for await _ in started.stream { break }
+  player.setSleep(chapters: 1)
+  gate.continuation.finish()
+  await rig.finishFavoriteStep()
+  #expect(player.state == .paused && player.resumeAtChapter && player.sleep == nil)
+  #expect(player.current?.id == rig.episodes[0].id && player.queue.first?.id == rig.episodes[1].id)
+  #expect(player.savedQueue?.current.id == rig.episodes[1].id)
+  player.resume()
+  await rig.finishFavoriteStep()
+  #expect(player.current?.id == rig.episodes[1].id && player.state == .playing)
+  await player.shutDown()
+}
+
+@Test(arguments: ["clear", "replace", "undo", "replaceAndPause", "clearWithRemoval"]) @MainActor
+func manualQueueWhileCheckingFirstFavorite(_ mutation: String) async throws {
+  let started = AsyncStream<Void>.makeStream()
+  let release = AsyncStream<Void>.makeStream()
+  let rig = try PlaybackRig(favorites: { book, path, count in
+    if path.hasSuffix("/track-favorites") { return Response(200, data: shelfPage([book.row(2)])) }
+    if count == 1 {
+      started.continuation.finish()
+      for await _ in release.stream { break }
+    }
+    return try book.membership(mutation == "clearWithRemoval" ? [book.second] : nil)
+  })
+  defer { rig.clean(); release.continuation.finish() }
+  let player = rig.player
+  let task = Task { try await rig.playShelf(startOn: 0, visible: [1, 2], later: true) }
+  for await _ in started.stream { break }
+  let before = try #require(player.queueAnchor)
+  let edit = try #require(player.clearUpcoming(at: before))
+  if mutation == "undo" { player.undoQueueEdit(edit) }
+  let extra = PlayRequest(ReaderID(), title: "临时追加的专辑")
+  if mutation.hasPrefix("replace") {
+    let point = try #require(player.queueAnchor)
+    let added = try player.enqueue([extra], placement: .end, at: point)
+    try #require(added == 1)
+    if mutation == "replaceAndPause" { player.pause() }
+  }
+  release.continuation.finish()
+  try await task.value
+  await rig.finishFavoriteStep()
+  #expect(player.current?.id == rig.episodes[0].id)
+  switch mutation {
+  case "clearWithRemoval":
+    #expect(player.state == .failed(ReaderError.message(FavoriteStart.missing)) && !player.wantsPlayback)
+  case "undo":
+    #expect(player.moreFavorites && player.state == .playing && player.queue.map(\.id) == [rig.episodes[1].id])
+  case "replace", "replaceAndPause":
+    #expect(player.queue == [extra] && !player.moreFavorites && player.wantsPlayback == (mutation == "replace"))
+  default:
+    #expect(player.queue.isEmpty && !player.moreFavorites && player.state == .playing)
+  }
+  #expect(!player.checkingFavorites)
+  await player.shutDown()
+}
