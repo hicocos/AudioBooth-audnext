@@ -1,6 +1,51 @@
 import SwiftUI
 
-struct ChapterRow: View {
+/// Read-only chapters are plain text, with the same contrast as the live
+/// directory. No disabled play action is announced for a cached chapter.
+struct ChapterEntry: View {
+  @Environment(ReaderContext.self) private var reader
+  let book: BookDetail
+  let timeline: Timeline
+  let index: Int
+  let position: Int64
+  let browsing: Bool
+  let onDevice: Bool
+  var beforePlaying: () -> Void = {}
+
+  var body: some View {
+    let chapter = timeline.sections[index]
+    let row = ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position, browsing: browsing)
+    if browsing {
+      row
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("缓存章节，仅供浏览")
+        .accessibilityIdentifier("album.cached.chapter.\(index + 1)")
+    } else {
+      Button {
+        beforePlaying()
+        reader.play(
+          PlayRequest(
+            book.id,
+            title: book.title,
+            position: timeline.position(at: chapter.startMs),
+            download: onDevice ? timeline.mediaVersionId : nil,
+            fromDirectory: true
+          ),
+          preview: AlbumPreview(book)
+        )
+      } label: {
+        row
+      }
+      .buttonStyle(.plain)
+      .disabled(
+        !book.canPlay || !reader.rules.webPlayback || (onDevice && !reader.downloads.hasChapter(chapter, in: book))
+      )
+      .accessibilityIdentifier("album.play.chapter.\(index + 1)")
+    }
+  }
+}
+
+private struct ChapterRow: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.readerMotion) private var motion
   let book: BookDetail
@@ -128,24 +173,15 @@ struct ChapterSheet: View {
             }
             ForEach(visible, id: \.self) { index in
               if timeline.sections.indices.contains(index) {
-                let chapter = timeline.sections[index]
-                Button {
-                  dismiss()
-                  let point = timeline.position(at: chapter.startMs)
-                  let local = onDevice ? timeline.mediaVersionId : nil
-                  reader.play(
-                    PlayRequest(book.id, title: book.title, position: point, download: local, fromDirectory: true),
-                    preview: AlbumPreview(book)
-                  )
-                } label: {
-                  ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position, browsing: browsing)
-                }
-                .buttonStyle(.plain)
-                .disabled(
-                  browsing || !book.canPlay || !reader.rules.webPlayback
-                    || (onDevice && !reader.downloads.hasChapter(chapter, in: book))
-                )
-                .id(chapter.id)
+                ChapterEntry(
+                  book: book,
+                  timeline: timeline,
+                  index: index,
+                  position: position,
+                  browsing: browsing,
+                  onDevice: onDevice
+                ) { dismiss() }
+                .id(timeline.sections[index].id)
               }
             }
           }

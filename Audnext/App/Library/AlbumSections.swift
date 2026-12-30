@@ -178,28 +178,15 @@ struct AlbumSections: View {
   }
 
   private func row(_ timeline: Timeline, index: Int, onDevice: Bool) -> some View {
-    let chapter = timeline.sections[index]
-    return Button {
-      let point = timeline.position(at: chapter.startMs)
-      reader.play(
-        PlayRequest(
-          book.id,
-          title: book.title,
-          position: point,
-          download: onDevice ? timeline.mediaVersionId : nil,
-          fromDirectory: true
-        ),
-        preview: AlbumPreview(book)
-      )
-    } label: {
-      ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position, browsing: browsing)
-    }
-    .buttonStyle(.plain)
-    .disabled(
-      browsing || !book.canPlay || !reader.rules.webPlayback
-        || (onDevice && !reader.downloads.hasChapter(chapter, in: book))
+    ChapterEntry(
+      book: book,
+      timeline: timeline,
+      index: index,
+      position: position,
+      browsing: browsing,
+      onDevice: onDevice
     )
-    .id(chapter.id)
+    .id(timeline.sections[index].id)
   }
 }
 

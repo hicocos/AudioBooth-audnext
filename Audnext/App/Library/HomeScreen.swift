@@ -173,6 +173,13 @@ private struct ResumePager: View {
   @Binding var position: ReaderID?
 
   private var page: Int { cards.firstIndex { $0.id == selected.id } ?? 0 }
+  // Give every visible page the same height, even if the next cover has a
+  // longer title. Avoid reserving a third line when all names are short.
+  private var titleLines: Int {
+    if type.isAccessibilitySize { return 4 }
+    let threshold = type >= .xLarge ? 13 : 16
+    return cards.contains { $0.title.prefix(threshold + 1).count > threshold } ? 3 : 2
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -192,7 +199,7 @@ private struct ResumePager: View {
         ScrollView(.horizontal) {
           LazyHStack(spacing: 0) {
             ForEach(cards) { card in
-              ResumeFeature(book: card, paging: true)
+              ResumeFeature(book: card, titleLines: titleLines)
                 .padding(.horizontal, 16)
                 .containerRelativeFrame(.horizontal)
                 .id(card.id)
@@ -203,7 +210,7 @@ private struct ResumePager: View {
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $position)
       } else {
-        ResumeFeature(book: selected, paging: false).padding(.horizontal, 16)
+        ResumeFeature(book: selected, titleLines: nil).padding(.horizontal, 16)
       }
     }
     .padding(.top, 3).padding(.bottom, 16)
@@ -233,6 +240,7 @@ private struct ResumePager: View {
     .onTapGesture { setPage((page + 1) % cards.count) }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("续听预览")
+    .accessibilityIdentifier("home.preview")
     .accessibilityValue("第 \(page+1) 本，共 \(cards.count) 本")
     .accessibilityAdjustableAction { direction in setPage(page + (direction == .increment ? 1 : -1)) }
   }
@@ -249,7 +257,7 @@ private struct ResumeFeature: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.dynamicTypeSize) private var type
   let book: HomeResume
-  let paging: Bool
+  let titleLines: Int?
 
   private var ms: Int64 {
     book.isCurrent(reader.player) ? reader.player.clockMs : book.savedMs ?? 0
@@ -262,65 +270,82 @@ private struct ResumeFeature: View {
   }
 
   var body: some View {
-    let layout =
-      type.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-      : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
-    layout {
-      NavigationLink(value: ReaderRoute.book(book.id, preview: book.preview, source: coverSpace == nil ? nil : source))
-      {
-        BookArtwork(cover: book.cover, title: book.title, size: 360, radius: 16)
-          .frame(width: 100, height: 132)
-          .shadow(color: Color.black.opacity(0.12), radius: 8, y: 5)
-          .modifier(CoverSource(id: source, radius: 16))
-      }.buttonStyle(.plain).accessibilityLabel("查看专辑")
-      VStack(alignment: .leading, spacing: 8) {
-        NavigationLink(
-          value: ReaderRoute.book(book.id, preview: book.preview, source: coverSpace == nil ? nil : source)
+    if type.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 14) {
+          artwork
+          title
+        }
+        controls
+      }
+    } else {
+      HStack(spacing: 14) {
+        artwork
+        VStack(alignment: .leading, spacing: 8) {
+          title
+          controls
+        }.frame(maxWidth: .infinity, alignment: .leading)
+      }.frame(minHeight: 132)
+    }
+  }
+
+  private var artwork: some View {
+    NavigationLink(value: ReaderRoute.book(book.id, preview: book.preview, source: coverSpace == nil ? nil : source)) {
+      BookArtwork(cover: book.cover, title: book.title, size: 360, radius: 16)
+        .frame(width: 100, height: 132)
+        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 5)
+        .modifier(CoverSource(id: source, radius: 16))
+    }.buttonStyle(.plain).accessibilityLabel("查看专辑，\(book.title)")
+  }
+
+  private var title: some View {
+    NavigationLink(
+      value: ReaderRoute.book(book.id, preview: book.preview, source: coverSpace == nil ? nil : source)
+    ) {
+      Text(book.title).font(.title3.bold())
+        .lineLimit(titleLines ?? (type.isAccessibilitySize ? 4 : 3), reservesSpace: titleLines != nil)
+        .minimumScaleFactor(0.82).multilineTextAlignment(.leading).foregroundStyle(Color.ink)
+    }
+  }
+
+  @ViewBuilder private var controls: some View {
+    if let total = book.duration, total > 0 {
+      Text("听至 \(ListeningTime.clock(ms)) · \(ListeningTime.percent(ms, of: total))")
+        .font(.caption.monospacedDigit()).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.72)
+      ProgressView(value: ListeningTime.fraction(ms, of: total))
+    } else {
+      Text(ListeningTime.clock(ms)).font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+    }
+    if reader.rules.webPlayback, book.playable {
+      Button {
+        if book.isCurrent(reader.player) {
+          reader.openPlayer(resumePaused: true)
+        } else if let list = book.resumeList,
+          reader.online || reader.downloads.localMatch(list.current) != nil
+        {
+          reader.resumeList(list)
+        } else if reader.online {
+          reader.play(PlayRequest(book.id, title: book.title), preview: book.preview)
+        } else if let copy = reader.downloads.localMatch(
+          PlayRequest(book.id, title: book.title, download: book.version)
         ) {
-          Text(book.title).font(.title3.bold())
-            .lineLimit(type.isAccessibilitySize ? 3 : 2, reservesSpace: paging)
-            .minimumScaleFactor(0.82).multilineTextAlignment(.leading).foregroundStyle(Color.ink)
-        }
-        if let total = book.duration, total > 0 {
-          Text("听至 \(ListeningTime.clock(ms)) · \(ListeningTime.percent(ms, of: total))")
-            .font(.caption.monospacedDigit()).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.72)
-          ProgressView(value: ListeningTime.fraction(ms, of: total))
+          reader.play(PlayRequest(book.id, title: book.title, download: copy.id), preview: book.preview)
         } else {
-          Text(ListeningTime.clock(ms)).font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+          reader.message = "此版本未下载或许可已过期，请联网后重试。"
         }
-        if reader.rules.webPlayback, book.playable {
-          Button {
-            if book.isCurrent(reader.player) {
-              reader.openPlayer(resumePaused: true)
-            } else if let list = book.resumeList,
-              reader.online || reader.downloads.localMatch(list.current) != nil
-            {
-              reader.resumeList(list)
-            } else if reader.online {
-              reader.play(PlayRequest(book.id, title: book.title), preview: book.preview)
-            } else if let copy = reader.downloads.localMatch(
-              PlayRequest(book.id, title: book.title, download: book.version)
-            ) {
-              reader.play(PlayRequest(book.id, title: book.title, download: copy.id), preview: book.preview)
-            } else {
-              reader.message = "此版本未下载或许可已过期，请联网后重试。"
-            }
-          } label: {
-            Label(action, systemImage: "play.fill").font(
-              .subheadline.bold()
-            )
-            .padding(.horizontal, 15).frame(minHeight: 44)
-            .foregroundStyle(Color.onForest).background(Color.forest, in: Capsule())
-          }
-        } else {
-          NavigationLink(
-            "查看详情",
-            value: ReaderRoute.book(book.id, preview: book.preview, source: coverSpace == nil ? nil : source)
-          )
-        }
-      }.frame(maxWidth: .infinity, alignment: .leading)
-    }.frame(minHeight: 132)
+      } label: {
+        Label(action, systemImage: "play.fill").font(
+          .subheadline.bold()
+        )
+        .padding(.horizontal, 15).frame(minHeight: 44)
+        .foregroundStyle(Color.onForest).background(Color.forest, in: Capsule())
+      }
+    } else {
+      NavigationLink(
+        "查看详情",
+        value: ReaderRoute.book(book.id, preview: book.preview, source: coverSpace == nil ? nil : source)
+      )
+    }
   }
 }
 

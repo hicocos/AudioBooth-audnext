@@ -50,6 +50,7 @@ struct SimulatorPreview: View {
         if mode == "solid" { view.settings.followCover = false; view.settings.accent = .iris }
         view.library.account = try await api.account()
         view.unread = 2
+        await view.library.reloadLibraries()
         await view.library.reloadHome()
         if mode == "sleep" || mode == "night" { view.settings.nightPlayer = true }
         if mode == "sleep" { view.settings.theme = "dark" }
@@ -454,6 +455,11 @@ private struct PreviewTransport: Transport {
         "expires_at": Date.now.addingTimeInterval(3_600).ISO8601Format(), "error": NSNull(),
       ] as [String: Any]
     )
+    index["libraries"] = try json([
+      "items": [
+        ["library_id": ReaderID().description, "name": "潮汐书房", "availability": "available"]
+      ]
+    ])
     index["me/notifications/summary"] = try json(["unread": 2])
     var listening = [first]
     for card in cards.dropFirst().prefix(3) {
