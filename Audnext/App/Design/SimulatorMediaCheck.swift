@@ -3,7 +3,7 @@ import Foundation
 import MediaPlayer
 
 /// Runs in the isolated simulator build only. Exercise the app's AVFoundation
-/// adapter with local PCM silence, never with a reader's library or a network.
+/// adapter with synthetic PCM buffers, never with a reader's library or a network.
 @MainActor
 final class SimulatorMediaCheck {
   private let output: AudioPlayer
@@ -86,11 +86,50 @@ final class SimulatorMediaCheck {
       try output.play(rate: 1)
       try await wait("staged track") { active == third && latest > 125 }
       output.stop()
+      try await checkMeter()
       try await readOffline(site, login: login)
       report.append("PASS")
     } catch {
       report.append("FAIL \(step) \(failure ?? error.localizedDescription) at \(output.mediaMs ?? -1) ms")
     }
+  }
+
+  /// A silence-only check could pass even with a permanently flat meter.
+  /// Check an actual level in original sound mode, then seek into silence.
+  private func checkMeter() async throws {
+    let url = directory.appendingPathComponent("test-meter.wav")
+    defer {
+      output.stop()
+      output.setMetering(false)
+      output.setGain(1)
+      try? FileManager.default.removeItem(at: url)
+    }
+    var data = Self.silence()
+    var seed: UInt32 = 17
+    // Six seconds of low-level, repeatable test noise, followed by silence.
+    for index in 0..<(6 * 44_100) {
+      seed = seed &* 1_664_525 &+ 1_013_904_223
+      let sample = Int16(seed >> 20) - 2_048
+      data[44 + index * 2] = UInt8(truncatingIfNeeded: sample)
+      data[45 + index * 2] = UInt8(truncatingIfNeeded: sample >> 8)
+    }
+    try data.write(to: url)
+    let noise = ReaderID()
+    output.setEffects(.original, fast: false)
+    output.setGain(0.1)
+    output.setMetering(true)
+    try output.load(.file(url), at: 500, id: noise)
+    try output.play(rate: 1)
+    try await wait("original meter") {
+      guard active == noise, let rms = output.audioLevel else { return false }
+      return rms > 0.0001 && rms < 0.01
+    }
+    output.pause()
+    guard output.audioLevel == nil else { throw ReaderError.invalidResponse }
+    let silent = ReaderID()
+    guard output.seekInItem(to: 8_000, id: silent) else { throw ReaderError.unavailable }
+    try output.play(rate: 1)
+    try await wait("silent meter after seek") { active == silent && output.audioLevel == 0 }
   }
 
   private func wait(_ label: String, until complete: () -> Bool) async throws {

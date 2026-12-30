@@ -26,9 +26,9 @@ struct SimulatorPreview: View {
       guard reader == nil, mode != "login" else { return }
       do {
         let fixture = try PreviewTransport(
-          longTitle: ["long-home", "large-home", "large-book"].contains(mode),
+          longTitle: ["long-home", "large-home", "large-book", "mini"].contains(mode),
           longIntroduction: mode == "intro",
-          completed: mode == "history",
+          completed: mode == "finished-history",
           extendedTracks: ["choose-download", "large-choose-download", "review-tracks"].contains(mode)
         )
         let site = Site(origin: try Origin("https://reader.example.invalid"), store: PreviewStore(), transport: fixture)
@@ -57,11 +57,11 @@ struct SimulatorPreview: View {
           "player", "night", "black", "solid", "effects", "repeat", "speed", "sleep", "captions", "chapters", "wide",
           "large", "queue",
           "skip", "choose-download", "large-choose-download", "review-tracks", "undo", "favorite-queue",
-          "favorite-player",
+          "favorite-player", "mini",
         ].contains(
           mode
         ) {
-          view.tab = .player
+          view.tab = mode == "mini" ? .home : .player
           let detail = try await api.book(fixture.book)
           view.player.book = detail
           view.player.timeline = detail.timeline
@@ -138,13 +138,16 @@ struct SimulatorPreview: View {
           )
         }
         if mode == "discover" { view.tab = .discover }
-        if ["cached-album", "cached-search"].contains(mode) {
+        if ["cached-album", "cached-search", "cached-shelf"].contains(mode) {
           let book = try await api.book(fixture.book)
           if let ticket = await api.cache.startAlbum(book.id) { await api.cache.storeAlbum(book, ticket: ticket) }
           await api.cache.releaseMemory()
           if let cover = book.cover { _ = try? await view.covers.image(cover, size: 480) }
           view.online = false
+          view.player.networkAvailable = false
+          view.downloads.connectivity(false, permitsDownloads: true)
           await view.api.setConnectivity(false)
+          if mode == "cached-shelf" { view.tab = .shelf }
           if mode == "cached-search" { view.player.book = await api.cache.album(book.id)?.book }
         }
         if mode == "offline-shelf" {
@@ -191,6 +194,7 @@ struct SimulatorPreview: View {
     case "captions": CaptionScreen()
     case "journal": NavigationStack { ListeningJournalScreen() }
     case "history": NavigationStack { ReadingHistoryScreen() }
+    case "finished-history": NavigationStack { ReadingHistoryScreen(completed: true) }
     case "preferences": NavigationStack { PreferencesScreen() }
     case "playback-options": NavigationStack { PreferencesScreen(start: .player) }
     case "tools": NavigationStack { PreferencesScreen(start: .tools) }
