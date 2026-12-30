@@ -124,7 +124,9 @@ struct PlayerScreen: View {
       }
       Spacer()
       HStack(spacing: 6) {
-        if player.state == .playing && player.sleep == nil {
+        if player.wantsPlayback && (player.state == .loading || player.state == .buffering) {
+          ProgressView().controlSize(.small).accessibilityHidden(true)
+        } else if player.state == .playing && player.sleep == nil {
           SoundWave()
         }
         if let plan = player.sleep {
@@ -176,9 +178,13 @@ struct PlayerScreen: View {
           repeatTarget = target; panel = .loop
         }
       }
-      if player.timeline != nil { Button("字幕跟读", systemImage: "captions.bubble") { panel = .captions } }
-      if player.timeline != nil { Button("切换播放来源", systemImage: "arrow.triangle.swap") { panel = .source } }
-      if player.book != nil { Button("跳过片头片尾", systemImage: "forward.end") { panel = .skip } }
+      if player.seekScope != nil { Button("字幕跟读", systemImage: "captions.bubble") { panel = .captions } }
+      if player.seekScope != nil && !player.opening {
+        Button("切换播放来源", systemImage: "arrow.triangle.swap") { panel = .source }
+      }
+      if player.book != nil && !player.awaitingPosition {
+        Button("跳过片头片尾", systemImage: "forward.end") { panel = .skip }
+      }
       if reader.online, let book = player.book {
         Button("加入书单", systemImage: "music.note.list") {
           guard let current = player.book, current.id == book.id, current.mediaVersionId == book.mediaVersionId else {
@@ -187,7 +193,7 @@ struct PlayerScreen: View {
           if reader.rules.collectionTracks == true {
             // The resume cursor may already point into the next file at a
             // chapter timer. Capture the track still visible to the reader.
-            guard let track = player.track else { return }
+            guard !player.awaitingPosition, let track = player.track else { return }
             capturedMember = CollectionMember(current.id, track: track.id)
             capturedTitle = current.title + " · " + track.title
           } else {
@@ -195,7 +201,7 @@ struct PlayerScreen: View {
             capturedTitle = current.title + " · 整本"
           }
           panel = .addTrack
-        }
+        }.disabled(player.awaitingPosition && reader.rules.collectionTracks == true)
         let favorite = reader.library.favorites[book.id] ?? book.favorite
         Button(favorite ? "取消整书收藏" : "收藏整本书", systemImage: "books.vertical") {
           Task {
@@ -205,7 +211,7 @@ struct PlayerScreen: View {
           }
         }
         Button("反馈播放问题", systemImage: "text.bubble") {
-          feedback = FeedbackTopic(book, at: player.displayedMs)
+          feedback = player.awaitingPosition ? FeedbackTopic(book) : FeedbackTopic(book, at: player.displayedMs)
           panel = .feedback
         }
         if let version = book.mediaVersionId {
@@ -262,7 +268,7 @@ struct PlayerScreen: View {
       .shadow(color: Color.black.opacity(0.16), radius: 22, y: 14)
       .overlay { if player.state == .playing { SoundEdge(radius: 23) } }
       .overlay {
-        if reader.settings.coverGestures, let timeline = player.timeline {
+        if reader.settings.coverGestures, !player.awaitingPosition, let timeline = player.timeline {
           CoverGestures {
             if reader.settings.quickBookmark {
               reader.addQuickBookmark()
@@ -273,7 +279,7 @@ struct PlayerScreen: View {
         }
       }
       .overlay(alignment: .bottomTrailing) {
-        if player.timeline != nil {
+        if player.seekScope != nil {
           SymbolButton("字幕跟读", "captions.bubble.fill") { panel = .captions }
             .foregroundStyle(.white).background(.black.opacity(0.48), in: Circle()).padding(9)
         }
@@ -306,7 +312,7 @@ struct PlayerScreen: View {
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        if reader.online, reader.rules.trackFavorites == true, player.book != nil {
+        if reader.online, reader.rules.trackFavorites == true, player.book != nil, !player.awaitingPosition {
           FavoriteTrackButton()
         }
       }
@@ -365,7 +371,9 @@ struct PlayerScreen: View {
         PlayerTransport(compact: compact)
       }
       HStack(spacing: 0) {
-        tool("目录", icon: "list.bullet") { panel = .chapters }.disabled(player.book == nil)
+        tool("目录", icon: "list.bullet") { panel = .chapters }.playbackControlEnabled(
+          player.book != nil && !player.awaitingPosition
+        )
         Button {
           panel = .speed
         } label: {
@@ -387,10 +395,10 @@ struct PlayerScreen: View {
         tool("书签", icon: "bookmark") {
           showBookmarks()
         }
-        .disabled(player.book == nil)
+        .playbackControlEnabled(player.book != nil && !player.awaitingPosition)
         more
       }
-      if let timeline = player.timeline {
+      if !player.awaitingPosition, let timeline = player.timeline {
         HStack(spacing: 10) {
           AudioRouteButton().frame(width: 44, height: 44)
           Spacer(minLength: 0)
@@ -441,7 +449,7 @@ struct PlayerScreen: View {
   }
 
   private func showBookmarks(at position: Position? = nil) {
-    guard let book = player.book else { return }
+    guard !player.awaitingPosition, let book = player.book else { return }
     if let position, book.timeline?.contains(position) != true { return }
     bookmarkBook = book
     captured = position
@@ -449,7 +457,7 @@ struct PlayerScreen: View {
   }
 
   private func showTimeJump() {
-    guard let timeline = player.timeline else { return }
+    guard !player.awaitingPosition, let timeline = player.timeline else { return }
     captured = timeline.position(at: player.displayedMs)
     panel = .jump
   }

@@ -24,6 +24,12 @@ struct PlayerBackdrop: View {
   }
 }
 
+extension View {
+  func playbackControlEnabled(_ enabled: Bool) -> some View {
+    disabled(!enabled).opacity(enabled ? 1 : 0.36)
+  }
+}
+
 struct PlayerTransport: View {
   @Environment(ReaderContext.self) private var reader
   let compact: Bool
@@ -33,36 +39,31 @@ struct PlayerTransport: View {
     let jump = player.seekStep
     let seconds = jump / 1000
     let back = player.backStep / 1000
-    let busy = player.wantsPlayback && (player.state == .loading || player.state == .buffering)
+    let canSeek = player.seekScope != nil
     HStack(spacing: 0) {
-      transport("上一集", "backward.end.fill") { player.previous() }.disabled(!player.canPrevious)
+      transport("上一集", "backward.end.fill") { player.previous() }.playbackControlEnabled(player.canPrevious)
       Spacer(minLength: 0)
       transport("后退 \(back) 秒", "gobackward.\(back)") { player.userSeek(player.positionMs - player.backStep) }
-        .disabled(player.timeline == nil)
+        .playbackControlEnabled(canSeek)
       Spacer(minLength: 0)
       Button {
         player.toggle()
       } label: {
         ZStack {
           Circle().fill(Color.forest)
-          if busy {
-            ProgressView().tint(Color.onForest).controlSize(.large)
-            Image(systemName: "pause.fill").font(.caption2).foregroundStyle(Color.onForest)
-          } else {
-            Image(systemName: player.wantsPlayback ? "pause.fill" : "play.fill")
-              .font(.system(size: compact ? 25 : 30, weight: .bold))
-              .foregroundStyle(Color.onForest)
-              .offset(x: player.wantsPlayback ? 0 : 2)
-          }
+          Image(systemName: player.wantsPlayback ? "pause.fill" : "play.fill")
+            .font(.system(size: compact ? 25 : 30, weight: .bold))
+            .foregroundStyle(Color.onForest)
+            .offset(x: player.wantsPlayback ? 0 : 2)
         }
         .frame(width: compact ? 60 : 76, height: compact ? 60 : 76)
       }
       .accessibilityLabel(player.wantsPlayback ? "暂停" : "播放")
       Spacer(minLength: 0)
       transport("前进 \(seconds) 秒", "goforward.\(seconds)") { player.userSeek(player.positionMs + jump) }
-        .disabled(player.timeline == nil)
+        .playbackControlEnabled(canSeek)
       Spacer(minLength: 0)
-      transport("下一集", "forward.end.fill") { player.next() }.disabled(!player.canNext)
+      transport("下一集", "forward.end.fill") { player.next() }.playbackControlEnabled(player.canNext)
     }
     .foregroundStyle(Color.ink)
     .overlay { TransportHighlight() }

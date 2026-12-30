@@ -137,3 +137,78 @@ import Testing
   #expect(await rig.requests.all().filter { $0.url?.path.hasSuffix("/sessions") == true }.count == 1)
   await player.shutDown()
 }
+
+@Test @MainActor func unconfirmedClockCannotCreateRelativeSeeksOrChapterDeadlines() async throws {
+  let gate = AsyncStream<Void>.makeStream()
+  let started = AsyncStream<Void>.makeStream()
+  let rig = try PlaybackRig(beforeFirstReservation: {
+    started.continuation.finish()
+    for await _ in gate.stream { break }
+  })
+  defer { rig.clean() }
+  let player = rig.player
+  let card = AlbumPreview(
+    id: rig.edition.item,
+    title: "海岸",
+    version: rig.edition.version,
+    duration: 150_000,
+    position: 73_000
+  )
+  player.play(rig.whole, preview: card)
+  for await _ in started.stream { break }
+  #expect(player.book != nil && player.timeline != nil && !player.hasSession)
+  #expect(!player.canNext && !player.canPrevious && player.seekScope == nil)
+  #expect(player.sleepChapterLimit == 0)
+  let book = try #require(player.book)
+  #expect(!player.tracksPosition(in: book))
+  player.pause()
+  #expect(HomeResume(library: nil, player: player, recent: nil) == nil)
+  player.handle(.move(15_000))
+  #expect(player.positionMs == 0 && player.returnPoint == nil && player.pausedSeek == nil)
+  #expect(player.opening && player.preparingCard?.positionMs == 73_000)
+  gate.continuation.finish()
+  await player.operation?.value
+  #expect(!player.wantsPlayback && player.hasSession && player.state == .paused)
+  #expect(player.canNext && player.canPrevious && player.seekScope != nil)
+  #expect(player.sleepChapterLimit == 3)
+  #expect(player.tracksPosition(in: book))
+  let other = try Wire.decode(BookDetail.self, from: Edition().detail)
+  #expect(!player.tracksPosition(in: other))
+  player.handle(.move(15_000))
+  await player.operation?.value
+  #expect(player.positionMs == 15_000 && !player.wantsPlayback)
+  await player.shutDown()
+}
+
+@Test(arguments: [false, true]) @MainActor
+func aMinuteTimerDuringPreparationStartsFromConfirmedAudioOrStopsOnTime(expire: Bool) async throws {
+  let gate = AsyncStream<Void>.makeStream()
+  let started = AsyncStream<Void>.makeStream()
+  let rig = try PlaybackRig(beforeFirstReservation: {
+    started.continuation.finish()
+    for await _ in gate.stream { break }
+  })
+  defer { rig.clean(); gate.continuation.finish() }
+  let suite = "preparation-timer-\(ReaderID())"
+  let store = try #require(UserDefaults(suiteName: suite))
+  defer { store.removePersistentDomain(forName: suite) }
+  let player = rig.player
+  player.settings = ReaderSettings(scope: "sleep", store: store)
+  player.settings?.rememberBedtime = true
+  player.finishChapter = true
+  player.play(rig.episodes[1])
+  for await _ in started.stream { break }
+  player.setSleep(minutes: 10)
+  #expect(player.sleepOrigin == nil)
+  if expire { player.timerExpired() }
+  gate.continuation.finish()
+  await player.operation?.value
+  if expire {
+    #expect(!player.wantsPlayback && player.sleep == nil && player.bedtime == nil)
+    #expect(player.state == .paused && rig.output.playRates.isEmpty)
+  } else {
+    #expect(player.state == .playing && player.sleep != nil)
+    #expect(player.sleepOrigin?.position.bookMs == 60_000 && player.sleepOrigin?.position.trackId == rig.edition.second)
+  }
+  await player.shutDown()
+}

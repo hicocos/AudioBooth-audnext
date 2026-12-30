@@ -238,7 +238,7 @@ struct BookScreen: View {
   }
 
   private var currentMs: Int64 {
-    if reader.player.book?.id == id, reader.player.timeline?.mediaVersionId == detail?.mediaVersionId {
+    if let detail, reader.player.tracksPosition(in: detail) {
       return reader.player.displayedMs
     }
     return savedMs
@@ -354,7 +354,7 @@ private struct AlbumControls: View {
   var body: some View {
     let id = book.id
     let player = reader.player
-    let active = player.book?.id == id && player.timeline?.mediaVersionId == book.mediaVersionId
+    let active = player.tracksPosition(in: book)
     let currentMs = active ? player.clockMs : savedMs
     let favorite = reader.library.favorites[id] ?? book.favorite
     let canPlay =

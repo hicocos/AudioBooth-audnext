@@ -58,9 +58,9 @@ extension ReaderPlayer {
     do { try queueFiles?.remove(BedtimeRecord.name) } catch { notice = ReaderError.message(error) }
   }
 
-  private func captureStart() {
+  func captureStart() {
     sleepOrigin = nil
-    guard settings?.rememberBedtime == true, let book, let timeline else { return }
+    guard settings?.rememberBedtime == true, !awaitingPosition, let book, let timeline else { return }
     sleepOrigin = BedtimeRecord.Start(
       item: book.id,
       title: String(book.title.prefix(256)),
@@ -159,7 +159,7 @@ extension ReaderPlayer {
   }
 
   var sleepChapterLimit: Int {
-    guard let timeline else { return 0 }
+    guard !awaitingPosition, let timeline else { return 0 }
     if current?.selection != nil { return availableEpisodes }
     let first = timeline.chapterIndex(at: positionMs) ?? timeline.sections.firstIndex { $0.startMs > positionMs }
     return first.map { min(99, timeline.sections.count - $0) } ?? 0
@@ -187,7 +187,7 @@ extension ReaderPlayer {
     sleepTask = nil
     sleepDeadline = nil
     loop = nil
-    if finishChapter, wantsPlayback, let chapter, positionMs < min(chapter.endMs, range.upperBound) {
+    if finishChapter, wantsPlayback, !awaitingPosition, let chapter, positionMs < min(chapter.endMs, range.upperBound) {
       sleep = current?.selection == nil ? .chapter(min(chapter.endMs, range.upperBound)) : .episodes(1)
       updateSleepGain()
       notice = "定时已到，本集结束后暂停。"

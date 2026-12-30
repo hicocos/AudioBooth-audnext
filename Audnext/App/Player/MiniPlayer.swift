@@ -18,7 +18,11 @@ struct MiniPlayer: View {
             VStack(alignment: .leading, spacing: 3) {
               Text(player.displayedTitle).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
               HStack(spacing: 5) {
-                if player.state == .playing { SoundWave(small: true) }
+                if player.wantsPlayback && (player.state == .loading || player.state == .buffering) {
+                  ProgressView().controlSize(.mini).accessibilityHidden(true)
+                } else if player.state == .playing {
+                  SoundWave(small: true)
+                }
                 Text(
                   player.preparingCard == nil
                     ? (player.chapter?.title ?? "打开播放器") : (player.wantsPlayback ? "正在准备音频" : "已暂停准备")
@@ -47,19 +51,12 @@ struct MiniPlayer: View {
             reader.playSequence += 1
             reader.tab = .player
           }.font(.subheadline.weight(.medium))
-        } else if player.wantsPlayback && (player.state == .loading || player.state == .buffering) {
-          Button {
-            player.pause()
-          } label: {
-            ProgressView().frame(width: 44, height: 44)
-          }
-          .accessibilityLabel("暂停")
         } else {
           SymbolButton(player.wantsPlayback ? "暂停" : "播放", player.wantsPlayback ? "pause.fill" : "play.fill") {
             player.toggle()
           }
         }
-        SymbolButton("下一集", "forward.end.fill") { player.next() }.disabled(!player.canNext)
+        SymbolButton("下一集", "forward.end.fill") { player.next() }.playbackControlEnabled(player.canNext)
       }
       .tint(tint).accentColor(tint)
       .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 10)

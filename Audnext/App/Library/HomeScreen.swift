@@ -260,7 +260,10 @@ private struct ResumeFeature: View {
   let titleLines: Int?
 
   private var ms: Int64 {
-    book.isCurrent(reader.player) ? reader.player.clockMs : book.savedMs ?? 0
+    let player = reader.player
+    guard book.isCurrent(player) else { return book.savedMs ?? 0 }
+    if player.awaitingPosition { return player.preparingCard?.positionMs ?? book.savedMs ?? 0 }
+    return player.clockMs
   }
 
   private var action: String {

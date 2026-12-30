@@ -133,8 +133,8 @@ final class ReaderPlayer {
   @ObservationIgnored var forcedTrack: ReaderID?
   @ObservationIgnored var playEventNeeded = false
   @ObservationIgnored var hasRecorded = false
-  @ObservationIgnored var opening = false
-  @ObservationIgnored var pausedSeek: Position?
+  var opening = false
+  var pausedSeek: Position?
   @ObservationIgnored var releasedRevision: Int64?
   @ObservationIgnored var pausedRefresh = ReaderID()
   @ObservationIgnored var completionProbe: Task<Void, Never>?
@@ -195,8 +195,8 @@ final class ReaderPlayer {
     return 0...durationMs
   }
 
-  var canNext: Bool { nextPosition != nil || hasFollowing }
-  var canPrevious: Bool { timeline != nil || !preceding.isEmpty }
+  var canNext: Bool { (!awaitingPosition && nextPosition != nil) || hasFollowing }
+  var canPrevious: Bool { (!awaitingPosition && timeline != nil) || !preceding.isEmpty }
 
   private func updateClock(force: Bool) {
     let time = displayedMs
@@ -802,11 +802,12 @@ final class ReaderPlayer {
   }
 
   func previous() {
+    guard canPrevious else { return }
     if favoriteSource != nil, !preceding.isEmpty {
       followFavorites(.previous)
       return
     }
-    guard let timeline else {
+    guard !awaitingPosition, let timeline else {
       // There is no chapter clock when the next book is unavailable.
       // The previous entry is still playable and retains the pause intent.
       if let entry = preceding.last { selectEntry(entry.id) }
@@ -821,7 +822,7 @@ final class ReaderPlayer {
 
   func next() {
     guard canNext else { return }
-    if let nextPosition { userSeek(chapterStart(nextPosition)) } else { advanceQueue() }
+    if !awaitingPosition, let nextPosition { userSeek(chapterStart(nextPosition)) } else { advanceQueue() }
   }
 
   /// Adjacent selections of one edition share the same validated timeline,

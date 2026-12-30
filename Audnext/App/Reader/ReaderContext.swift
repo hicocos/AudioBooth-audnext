@@ -405,7 +405,9 @@ final class ReaderContext {
   }
 
   func addQuickBookmark() {
-    guard active, let book = player.book, let timeline = player.timeline, player.current?.itemId == book.id else {
+    guard active, !player.awaitingPosition, let book = player.book, let timeline = player.timeline,
+      player.current?.itemId == book.id
+    else {
       return
     }
     let point = timeline.position(at: player.displayedMs)

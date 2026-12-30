@@ -139,7 +139,7 @@ struct AlbumSections: View {
           .font(.subheadline).foregroundStyle(Color.muted)
         Spacer()
         let same =
-          reader.player.book?.id == book.id && reader.player.timeline?.mediaVersionId == timeline.mediaVersionId
+          reader.player.tracksPosition(in: book)
         if let chapter = same ? reader.player.chapter : timeline.chapter(at: position),
           position > 0 || same, !onDevice || reader.downloads.hasChapter(chapter, in: book)
         {

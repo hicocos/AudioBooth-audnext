@@ -257,7 +257,7 @@ struct HomeResume: Identifiable, Sendable {
   }
 
   @MainActor init?(library: ReaderID?, player: ReaderPlayer, recent: ContinuingBook?, preferLive: Bool = true) {
-    if preferLive, let book = player.book, let timeline = player.timeline, book.id == player.current?.itemId,
+    if preferLive, let book = player.book, let timeline = player.timeline, player.tracksPosition(in: book),
       book.mediaVersionId == timeline.mediaVersionId, book.canPlay,
       player.hasSession || (player.state == .paused && player.resumeChoice == nil),
       library == nil || library == book.libraryId

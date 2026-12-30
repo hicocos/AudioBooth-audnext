@@ -81,7 +81,9 @@ struct SkipEditor: View {
 
   private func load() async {
     let active = reader.player.book?.id == item
-    if active, let timeline = reader.player.timeline {
+    if active, let book = reader.player.book, reader.player.tracksPosition(in: book),
+      let timeline = reader.player.timeline
+    {
       sample = SkipSample(timeline: timeline, at: reader.player.displayedMs)
     }
     let fallback = active ? reader.player.skip ?? downloaded : downloaded

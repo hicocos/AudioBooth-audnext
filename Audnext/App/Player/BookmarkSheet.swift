@@ -68,6 +68,10 @@ struct BookmarkSheet: View {
     }
   }
 
+  private var waitingForPosition: Bool {
+    reader.player.current?.itemId == book.id && (reader.player.awaitingPosition || reader.player.resumeChoice != nil)
+  }
+
   private var addButton: some View {
     Button {
       Task { await makeBookmark() }
@@ -75,7 +79,7 @@ struct BookmarkSheet: View {
       Label("添加书签", systemImage: "bookmark.fill")
         .font(.subheadline.weight(.medium)).frame(minHeight: 42)
     }
-    .disabled(book.timeline == nil)
+    .disabled(book.timeline == nil || waitingForPosition)
   }
 
   @ViewBuilder
@@ -169,8 +173,8 @@ struct BookmarkSheet: View {
   }
 
   private func makeBookmark() async {
-    guard let timeline = book.timeline else { return }
-    if reader.player.book?.id == book.id, reader.player.timeline?.mediaVersionId == timeline.mediaVersionId {
+    guard !waitingForPosition, let timeline = book.timeline else { return }
+    if reader.player.tracksPosition(in: book) {
       edit(nil, point: timeline.position(at: reader.player.displayedMs))
     } else if !reader.online {
       guard let local = reader.downloads.books[timeline.mediaVersionId], reader.downloads.allowed, local.valid else {

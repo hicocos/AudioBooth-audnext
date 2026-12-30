@@ -35,9 +35,22 @@ extension ReaderPlayer {
 
   var displayedTitle: String { book?.title ?? preparation?.preview.title ?? current?.title ?? "" }
 
+  /// The directory can arrive before the playback session. Until its
+  /// starting point arrives, neither the preview nor positionMs is a clock
+  /// for relative controls, bookmarks or the current chapter.
+  var awaitingPosition: Bool { preparation != nil && !hasSession && pausedSeek == nil }
+
+  func tracksPosition(in album: BookDetail) -> Bool {
+    guard !awaitingPosition, resumeChoice == nil, let version = album.mediaVersionId,
+      current?.itemId == album.id, book?.id == album.id, timeline?.mediaVersionId == version
+    else { return false }
+    if case .failed = state { return pausedSeek != nil }
+    return true
+  }
+
   /// Prefer the real media clock as soon as a position is confirmed.
   var preparingCard: AlbumPreview? {
-    guard let hint = preparation?.preview, !hasSession, pausedSeek == nil, resumeChoice == nil else { return nil }
+    guard awaitingPosition, let hint = preparation?.preview, resumeChoice == nil else { return nil }
     if let book {
       return AlbumPreview(book, at: hint.matches(book) ? hint.positionMs : nil)
     }

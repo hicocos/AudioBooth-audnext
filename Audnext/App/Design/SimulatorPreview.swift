@@ -119,7 +119,10 @@ struct SimulatorPreview: View {
           let book = try await api.book(fixture.book)
           let entry = PlayRequest(book.id, title: book.title)
           view.tab = .player
+          // The directory arrived, but the site has not yet confirmed a cursor.
           view.player.current = entry
+          view.player.book = book
+          view.player.timeline = book.timeline
           view.player.preparation = PlaybackPreparation(entry, card: AlbumPreview(book, at: 1_172_000), previous: nil)
           view.player.state = .loading
           view.player.wantsPlayback = true

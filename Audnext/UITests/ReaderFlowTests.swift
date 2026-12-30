@@ -57,6 +57,10 @@ final class ReaderFlowTests: XCTestCase {
     let app = launch("preparing")
     let cancel = app.buttons["取消播放准备"].firstMatch
     XCTAssertTrue(cancel.waitForExistence(timeout: 12))
+    let bookmark = app.buttons["书签"].firstMatch
+    XCTAssertTrue(bookmark.exists)
+    XCTAssertFalse(bookmark.isEnabled)
+    XCTAssertFalse(app.buttons["前进 15 秒"].firstMatch.isEnabled)
     app.buttons["暂停"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["已暂停"].waitForExistence(timeout: 8))
     cancel.tap()

@@ -56,7 +56,7 @@ private struct ChapterRow: View {
 
   var body: some View {
     let player = reader.player
-    let same = book.id == player.book?.id && book.mediaVersionId == player.timeline?.mediaVersionId
+    let same = player.tracksPosition(in: book)
     let selected =
       same ? player.chapter?.id == chapter.id : progress > 0 && book.timeline?.chapter(at: progress)?.id == chapter.id
     let playing = selected && same && player.state == .playing
@@ -131,7 +131,7 @@ struct ChapterSheet: View {
 
   private func directory(_ timeline: Timeline) -> some View {
     let player = reader.player
-    let same = player.book?.id == book.id && player.timeline?.mediaVersionId == timeline.mediaVersionId
+    let same = player.tracksPosition(in: book)
     let selected = same ? player.chapter?.id : (position > 0 ? timeline.chapter(at: position)?.id : nil)
     let local = browsing ? nil : reader.downloads.localTracks(in: book)
     let onDevice = !browsing && (!reader.online || localOnly)
@@ -410,7 +410,7 @@ struct TrackPicker: View {
   }
 
   private var startOrdinal: Int {
-    if reader.player.book?.id == book.id, reader.player.timeline?.mediaVersionId == timeline.mediaVersionId,
+    if reader.player.tracksPosition(in: book),
       let current = reader.player.track
     {
       return current.ordinal

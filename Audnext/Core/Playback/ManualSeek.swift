@@ -17,7 +17,7 @@ struct SeekReturn: Equatable, Sendable {
 
 extension ReaderPlayer {
   var seekScope: SeekScope? {
-    guard let current, let timeline else { return nil }
+    guard !awaitingPosition, let current, let timeline else { return nil }
     return SeekScope(member: current.id, sequence: sequenceID, version: timeline.mediaVersionId)
   }
 
