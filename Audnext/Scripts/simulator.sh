@@ -132,7 +132,7 @@ PY
 }
 
 if [[ "$capture" == true ]]; then
-  screens=(home long-home discover search book notes related intro cached-album cached-search large-book preparing player night effects repeat profile login speed sleep journal chapters captions preferences playback-options tools network security reminders history about update membership renewal recovery connection marks downloads choose-download review-tracks local-directory local-album undo offline-shelf review inspect storage queue favorite-queue favorite-player skip export large large-home large-downloads large-choose-download wide)
+  screens=(home long-home dots waves classic discover search book notes related intro cached-album cached-search large-book preparing player night black solid effects repeat profile login speed sleep journal chapters captions preferences playback-options tools network security reminders history about update membership renewal recovery connection marks downloads choose-download review-tracks local-directory local-album undo offline-shelf review inspect storage queue favorite-queue favorite-player skip export large large-home large-downloads large-choose-download wide)
   capture_layouts "$device" "" "${screens[@]}"
 fi
 

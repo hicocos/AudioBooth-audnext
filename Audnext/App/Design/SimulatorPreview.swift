@@ -42,14 +42,20 @@ struct SimulatorPreview: View {
         }
         let view = try ReaderContext(api: api, site: site, rules: rules, network: model.network)
         view.settings.blueAccent = mode == "search" || mode == "night"
-        view.settings.theme = ["night", "long-home"].contains(mode) ? "dark" : "light"
+        view.settings.theme = ["night", "long-home", "black"].contains(mode) ? "dark" : "light"
+        if mode == "classic" { view.settings.glass = false; view.settings.accent = .iris }
+        if mode == "dots" { view.settings.glassPattern = .dots; view.settings.accent = .maple }
+        if mode == "waves" { view.settings.glassPattern = .tide; view.settings.accent = .ocean }
+        if mode == "black" { view.settings.trueBlack = true }
+        if mode == "solid" { view.settings.followCover = false; view.settings.accent = .iris }
         view.library.account = try await api.account()
         view.unread = 2
         await view.library.reloadHome()
         if mode == "sleep" || mode == "night" { view.settings.nightPlayer = true }
         if mode == "sleep" { view.settings.theme = "dark" }
         if [
-          "player", "night", "effects", "repeat", "speed", "sleep", "captions", "chapters", "wide", "large", "queue",
+          "player", "night", "black", "solid", "effects", "repeat", "speed", "sleep", "captions", "chapters", "wide",
+          "large", "queue",
           "skip", "choose-download", "large-choose-download", "review-tracks", "undo", "favorite-queue",
           "favorite-player",
         ].contains(

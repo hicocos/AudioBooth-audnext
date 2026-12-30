@@ -10,6 +10,8 @@ struct PreferencesScreen: View {
   @State private var editingShortcuts = false
   @State private var section: Panel
   @Environment(\.readerMotion) private var motion
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.accessibilityReduceMotion) private var reduced
 
   enum Panel: String, CaseIterable {
     case appearance = "外观"
@@ -70,13 +72,31 @@ struct PreferencesScreen: View {
           Text("经典").tag(false)
           Text("玻璃").tag(true)
         }
-        Toggle("减弱动效", isOn: $settings.reduceMotion)
         Toggle("播放器跟随封面取色", isOn: $settings.followCover)
         Toggle("夜间播放器", isOn: $settings.nightPlayer)
         if settings.nightPlayer {
           Text("夜间播放器使用黑底和暖色，暂时停用封面取色和声音光效。").font(.footnote).foregroundStyle(Color.muted)
         }
         Button("首页快捷入口") { editingShortcuts = true }
+      }
+      Section {
+        if settings.glass && !reduceTransparency {
+          Picker("玻璃背景", selection: $settings.glassPattern) {
+            ForEach(GlassPattern.allCases) { pattern in Text(pattern.title).tag(pattern) }
+          }.pickerStyle(.segmented)
+          GlassPreview().listRowInsets(EdgeInsets(top: 9, leading: 14, bottom: 9, trailing: 14))
+        }
+        Toggle("减弱动效", isOn: $settings.reduceMotion)
+      } header: {
+        Text("触摸与动效")
+      } footer: {
+        if reduceTransparency {
+          Text("已按系统设置降低透明度，玻璃和触摸变形已暂停。")
+        } else if reduced {
+          Text("已按系统设置减弱动态效果。")
+        } else if settings.glass && !settings.reduceMotion {
+          Text("拖动预览滑块，可查看刻度放大和背景变化。")
+        }
       }
       TextSizePreferences()
       Section("播放器显示") {

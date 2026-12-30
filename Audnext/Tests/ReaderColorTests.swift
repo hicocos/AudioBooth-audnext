@@ -74,3 +74,19 @@ private func block(_ pixel: [UInt8], count: Int = 576) -> [UInt8] {
   first.accent = .forest
   #expect(!defaults.bool(forKey: "one.blueAccent"))
 }
+
+@Test func touchMagnificationHasNoGapsAtTheRimOrReversedTicksOnRelease() {
+  let origin = CGPoint(x: 92, y: 88)
+  for strength: CGFloat in [-1, -0.1, 0, 0.5, 1, 2] {
+    let lens = TouchLens(center: origin, radius: 90, strength: strength)
+    #expect(lens.displace(origin) == origin)
+    var previous: CGFloat = -100
+    for offset in -100...100 {
+      let point = CGPoint(x: origin.x + CGFloat(offset), y: origin.y)
+      let next = lens.displace(point)
+      #expect(next.x > previous && next.y == point.y)
+      if abs(offset) >= 90 || strength == 0 { #expect(next == point) }
+      previous = next.x
+    }
+  }
+}

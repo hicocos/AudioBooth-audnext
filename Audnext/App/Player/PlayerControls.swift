@@ -79,6 +79,7 @@ struct PlayerTransport: View {
 }
 
 struct PlayerScrubber: View {
+  @Environment(\.readerGlass) private var glass
   let jump: @MainActor () -> Void
   @Environment(ReaderContext.self) private var reader
   @State private var scrubbing: Double?
@@ -120,6 +121,9 @@ struct PlayerScrubber: View {
         }
       }
       .disabled(total <= 0)
+      .background {
+        if glass { GlassScale(fraction: value.wrappedValue, editing: scrubbing != nil) }
+      }
       .onChange(of: player.seekScope) {
         dragScope = nil
         window = nil

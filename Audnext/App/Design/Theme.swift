@@ -105,6 +105,8 @@ struct ReaderAppearance: ViewModifier {
   private var playerOpen: Bool { reader.tab == .player }
   @State private var sampled: Cover?
   @State private var tint: Color?
+  @State private var contact = GlassTouch()
+  @Environment(\.scenePhase) private var phase
 
   private struct Source: Equatable {
     let cover: Cover?
@@ -135,6 +137,7 @@ struct ReaderAppearance: ViewModifier {
     let night = playerOpen && settings.nightPlayer
     let glass = settings.glass && !reduceTransparency && !night
     let motion = !settings.reduceMotion && !reduceMotion
+    let interactive = glass && motion && phase == .active
     let source = Source(
       cover: settings.followCover && !settings.nightPlayer ? reader.player.displayedCover : nil,
       online: reader.online,
@@ -146,7 +149,11 @@ struct ReaderAppearance: ViewModifier {
     let accent = playerOpen ? playerColor : base
     return
       content
+      .background {
+        if interactive { GlassContactReader(contact: contact).allowsHitTesting(false) }
+      }
       .dynamicTypeSize(textSize)
+      .environment(\.glassTouch, interactive ? contact : nil)
       .environment(\.readerGlass, glass)
       .environment(\.readerMotion, motion)
       .environment(\.glassPattern, settings.glassPattern)
@@ -177,10 +184,7 @@ struct ReaderBackdrop: View {
     let oled = black && scheme == .dark
     (oled ? Color.black : Color.paper).overlay {
       if glass && !oled {
-        Image(scheme == .dark ? "TideNight" : "TideDay")
-          .resizable().opacity(scheme == .dark ? 0.44 : 0.38)
-          .overlay(Color.accentColor.opacity(0.025))
-          .accessibilityHidden(true)
+        GlassField()
       }
     }
     .ignoresSafeArea()
