@@ -129,7 +129,20 @@ struct DeviceHistory: View {
               let local = reader.downloads.localMatch(
                 PlayRequest(row.item, title: row.title, download: row.position.mediaVersionId)
               )
-              NavigationLink(value: ReaderRoute.book(row.item, version: row.position.mediaVersionId)) {
+              NavigationLink(
+                value: ReaderRoute.book(
+                  row.item,
+                  version: reader.online ? nil : row.position.mediaVersionId,
+                  preview:
+                    AlbumPreview(
+                      id: row.item,
+                      title: row.title,
+                      version: row.position.mediaVersionId,
+                      cover: row.cover,
+                      position: row.position.bookMs
+                    )
+                )
+              ) {
                 HStack(spacing: 12) {
                   BookArtwork(cover: row.cover, title: row.title, radius: 10).frame(width: 58, height: 70)
                   VStack(alignment: .leading, spacing: 6) {

@@ -238,7 +238,9 @@ struct FavoriteTracksList: View {
                   command = Task { await playAll(from: chosen.id) }
                 }.disabled(preparing)
               }
-              NavigationLink(value: ReaderRoute.book(favorite.item.id)) { Label("专辑详情", systemImage: "book") }
+              NavigationLink(value: ReaderRoute.book(favorite.item.id, preview: AlbumPreview(favorite.item))) {
+                Label("专辑详情", systemImage: "book")
+              }
               if reader.rules.collectionTracks == true, favorite.selection != nil {
                 Button("加入书单", systemImage: "text.badge.plus") { pick = favorite }
               }

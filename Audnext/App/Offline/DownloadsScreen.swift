@@ -291,7 +291,12 @@ private struct DownloadRow: View {
         .disabled(downloads.busy.contains(copy.id))
       }
       DownloadActions {
-        if playable { NavigationLink("专辑详情", value: ReaderRoute.book(copy.book.id, version: copy.id)) }
+        if playable {
+          NavigationLink(
+            "专辑详情",
+            value: ReaderRoute.book(copy.book.id, version: copy.id, preview: AlbumPreview(copy.book))
+          )
+        }
         if let slot = downloads.waiting.firstIndex(of: copy.id), slot > 0, downloads.active != copy.id {
           Button("优先下载") { downloads.prioritize(copy.id) }
         }

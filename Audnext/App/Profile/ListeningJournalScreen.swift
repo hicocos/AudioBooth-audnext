@@ -123,7 +123,21 @@ struct ListeningJournalScreen: View {
       if reader.online
         || (reader.downloads.allowed && reader.downloads.books[entry.position.mediaVersionId]?.valid == true)
       {
-        NavigationLink("专辑详情", value: ReaderRoute.book(entry.item, version: entry.position.mediaVersionId))
+        NavigationLink(
+          "专辑详情",
+          value: ReaderRoute.book(
+            entry.item,
+            version: reader.online ? nil : entry.position.mediaVersionId,
+            preview:
+              AlbumPreview(
+                id: entry.item,
+                title: entry.title,
+                version: entry.position.mediaVersionId,
+                cover: entry.cover,
+                position: entry.position.bookMs
+              )
+          )
+        )
       }
     }
   }

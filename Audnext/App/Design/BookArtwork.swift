@@ -80,7 +80,7 @@ struct BookTile: View {
   var search: LibrarySearch?
 
   var body: some View {
-    NavigationLink(value: ReaderRoute.book(book.id, search: search)) {
+    NavigationLink(value: ReaderRoute.book(book.id, search: search, preview: AlbumPreview(book))) {
       VStack(alignment: .leading, spacing: 8) {
         BookArtwork(cover: book.cover, title: book.title, size: 360)
           .aspectRatio(0.82, contentMode: .fit)
@@ -136,11 +136,16 @@ struct BookRow: View {
   var duration: Int64?
   var playable = false
   var version: ReaderID?
+  var card: AlbumPreview?
   var search: LibrarySearch?
+
+  var preview: AlbumPreview {
+    card ?? AlbumPreview(id: item, title: title, version: version, cover: cover, duration: duration, position: time)
+  }
 
   var body: some View {
     HStack(spacing: 10) {
-      NavigationLink(value: ReaderRoute.book(item, version: version, search: search)) {
+      NavigationLink(value: ReaderRoute.book(item, version: version, search: search, preview: preview)) {
         HStack(spacing: 14) {
           BookArtwork(cover: cover, title: title, radius: 10).frame(width: 61, height: 72)
           VStack(alignment: .leading, spacing: 6) {

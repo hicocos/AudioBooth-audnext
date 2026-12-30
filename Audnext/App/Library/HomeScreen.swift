@@ -176,7 +176,7 @@ private struct ResumeFeature: View {
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
       : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
     layout {
-      NavigationLink(value: ReaderRoute.book(book.id, version: book.version)) {
+      NavigationLink(value: ReaderRoute.book(book.id, preview: book.preview)) {
         BookArtwork(cover: book.cover, title: book.title, size: 360, radius: 16)
           .frame(width: 109, height: 123)
           .shadow(color: Color.black.opacity(0.12), radius: 8, y: 5)
@@ -185,7 +185,7 @@ private struct ResumeFeature: View {
         NavigationLink(value: ReaderRoute.continuing) {
           Label(book.live ? "当前在听" : "上次听到", systemImage: "waveform").font(.caption.weight(.semibold))
         }
-        NavigationLink(value: ReaderRoute.book(book.id, version: book.version)) {
+        NavigationLink(value: ReaderRoute.book(book.id, preview: book.preview)) {
           Text(book.title).font(.title3.bold()).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(Color.ink)
         }
         if let total = book.duration, total > 0 {
@@ -220,7 +220,7 @@ private struct ResumeFeature: View {
             .foregroundStyle(Color.onForest).background(Color.forest, in: Capsule())
           }
         } else {
-          NavigationLink("查看详情", value: ReaderRoute.book(book.id, version: book.version))
+          NavigationLink("查看详情", value: ReaderRoute.book(book.id, preview: book.preview))
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
     }.frame(minHeight: 128).readerCard()

@@ -169,7 +169,9 @@ private struct FeaturedRecommendation: View {
       BookArtwork(cover: book.cover, title: book.title, size: 360, radius: 16)
         .frame(width: 125, height: 158).shadow(color: .black.opacity(0.16), radius: 9, y: 6)
       VStack(alignment: .leading, spacing: 10) {
-        NavigationLink(value: ReaderRoute.book(book.id, version: book.mediaVersionId)) {
+        NavigationLink(
+          value: ReaderRoute.book(book.id, version: offline ? book.mediaVersionId : nil, preview: AlbumPreview(book))
+        ) {
           Text(book.title).font(.title3.bold()).lineLimit(3).multilineTextAlignment(.leading)
         }.foregroundStyle(Color.ink)
         Text(book.author).font(.subheadline).foregroundStyle(Color.muted).lineLimit(2)

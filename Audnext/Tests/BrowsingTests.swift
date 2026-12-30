@@ -599,6 +599,12 @@ private func samples(_ count: Int) -> [BookSummary] {
   old["recently_added"] = [rows[0], rows[0], rows[1]]
   let saved = try Wire.decode(HomePreview.self, from: JSONSerialization.data(withJSONObject: old))
   #expect(saved.display.recentlyAdded.map(\.id) == [ids[0], ids[1]])
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(ReaderID().description)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let cache = LibraryCache(identity: api.identity, root: root)
+  await cache.store(saved)
+  let cold = LibraryCache(identity: api.identity, root: root)
+  #expect(await cold.preview(nil)?.recentlyAdded.map(\.id) == [ids[0], ids[1]])
 }
 
 @Test func libraryPagingAdvancesThroughADuplicatePageAndRejectsALoop() async throws {

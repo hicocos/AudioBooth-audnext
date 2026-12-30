@@ -132,7 +132,9 @@ actor LibraryCache {
       remove(key)
       return nil
     }
-    return snapshot
+    // The launch preview reads the array directly, before ReaderLibrary
+    // exists. Normalize it too when opening caches from older releases.
+    return HomePreview(snapshot.display, library: library, now: snapshot.savedAt)
   }
 
   func store(_ snapshot: HomePreview) {

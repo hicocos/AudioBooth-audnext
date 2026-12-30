@@ -226,6 +226,7 @@ struct BookResults: View {
           time: book.card?.progressMs,
           duration: book.durationMs,
           playable: playable,
+          card: AlbumPreview(book),
           search: search
         )
         .contextMenu { BookActions(book: book) }

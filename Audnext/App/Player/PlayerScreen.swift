@@ -115,8 +115,9 @@ struct PlayerScreen: View {
 
   private var topBar: some View {
     HStack {
-      if let item = player.book?.id, reader.online || player.offline != nil {
-        NavigationLink(value: ReaderRoute.book(item, version: player.offline?.version)) {
+      if let book = player.book, reader.online || player.offline != nil {
+        NavigationLink(value: ReaderRoute.book(book.id, version: player.offline?.version, preview: AlbumPreview(book)))
+        {
           Image(systemName: "book.closed").font(.title3).frame(width: 44, height: 44)
         }.accessibilityLabel("专辑详情")
       } else {
@@ -279,7 +280,9 @@ struct PlayerScreen: View {
           Text(player.chapter?.title ?? current.title).font(.title2.bold()).foregroundStyle(Color.ink)
             .lineLimit(2).minimumScaleFactor(0.81)
           if let book = player.book, reader.online || player.offline != nil {
-            NavigationLink(value: ReaderRoute.book(book.id, version: player.offline?.version)) {
+            NavigationLink(
+              value: ReaderRoute.book(book.id, version: player.offline?.version, preview: AlbumPreview(book))
+            ) {
               HStack(spacing: 5) {
                 Text(book.title).lineLimit(1)
                 Image(systemName: "chevron.right").font(.caption2.weight(.medium))

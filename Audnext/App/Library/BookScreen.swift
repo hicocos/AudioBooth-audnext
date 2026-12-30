@@ -4,16 +4,29 @@ struct BookScreen: View {
   let id: ReaderID
   let shared: BookLink?
   let version: ReaderID?
+  let preview: AlbumPreview?
   @State private var ignoredPosition = false
   @State private var directoryChoice: Bool?
   private var localDirectory: Bool {
-    directoryChoice ?? (!reader.online || (version != nil && version == onlineBook?.mediaVersionId))
+    LocalTracks.useInAlbum(
+      online: reader.online,
+      preferred: version,
+      choice: directoryChoice,
+      licensed: onlineBook.flatMap { reader.downloads.localTracks(in: $0) }
+    )
   }
 
-  init(id: ReaderID, shared: BookLink? = nil, version: ReaderID? = nil, initialTab: AlbumTab = .chapters) {
+  init(
+    id: ReaderID,
+    shared: BookLink? = nil,
+    version: ReaderID? = nil,
+    preview: AlbumPreview? = nil,
+    initialTab: AlbumTab = .chapters
+  ) {
     self.id = id
     self.shared = shared
     self.version = version
+    self.preview = preview?.id == id ? preview : nil
     _tab = State(initialValue: initialTab)
   }
 
@@ -30,7 +43,9 @@ struct BookScreen: View {
       }
       return reader.downloads.books[local.version]
     }
-    return reader.downloads.localMatch(PlayRequest(id, title: "", download: version ?? onlineBook?.mediaVersionId))
+    return reader.downloads.localMatch(
+      PlayRequest(id, title: "", download: version ?? onlineBook?.mediaVersionId ?? preview?.version)
+    )
   }
   private var detail: BookDetail? { reader.online ? onlineBook : localCopy?.book }
   private struct LoadKey: Hashable {
