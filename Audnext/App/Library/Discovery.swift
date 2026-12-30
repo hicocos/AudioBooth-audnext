@@ -40,7 +40,7 @@ struct SearchScreen: View {
           }
         }.pickerStyle(.segmented).padding(.horizontal, 20)
       } else {
-        Label("当前离线 · 仅查找许可有效的本机书目", systemImage: "wifi.slash")
+        Label("当前离线 · 搜索本机下载和缓存详情", systemImage: "wifi.slash")
           .font(.footnote).foregroundStyle(Color.muted).padding(.horizontal, 18)
       }
       if searching && input.text.isEmpty && reader.settings.rememberSearches {
@@ -158,6 +158,9 @@ struct SearchScreen: View {
 }
 
 struct LocalBookResults: View {
+  @Environment(\.scenePhase) private var phase
+  @State private var cached: [CachedAlbum] = []
+  @State private var reading = false
   @Environment(ReaderContext.self) private var reader
   let library: ReaderID?
   let query: String
@@ -165,13 +168,22 @@ struct LocalBookResults: View {
   var body: some View {
     let manager = reader.downloads
     let matches = manager.localBooks(matching: query, library: library)
+    let downloaded = Set(matches.map { $0.book.id })
+    let browsing =
+      reader.online
+      ? []
+      : cached.filter {
+        $0.matches(query, library: library, excluding: downloaded)
+      }
     ScrollView {
       LazyVStack(spacing: 6) {
-        if matches.isEmpty {
+        if matches.isEmpty && reading {
+          ProgressView().padding()
+        } else if matches.isEmpty && browsing.isEmpty {
           ContentUnavailableView(
             "没有匹配的本机书目",
             systemImage: "arrow.down.circle",
-            description: Text("仅显示已下载且许可有效的专辑。")
+            description: Text(reader.online ? "仅显示已下载且许可有效的专辑。" : "试试搜索书名、作者或演播者。联网打开过的详情可在 12 小时内浏览。")
           )
           NavigationLink("管理下载", value: ReaderRoute.downloads).buttonStyle(.bordered)
         }
@@ -186,11 +198,45 @@ struct LocalBookResults: View {
             duration: book.durationMs,
             playable: reader.rules.webPlayback,
             version: copy.id,
+            card: AlbumPreview(book, at: manager.positions[copy.id]?.position.bookMs),
             search: LibrarySearch(query, in: library, local: true)
           )
         }
+        if !browsing.isEmpty {
+          VStack(alignment: .leading, spacing: 5) {
+            Label("缓存详情", systemImage: "text.book.closed")
+              .font(.headline).foregroundStyle(Color.ink).accessibilityAddTraits(.isHeader)
+            Text("可浏览简介和搜索章节，联网刷新后才能播放。")
+              .font(.caption).foregroundStyle(Color.muted)
+          }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 12)
+          ForEach(browsing) { item in
+            let preview = item.preview
+            BookRow(
+              item: item.id,
+              title: preview.title,
+              subtitle: [preview.authors, preview.narrators, ListeningTime.duration(preview.durationMs)]
+                .filter { !$0.isEmpty }.joined(separator: " · "),
+              cover: preview.cover,
+              card: preview,
+              search: LibrarySearch(query, in: library, local: true)
+            )
+          }
+        }
       }.padding(.horizontal, 18).padding(.bottom, 20)
     }.scrollDismissesKeyboard(.interactively)
+      .task(id: reader.online || phase != .active ? nil : reader.library.cacheRevision) {
+        guard !reader.online, phase == .active else { cached = []; reading = false; return }
+        reading = true
+        let entries = await reader.library.cache.albums()
+        guard !Task.isCancelled else { return }
+        cached = entries
+        reading = false
+        while let expiry = cached.map(\.expiresAt).min(), !Task.isCancelled {
+          try? await Task.sleep(for: .seconds(min(43_200, max(0, expiry.timeIntervalSinceNow))))
+          guard !Task.isCancelled else { return }
+          cached.removeAll { $0.expiresAt <= .now }
+        }
+      }
   }
 }
 

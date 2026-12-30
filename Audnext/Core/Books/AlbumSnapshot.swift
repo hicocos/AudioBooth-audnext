@@ -37,3 +37,20 @@ struct AlbumSnapshot: Codable, Sendable {
 
   func valid(at date: Date) -> Bool { (0..<(12 * 3_600)).contains(date.timeIntervalSince(savedAt)) }
 }
+
+/// The offline browser retains only small cards. The detail is read and
+/// checked again on entry, including its timestamp and exact edition.
+struct CachedAlbum: Identifiable, Sendable {
+  let preview: AlbumPreview
+  let expiresAt: Date
+  var id: ReaderID { preview.id }
+
+  func matches(_ query: String, library: ReaderID?, excluding: Set<ReaderID>, now: Date = .now) -> Bool {
+    guard !excluding.contains(id), expiresAt > now, library == nil || preview.library == library else { return false }
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    return term.isEmpty
+      || [preview.title, preview.authors, preview.narrators].contains {
+        $0.localizedStandardContains(term)
+      }
+  }
+}

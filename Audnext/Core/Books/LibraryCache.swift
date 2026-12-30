@@ -237,6 +237,14 @@ actor LibraryCache {
   func album(_ id: ReaderID, matching preview: AlbumPreview? = nil, now: Date = .now) -> AlbumSnapshot? {
     guard !stopped, !Task.isCancelled else { return nil }
     let key = albumKey(id)
+    guard let saved = readAlbum(key: key, now: now), saved.book.id == id,
+      preview?.matches(saved.book) != false
+    else { return nil }
+    remember(saved, key: key)
+    return saved
+  }
+
+  private func readAlbum(key: String, now: Date) -> AlbumSnapshot? {
     let saved: AlbumSnapshot
     if let hit = memory[key] {
       saved = hit
@@ -247,10 +255,26 @@ actor LibraryCache {
       else { remove(key); return nil }
       saved = clean
     }
-    guard saved.book.id == id, saved.valid(at: now) else { remove(key); return nil }
-    guard preview?.matches(saved.book) != false else { return nil }
-    remember(saved, key: key)
+    guard albumKey(saved.book.id) == key, saved.valid(at: now) else { remove(key); return nil }
     return saved
+  }
+
+  /// At most 24 entries, newest first. Let individual cover reads and
+  /// revocations run between files. Never retain whole timelines for a list.
+  func albums(now: Date = .now) async -> [CachedAlbum] {
+    guard !stopped, !Task.isCancelled else { return [] }
+    populate()
+    let ordered = records.filter { $0.key.hasPrefix("detail-") }.sorted { $0.value.date > $1.value.date }
+    var pending: [(String, Date, CachedAlbum)] = []
+    for (key, record) in ordered {
+      guard !stopped, !Task.isCancelled else { return [] }
+      if records[key]?.date == record.date, let saved = readAlbum(key: key, now: now) {
+        let card = CachedAlbum(preview: AlbumPreview(saved.book), expiresAt: saved.savedAt.addingTimeInterval(43_200))
+        pending.append((key, record.date, card))
+      }
+      await Task.yield()
+    }
+    return pending.compactMap { key, date, album in records[key]?.date == date ? album : nil }
   }
 
   func releaseMemory() {

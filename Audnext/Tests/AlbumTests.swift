@@ -312,3 +312,26 @@ private extension AlbumFixture {
   page.expire(at: Date().addingTimeInterval(43_201))
   #expect(page.snapshot == nil && page.problem?.contains("过期") == true)
 }
+
+@Test func offlineDirectorySearchIncludesOnlyMatchingUnexpiredCardsWithoutADownload() async throws {
+  let f = AlbumFixture()
+  defer { f.clean() }
+  let book = try f.make()
+  let other = try f.make()
+  let cache = f.cache
+  try await f.save(book, to: cache)
+  try await f.save(other, to: cache)
+  let reopened = f.cache
+  let entries = await reopened.albums()
+  #expect(Set(entries.map(\.id)) == [book.id, other.id])
+  let row = try #require(entries.first { $0.id == book.id })
+  #expect(row.matches("  岸 ", library: nil, excluding: [other.id]))
+  #expect(!row.matches("海", library: ReaderID(), excluding: []))
+  #expect(!row.matches("海", library: nil, excluding: [book.id]))
+  #expect(!row.matches("内陆", library: nil, excluding: []))
+  #expect(!row.matches("", library: nil, excluding: [], now: row.expiresAt))
+  await reopened.discardAlbum(book.id)
+  #expect(await reopened.albums().map(\.id) == [other.id])
+  #expect(await reopened.albums(now: Date().addingTimeInterval(43_201)).isEmpty)
+  #expect(try f.files().isEmpty)
+}

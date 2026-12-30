@@ -15,10 +15,13 @@ final class ReaderLibrary {
       invalidateHome()
     }
   }
+  private(set) var cacheRevision = ReaderID()
+  func clearedPreviews() { cacheRevision = ReaderID() }
   private(set) var restrictions = ReaderID()
   private(set) var deniedBooks: [ReaderID: ReaderID] = [:]
   func deny(_ id: ReaderID) {
     deniedBooks[id] = ReaderID()
+    clearedPreviews()
     favorites[id] = nil
   }
 
@@ -112,6 +115,7 @@ final class ReaderLibrary {
     restrictions = ReaderID()
     dropArtwork?()
     await cache.clear()
+    clearedPreviews()
   }
 
   func close() async {

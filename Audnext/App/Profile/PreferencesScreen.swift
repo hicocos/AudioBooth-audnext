@@ -240,6 +240,7 @@ struct PreferencesScreen: View {
         Button("清除封面、首页和详情缓存") {
           Task {
             await reader.covers.clearAll()
+            reader.library.clearedPreviews()
             reader.message = "已清除封面、首页和详情缓存，本机下载会保留。"
           }
         }
