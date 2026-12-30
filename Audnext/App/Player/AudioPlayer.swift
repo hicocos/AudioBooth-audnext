@@ -28,7 +28,9 @@ final class AudioPlayer: AudioOutput {
   private var audioNotifications: [NSObjectProtocol] = []
   private var activation: Task<Void, Never>?
   private var preparing = false
-  private var positioning = false
+  // A ready item must schedule its initial seek just once. This stays
+  // true after success. Only preparing gates the media clock and meter.
+  private var positionRequested = false
   private var wantsPlayback = false
   private var sessionActive = false
   private var mixing = false
@@ -131,7 +133,7 @@ final class AudioPlayer: AudioOutput {
     item.cancelPendingSeeks()
     currentId = id
     preparing = true
-    positioning = true
+    positionRequested = true
     observeItem(item, id: id)
     positionItem(at: ms, id: id)
     return true
@@ -200,7 +202,7 @@ final class AudioPlayer: AudioOutput {
     reported = nil
     startMs = 0
     preparing = true
-    positioning = false
+    positionRequested = false
     observeItem(item, id: id)
     return true
   }
@@ -213,7 +215,7 @@ final class AudioPlayer: AudioOutput {
   }
 
   var audioLevel: Float? {
-    guard metering, wantsPlayback, !positioning, !preparing,
+    guard metering, wantsPlayback, !preparing,
       player.timeControlStatus == .playing, let time = mediaMs, let rms = effects?.level(at: time)
     else { return nil }
     return rms * player.volume
@@ -323,7 +325,7 @@ final class AudioPlayer: AudioOutput {
     localFile = false
     halt()
     preparing = false
-    positioning = false
+    positionRequested = false
     upcoming = nil
     detachItem()
     player.currentItem?.cancelPendingSeeks()
@@ -403,9 +405,9 @@ private extension AudioPlayer {
       let status = item.errorLog()?.events.last?.errorStatusCode
       let issue: AudioFailure = status == 401 ? .credentials : Self.failure(item.error as NSError?)
       event?(id, .failed(issue))
-    } else if item.status == .readyToPlay, preparing, !positioning {
+    } else if item.status == .readyToPlay, preparing, !positionRequested {
       reportProcessing()
-      positioning = true
+      positionRequested = true
       guard startMs > 0 else {
         preparing = false
         startIfReady()
