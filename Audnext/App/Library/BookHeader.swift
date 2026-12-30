@@ -10,6 +10,9 @@ struct BookHeader: View {
   let book: BookDetail?
   let browsing: Bool
   @State private var inspecting = false
+  @Environment(\.readerBlack) private var black
+  @Environment(\.colorScheme) private var scheme
+  private var paper: Color { black && scheme == .dark ? .black : .paper }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -23,8 +26,8 @@ struct BookHeader: View {
               LinearGradient(
                 stops: [
                   .init(color: .clear, location: 0.36),
-                  .init(color: Color.paper.opacity(0.44), location: 0.66),
-                  .init(color: Color.paper, location: 0.95),
+                  .init(color: paper.opacity(0.44), location: 0.66),
+                  .init(color: paper, location: 0.95),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -67,7 +70,7 @@ struct BookHeader: View {
       .padding(.horizontal, 20).padding(.top, 8)
     }
     .multilineTextAlignment(.leading)
-    .background(Color.paper)
+    .background(paper)
     .sheet(isPresented: $inspecting) { fullCover }
   }
 

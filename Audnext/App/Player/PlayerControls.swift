@@ -2,35 +2,25 @@ import AVKit
 import SwiftUI
 
 struct PlayerBackdrop: View {
-  @Environment(ReaderContext.self) private var reader
+  @Environment(\.playerTint) private var tint
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.readerBlack) private var black
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-  @State private var tint: Color?
-  private struct Source: Equatable {
-    let cover: Cover?
-    let online: Bool
-  }
+  @Environment(\.readerMotion) private var motion
 
   var body: some View {
-    let source = Source(cover: reduceTransparency ? nil : reader.player.displayedCover, online: reader.online)
-    ZStack {
-      ReaderBackdrop()
-      if !reduceTransparency, let tint {
-        LinearGradient(
-          colors: [tint.opacity(0.24), tint.opacity(0.09), .clear],
-          startPoint: .topLeading,
-          endPoint: .bottomTrailing
-        )
+    ReaderBackdrop()
+      .overlay {
+        if !reduceTransparency && !(black && scheme == .dark) {
+          LinearGradient(
+            colors: [tint.opacity(0.23), tint.opacity(0.075), .clear],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+          )
+          .animation(motion ? .easeInOut(duration: 0.35) : nil, value: tint)
+        }
       }
-    }
-    .ignoresSafeArea()
-    .allowsHitTesting(false)
-    .task(id: source) {
-      tint = nil
-      guard let cover = source.cover else { return }
-      let color = await reader.covers.tint(cover, size: 480)
-      if !Task.isCancelled { tint = color }
-    }
+      .ignoresSafeArea().allowsHitTesting(false)
   }
 }
 
@@ -273,7 +263,7 @@ struct EmptyPlayer: View {
 /// Route selection stays in the system UI. Credentials and media URLs
 /// remain exclusively with the local player.
 struct AudioRouteButton: UIViewRepresentable {
-  @Environment(ReaderContext.self) private var reader
+  @Environment(\.playerTint) private var tint
 
   func makeUIView(context: Context) -> AVRoutePickerView {
     let picker = AVRoutePickerView()
@@ -284,7 +274,7 @@ struct AudioRouteButton: UIViewRepresentable {
 
   func updateUIView(_ picker: AVRoutePickerView, context: Context) {
     picker.tintColor = UIColor(Color.ink)
-    picker.activeTintColor = UIColor(named: reader.settings.blueAccent ? "Ocean" : "Forest")
+    picker.activeTintColor = UIColor(tint)
   }
 }
 

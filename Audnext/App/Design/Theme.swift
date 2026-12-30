@@ -100,8 +100,17 @@ extension EnvironmentValues {
 }
 
 struct ReaderAppearance: ViewModifier {
-  let settings: ReaderSettings
-  let playerOpen: Bool
+  let reader: ReaderContext
+  private var settings: ReaderSettings { reader.settings }
+  private var playerOpen: Bool { reader.tab == .player }
+  @State private var sampled: Cover?
+  @State private var tint: Color?
+
+  private struct Source: Equatable {
+    let cover: Cover?
+    let online: Bool
+    let context: ReaderID
+  }
   @Environment(\.dynamicTypeSize) private var systemSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -123,27 +132,51 @@ struct ReaderAppearance: ViewModifier {
   }
 
   func body(content: Content) -> some View {
-    let accent = settings.blueAccent ? Color("Ocean") : Color("Forest")
-    content
+    let night = playerOpen && settings.nightPlayer
+    let glass = settings.glass && !reduceTransparency && !night
+    let motion = !settings.reduceMotion && !reduceMotion
+    let source = Source(
+      cover: settings.followCover && !settings.nightPlayer ? reader.player.displayedCover : nil,
+      online: reader.online,
+      context: reader.library.cacheRevision
+    )
+    let base = settings.accent.color
+    let album = source.cover != nil && sampled == source.cover ? tint : nil
+    let playerColor = settings.nightPlayer ? Color.bedtime : (album ?? base)
+    let accent = playerOpen ? playerColor : base
+    return
+      content
       .dynamicTypeSize(textSize)
-      .environment(\.readerGlass, settings.glass && !reduceTransparency)
-      .environment(\.readerMotion, !settings.reduceMotion && !reduceMotion)
+      .environment(\.readerGlass, glass)
+      .environment(\.readerMotion, motion)
+      .environment(\.glassPattern, settings.glassPattern)
+      .environment(\.readerBlack, settings.trueBlack || night)
+      .environment(\.nightPlayer, night)
+      .environment(\.playerTint, playerColor)
+      .environment(\.soundLight, settings.soundLight && glass && motion && !settings.nightPlayer)
       .tint(accent)
       .accentColor(accent)
-      .preferredColorScheme(
-        (playerOpen && settings.nightPlayer) || settings.theme == "dark"
-          ? .dark : settings.theme == "light" ? .light : nil
-      )
+      .preferredColorScheme(night || settings.theme == "dark" ? .dark : settings.theme == "light" ? .light : nil)
+      .task(id: source) {
+        if sampled != source.cover { sampled = nil; tint = nil }
+        guard let cover = source.cover else { return }
+        let value = await reader.covers.tint(cover, size: playerOpen ? 480 : 120)
+        guard !Task.isCancelled else { return }
+        sampled = cover
+        tint = value
+      }
   }
 }
 
 struct ReaderBackdrop: View {
   @Environment(\.readerGlass) private var glass
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.readerBlack) private var black
 
   var body: some View {
-    Color.paper.overlay {
-      if glass {
+    let oled = black && scheme == .dark
+    (oled ? Color.black : Color.paper).overlay {
+      if glass && !oled {
         Image(scheme == .dark ? "TideNight" : "TideDay")
           .resizable().opacity(scheme == .dark ? 0.44 : 0.38)
           .overlay(Color.accentColor.opacity(0.025))

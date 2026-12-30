@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MiniPlayer: View {
   @Environment(ReaderContext.self) private var reader
+  @Environment(\.playerTint) private var tint
 
   var body: some View {
     let player = reader.player
@@ -56,6 +57,7 @@ struct MiniPlayer: View {
         }
         SymbolButton("下一集", "forward.end.fill") { player.next() }.disabled(!player.canNext)
       }
+      .tint(tint).accentColor(tint)
       .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 10)
       .background(.regularMaterial)
       .overlay(alignment: .top) {
@@ -66,6 +68,7 @@ struct MiniPlayer: View {
               of: player.range.upperBound - player.range.lowerBound
             )
         )
+        .tint(tint)
         .scaleEffect(x: 1, y: 0.55).accessibilityHidden(true)
       }
     }

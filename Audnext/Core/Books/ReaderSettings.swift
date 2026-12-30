@@ -56,7 +56,21 @@ final class ReaderSettings {
   var library: ReaderID? { didSet { store.set(library?.description, forKey: key + "library") } }
   var browseSort: CatalogFilter.Sort { didSet { store.set(browseSort.rawValue, forKey: key + "browseSort") } }
   var announcementSeen: String { didSet { store.set(announcementSeen, forKey: key + "announcementSeen") } }
-  var blueAccent: Bool { didSet { store.set(blueAccent, forKey: key + "blueAccent") } }
+  var accent: ReaderAccent {
+    didSet {
+      store.set(accent.rawValue, forKey: key + "accent")
+      // Keep the old two-color preference meaningful on a downgrade.
+      if accent == .forest || accent == .ocean { store.set(accent == .ocean, forKey: key + "blueAccent") }
+    }
+  }
+  var blueAccent: Bool {
+    get { accent == .ocean }
+    set { accent = newValue ? .ocean : .forest }
+  }
+  var followCover: Bool { didSet { store.set(followCover, forKey: key + "followCover") } }
+  var trueBlack: Bool { didSet { store.set(trueBlack, forKey: key + "trueBlack") } }
+  var glassPattern: GlassPattern { didSet { store.set(glassPattern.rawValue, forKey: key + "glassPattern") } }
+  var soundLight: Bool { didSet { store.set(soundLight, forKey: key + "soundLight") } }
   var glass: Bool { didSet { store.set(glass, forKey: key + "glass") } }
   var finishChapter: Bool { didSet { store.set(finishChapter, forKey: key + "finishChapter") } }
   var mixAudio: Bool { didSet { store.set(mixAudio, forKey: key + "mixAudio") } }
@@ -115,7 +129,13 @@ final class ReaderSettings {
     browseSort =
       CatalogFilter.Sort(rawValue: store.string(forKey: key + "browseSort") ?? "") == .recent ? .recent : .title
     announcementSeen = store.string(forKey: key + "announcementSeen") ?? ""
-    blueAccent = store.bool(forKey: key + "blueAccent")
+    accent =
+      ReaderAccent(rawValue: store.string(forKey: key + "accent") ?? "")
+      ?? (store.bool(forKey: key + "blueAccent") ? .ocean : .forest)
+    glassPattern = GlassPattern(rawValue: store.string(forKey: key + "glassPattern") ?? "") ?? .grid
+    trueBlack = store.bool(forKey: key + "trueBlack")
+    followCover = store.object(forKey: key + "followCover") as? Bool ?? true
+    soundLight = store.object(forKey: key + "soundLight") as? Bool ?? true
     glass = store.object(forKey: key + "glass") as? Bool ?? true
     finishChapter = store.bool(forKey: key + "finishChapter")
     mixAudio = store.bool(forKey: key + "mixAudio")

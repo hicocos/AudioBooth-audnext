@@ -16,7 +16,7 @@ struct SimulatorPreview: View {
         SignInScreen()
       } else if let reader {
         sample(reader).environment(reader).modifier(
-          ReaderAppearance(settings: reader.settings, playerOpen: reader.tab == .player)
+          ReaderAppearance(reader: reader)
         )
       } else {
         Text(error ?? "正在读取示例书库…")

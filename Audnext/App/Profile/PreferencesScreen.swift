@@ -64,16 +64,18 @@ struct PreferencesScreen: View {
           Text("浅色").tag("light")
           Text("深色").tag("dark")
         }
-        Picker("主题色", selection: $settings.blueAccent) {
-          Text("松绿").tag(false)
-          Text("海蓝").tag(true)
-        }
+        ThemeSwatches(selected: $settings.accent)
+        Toggle("深色模式使用纯黑背景", isOn: $settings.trueBlack)
         Picker("界面材质", selection: $settings.glass) {
           Text("经典").tag(false)
           Text("玻璃").tag(true)
         }
         Toggle("减弱动效", isOn: $settings.reduceMotion)
+        Toggle("播放器跟随封面取色", isOn: $settings.followCover)
         Toggle("夜间播放器", isOn: $settings.nightPlayer)
+        if settings.nightPlayer {
+          Text("夜间播放器使用黑底和暖色，暂时停用封面取色和声音光效。").font(.footnote).foregroundStyle(Color.muted)
+        }
         Button("首页快捷入口") { editingShortcuts = true }
       }
       TextSizePreferences()

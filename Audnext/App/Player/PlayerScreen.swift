@@ -70,7 +70,7 @@ struct PlayerScreen: View {
       }
     }
     .toolbar(.hidden, for: .navigationBar)
-    .background { ReaderBackdrop() }
+    .background { if player.current == nil { ReaderBackdrop() } }
     .sheet(item: $panel) { panel in
       switch panel {
       case .jump:
@@ -156,7 +156,11 @@ struct PlayerScreen: View {
   }
 
   private var more: some View {
-    Menu {
+    @Bindable var settings = reader.settings
+    return Menu {
+      Toggle("播放器跟随封面取色", systemImage: "paintpalette", isOn: $settings.followCover)
+      Toggle("夜间播放器", systemImage: "moon", isOn: $settings.nightPlayer)
+      Divider()
       if reader.online && player.book != nil {
         Button("本书收听明细", systemImage: "clock.arrow.circlepath") { panel = .history }
       }

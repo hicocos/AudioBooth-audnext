@@ -11,6 +11,12 @@ final class CoverStore {
   private let disk: LibraryCache
   private var warming: Task<Void, Never>?
   private let cache = NSCache<NSString, UIImage>()
+  private final class PaletteRecord {
+    let palette: CoverPalette?
+    init(_ palette: CoverPalette?) { self.palette = palette }
+  }
+  private let palettes = NSCache<NSString, PaletteRecord>()
+  private var generation = ReaderID()
   private let requests = CoverRequests<UIImage>()
 
   init(api: ReaderAPI, downloads: Downloads, disk: LibraryCache) {
@@ -19,6 +25,7 @@ final class CoverStore {
     self.api = api
     cache.totalCostLimit = 40 * 1024 * 1024
     cache.countLimit = 160
+    palettes.countLimit = 160
   }
 
   func cached(_ cover: Cover?, size: Int) -> UIImage? {
@@ -92,6 +99,8 @@ final class CoverStore {
   func releaseMemory() {
     warming?.cancel()
     warming = nil
+    generation = ReaderID()
+    palettes.removeAllObjects()
     cache.removeAllObjects()
     Task { [disk] in await disk.releaseMemory() }
   }
@@ -121,28 +130,41 @@ final class CoverStore {
 }
 
 extension CoverStore {
-  /// Downsample the decoded thumbnail to one pixel; title contrast continues
-  /// to come from the system palette, independent of the image.
+  /// Keep neutral results too, so a grayscale book needs just one scan.
+  /// Use any decoded size; a palette never needs a full-resolution download.
   func tint(_ cover: Cover?, size: Int = 360) async -> Color? {
-    guard let cover, let image = try? await image(cover, size: size).cgImage else { return nil }
-    var rgba = [UInt8](repeating: 0, count: 4)
+    guard let cover, cover.path != nil, !Task.isCancelled else { return nil }
+    let key = "\(cover.mediaVersionId)/\(cover.resourceId)" as NSString
+    if let hit = palettes.object(forKey: key) { return hit.palette?.color }
+    let scope = generation
+    var decoded = preview(cover)
+    if decoded == nil { decoded = try? await image(cover, size: size) }
+    guard let image = decoded?.cgImage, !Task.isCancelled, generation == scope else { return nil }
+    let palette = await Self.sample(image)
+    guard !Task.isCancelled, generation == scope else { return nil }
+    palettes.setObject(PaletteRecord(palette), forKey: key)
+    return palette?.color
+  }
+
+  private nonisolated static func sample(_ image: CGImage) async -> CoverPalette? {
+    let size = 24
+    var rgba = [UInt8](repeating: 0, count: size * size * 4)
     let drawn = rgba.withUnsafeMutableBytes { bytes -> Bool in
-      guard
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
         let context = CGContext(
           data: bytes.baseAddress,
-          width: 1,
-          height: 1,
+          width: size,
+          height: size,
           bitsPerComponent: 8,
-          bytesPerRow: 4,
-          space: CGColorSpaceCreateDeviceRGB(),
-          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+          bytesPerRow: size * 4,
+          space: space,
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         )
       else { return false }
       context.interpolationQuality = .medium
-      context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+      context.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
       return true
     }
-    guard drawn && rgba[3] > 0 else { return nil }
-    return Color(red: Double(rgba[0]) / 255, green: Double(rgba[1]) / 255, blue: Double(rgba[2]) / 255)
+    return drawn ? CoverPalette(pixels: rgba) : nil
   }
 }

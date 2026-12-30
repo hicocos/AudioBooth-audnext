@@ -18,7 +18,7 @@ struct AudnextApp: App {
           ReaderTabs()
             .environment(reader)
             .id(reader.api.identity.deviceKey)
-            .modifier(ReaderAppearance(settings: reader.settings, playerOpen: reader.tab == .player))
+            .modifier(ReaderAppearance(reader: reader))
             .task { await reader.start() }
             .onChange(of: phase, initial: true) { _, current in
               reader.setVisible(current != .background)
