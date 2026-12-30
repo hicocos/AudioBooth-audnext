@@ -44,7 +44,12 @@ final class ReaderLibrary {
     cache = LibraryCache(identity: api.identity)
   }
 
-  var libraryName: String { libraries.first { $0.id == selectedLibrary }?.name ?? "全部书库" }
+  var canSwitchLibrary: Bool { libraries.count > 1 }
+
+  var libraryName: String {
+    if libraries.count == 1, let only = libraries.first { return only.name }
+    return libraries.first { $0.id == selectedLibrary }?.name ?? "全部书库"
+  }
 
   func reloadLibraries() async {
     guard !closed else { return }

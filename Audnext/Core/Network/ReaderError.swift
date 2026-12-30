@@ -18,7 +18,7 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
   case downloadDenied
   case damagedAudio
   case missingTrack
-  case retryLater(code: String, seconds: Int)
+  case retryLater(code: String, seconds: Int, reason: String? = nil)
   case explanation(String)
   case server(Int, String, reason: String? = nil)
 
@@ -40,13 +40,13 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
   var isForbidden: Bool { if case .server(403, _, _) = self { return true }; return false }
 
   var code: String? {
-    if case .retryLater(let code, _) = self { return code }
+    if case .retryLater(let code, _, _) = self { return code }
     if case .server(_, let code, _) = self { return code }
     return nil
   }
 
   var retryDelay: Int? {
-    if case .retryLater(_, let seconds) = self { return seconds }
+    if case .retryLater(_, let seconds, _) = self { return seconds }
     if case .server(429, _, nil) = self { return 15 }
     return nil
   }
@@ -85,7 +85,9 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
     case .missingTrack: return "这一集还没有下载。请选择已下载的单集，或联网后补充下载。"
     case .damagedAudio: return "文件校验失败，请联网修复下载。"
     case .progress: return "进度回执不匹配，已保留本机记录。请稍后重试。"
-    case .retryLater(_, let seconds): return "站点繁忙，请在 \(seconds) 秒后重试。"
+    case .retryLater(_, let seconds, let reason):
+      let cause = reason == "feedback" ? "反馈和求书已达到 24 小时限额" : "站点繁忙"
+      return "\(cause)，请在 \(Self.wait(seconds))后重试。"
     case .explanation(let text): return text
     case .server(let status, let code, let reason):
       switch code {
@@ -115,8 +117,13 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
       case "TELEGRAM_CHANGED": return "站点的 Telegram 设置已变化，请刷新后再确认。"
       case "TELEGRAM_PROOF_INVALID": return "绑定码无效或已过期，请重新获取。"
       case "TELEGRAM_COMMUNITY_REQUIRED": return "请在 Telegram 机器人中加入指定社群，点「我已加入，重新检查」后重试。"
-      case "QUOTA_EXCEEDED" where reason == "devices": return "登录设备已满，请在站点移除不用的设备后重试。"
-      case "QUOTA_EXCEEDED" where reason == "active_playback": return "播放名额已满，请先停止其他设备的播放。"
+      case "QUOTA_EXCEEDED" where reason == "devices":
+        return "设备名额已满。请在网页登录页替换已退出的设备，或在其他已登录设备撤销旧设备。"
+      case "QUOTA_EXCEEDED" where reason == "active_playback":
+        return "播放名额已满。请先停止其他设备的播放，或在播放器的「更多」中选择「停止并释放名额」。"
+      case "QUOTA_EXCEEDED" where reason == "active_downloads":
+        return "下载名额已满。请检查本机和其他设备正在进行的下载，等已有任务结束后再试。"
+      case "QUOTA_EXCEEDED" where reason == "feedback": return "反馈和求书已达到 24 小时限额，请稍后再试。"
       case "QUOTA_EXCEEDED": return "站点使用名额已满，请稍后重试。"
       case "SITE_MAINTENANCE": return "站点正在维护，请稍后再来。"
       case "MEMBERSHIP_EXPIRED": return "账号已到期。在资料保留期内，可从登录页选择「账号续期」。"
@@ -131,7 +138,7 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
       case "REWARD_DAY_CHANGED": return "已跨日，请刷新今日任务。"
       case "REWARD_UNAVAILABLE": return "该任务已暂停。"
       case "POINTS_BALANCE_LIMIT": return "当前积分已达到站点上限。"
-      case "DOWNLOAD_NOT_READY": return "站点尚未准备好完整的下载文件，请稍后重试。"
+      case "DOWNLOAD_NOT_READY": return "整本下载尚未就绪。可以去书库网页查看已就绪的单集，或联系管理员。"
       case "DIRECT_UNSUPPORTED": return "此书无法整本直放，请在播放设置中选择自动模式。"
       case "MEDIA_VERSION_CHANGED": return "音频版本已更新，请刷新书目后重新选集。"
       case "RESUME_POSITION_REQUIRED": return "无法自动续播，请在目录中选择起始章节。"
@@ -157,6 +164,14 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
         }
       }
     }
+  }
+
+  private static func wait(_ seconds: Int) -> String {
+    if seconds < 60 { return "\(seconds) 秒" }
+    let minutes = seconds / 60 + (seconds.isMultiple(of: 60) ? 0 : 1)
+    if minutes < 60 { return "\(minutes) 分钟" }
+    let remainder = minutes % 60
+    return "\(minutes / 60) 小时" + (remainder == 0 ? "" : " \(remainder) 分钟")
   }
 
   static func message(_ error: Error) -> String {

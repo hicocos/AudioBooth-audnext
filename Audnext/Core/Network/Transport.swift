@@ -120,10 +120,16 @@ struct Response: Sendable {
     guard status == expected else {
       guard !(200...399).contains(status) else { throw ReaderError.invalidResponse }
       let failure = try? Wire.decode(Failure.self, from: data)
-      if status == 503 || (status == 429 && failure?.details?.reason == nil),
-        let delay = retryAfter ?? failure?.details?.retryAfterSeconds, (1...86_400).contains(delay)
+      let reason = failure?.details?.reason
+      if status == 503 || (status == 429 && (reason == nil || reason == "feedback")),
+        let delay = [retryAfter, failure?.details?.retryAfterSeconds].compactMap({ $0 })
+          .first(where: { (1...86_400).contains($0) })
       {
-        throw ReaderError.retryLater(code: failure?.code ?? "", seconds: delay)
+        throw ReaderError.retryLater(
+          code: failure?.code ?? "",
+          seconds: delay,
+          reason: status == 429 ? reason : nil
+        )
       }
       throw ReaderError.server(status, failure?.code ?? "", reason: failure?.details?.reason)
     }

@@ -96,8 +96,14 @@ struct HomeScreen: View {
   private var header: some View {
     HStack(spacing: 8) {
       Image("CloudMark").resizable().scaledToFit().frame(width: 38).accessibilityHidden(true)
-      Text("Audnext").font(.system(.title2, design: .rounded, weight: .semibold)).foregroundStyle(Color.forest)
-        .lineLimit(1).minimumScaleFactor(0.75).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+      VStack(alignment: .leading, spacing: 0) {
+        Text("Audnext").font(.system(.title2, design: .rounded, weight: .semibold)).foregroundStyle(Color.forest)
+          .lineLimit(1).minimumScaleFactor(0.75)
+        if reader.online, !library.libraries.isEmpty, library.librariesError == nil {
+          LibraryPicker(compact: true)
+        }
+      }
+      .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
       Spacer(minLength: 2)
       NavigationLink(value: ReaderRoute.downloads) {
         Image(systemName: reader.downloads.active == nil ? "arrow.down.circle" : "arrow.down.circle.fill")

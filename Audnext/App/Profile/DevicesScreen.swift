@@ -31,16 +31,23 @@ struct DevicesScreen: View {
               .font(.title2).frame(width: 32).foregroundStyle(Color.forest)
             VStack(alignment: .leading, spacing: 6) {
               Text(device.name).font(.headline)
-              if current { Text("这台 iPhone").font(.caption.bold()).foregroundStyle(Color.forest) }
               let date = device.revokedAt ?? device.createdAt
               let label = device.revokedAt == nil ? "登记" : "撤销"
               Text("\(label)于 \(date.formatted(date: .abbreviated, time: .shortened))")
                 .font(.caption).foregroundStyle(Color.muted)
             }
-            Spacer()
-            if !current && device.revokedAt == nil {
-              Button("撤销", role: .destructive) { selected = device }
-                .buttonStyle(.borderless)
+            Spacer(minLength: 0)
+            if device.revokedAt == nil {
+              Group {
+                if current {
+                  Text("本机").fontWeight(.semibold).foregroundStyle(Color.forest).accessibilityLabel("这台 iPhone")
+                } else {
+                  Button("撤销", role: .destructive) { selected = device }
+                    .buttonStyle(.borderless)
+                }
+              }
+              .font(.subheadline).fixedSize(horizontal: true, vertical: false)
+              .frame(minWidth: 44, minHeight: 44)
             }
           }.padding(.vertical, 4)
         }

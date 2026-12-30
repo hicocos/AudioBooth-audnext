@@ -420,6 +420,8 @@ private func samples(_ count: Int) -> [BookSummary] {
   gate.continuation.finish()
   await pending.value
   #expect(library.libraryName == "在听书库" && library.selectedLibrary == libraryId && library.libraries.count == 1)
+  library.selectedLibrary = nil
+  #expect(library.libraryName == "在听书库" && library.selectedLibrary == nil && !library.canSwitchLibrary)
   #expect(library.librariesError == nil)
   await library.close()
 }
@@ -575,4 +577,60 @@ private func samples(_ count: Int) -> [BookSummary] {
   #expect(review.bytes == 82 * 1024 && review.durationMs == 54_000)
   #expect(TrackReview(timeline: timeline, selected: chosen, sizes: [:]).bytes == nil)
   #expect(TrackReview(timeline: timeline, selected: [], sizes: sizes).bytes == nil)
+}
+
+@Test func repeatedHomeItemsKeepTheirFirstOccurrenceAcrossRefreshAndColdPreview() async throws {
+  let books = samples(14)
+  let repeated = Array(repeating: books[0], count: 13) + Array(books.dropFirst())
+  let ids = books.map(\.id)
+  let data = try JSONSerialization.data(withJSONObject: [
+    "counts": ["readable_items": 14, "completed_items": 1, "in_progress_items": 4],
+    "recently_added": try JSONSerialization.jsonObject(with: Wire.encode(repeated)),
+    "continue_series": try JSONSerialization.jsonObject(with: Wire.encode([books[1], books[1], books[0]])),
+  ])
+  let api = try Fixture.client(Stub { _, _ in Response(200, data: data) })
+  let home = try await api.home(library: nil)
+  #expect(home.recentlyAdded.count == ids.count)
+  #expect(home.continueSeries.map(\.id) == [ids[1], ids[0]])
+  let snapshot = HomePreview(home, library: nil)
+  #expect(snapshot.display.recentlyAdded.map(\.id) == Array(ids.prefix(12)))
+  var old = try #require(JSONSerialization.jsonObject(with: Wire.encode(snapshot)) as? [String: Any])
+  let rows = try #require(old["recently_added"] as? [[String: Any]])
+  old["recently_added"] = [rows[0], rows[0], rows[1]]
+  let saved = try Wire.decode(HomePreview.self, from: JSONSerialization.data(withJSONObject: old))
+  #expect(saved.display.recentlyAdded.map(\.id) == [ids[0], ids[1]])
+}
+
+@Test func libraryPagingAdvancesThroughADuplicatePageAndRejectsALoop() async throws {
+  let first = ReaderID()
+  let last = ReaderID()
+  let api = try Fixture.client(
+    Stub { _, count in
+      let id = count < 3 ? first : last
+      let next = count < 3 ? ",\"next_cursor\":\"p\(count + 1)\"" : ""
+      return Response(
+        200,
+        data: Data(
+          """
+          {"items":[{"library_id":"\(id)","name":"书库\(count)","availability":"online"}]\(next)}
+          """.utf8
+        )
+      )
+    }
+  )
+  #expect(try await api.libraries().map(\.id) == [first, last])
+  let loop = try Fixture.client(
+    Stub { _, count in
+      let cursor = count.isMultiple(of: 2) ? "second" : "first"
+      return Response(
+        200,
+        data: Data(
+          """
+          {"items":[{"library_id":"\(first)","name":"书库","availability":"online"}],"next_cursor":"\(cursor)"}
+          """.utf8
+        )
+      )
+    }
+  )
+  await #expect(throws: ReaderError.invalidResponse) { try await loop.libraries() }
 }

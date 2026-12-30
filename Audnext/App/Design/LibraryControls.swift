@@ -2,27 +2,42 @@ import SwiftUI
 
 struct LibraryPicker: View {
   @Environment(ReaderContext.self) private var reader
+  var compact = false
 
   var body: some View {
     @Bindable var library = reader.library
-    Menu {
-      Picker("选择书库", selection: $library.selectedLibrary) {
-        Text("全部书库").tag(ReaderID?.none)
-        ForEach(library.libraries) { shelf in
-          Text(shelf.name).tag(Optional(shelf.id))
+    if library.canSwitchLibrary {
+      Menu {
+        Picker("选择书库", selection: $library.selectedLibrary) {
+          Text("全部书库").tag(ReaderID?.none)
+          ForEach(library.libraries) { shelf in
+            Text(shelf.name).tag(Optional(shelf.id))
+          }
         }
+        if library.librariesError != nil { retry }
+      } label: {
+        label(library.libraryName, menu: true)
       }
-      if library.librariesError != nil {
-        Button("重新获取书库", systemImage: "arrow.clockwise") { Task { await library.reloadLibraries() } }
-      }
-    } label: {
-      HStack(spacing: 5) {
-        Text(library.libraryName).lineLimit(1)
-        Image(systemName: "chevron.down").font(.caption2.bold())
-      }
-      .font(.subheadline.weight(.medium))
-      .frame(minHeight: 40)
+    } else if library.librariesError != nil {
+      retry
+    } else if !library.libraries.isEmpty {
+      label(library.libraryName, menu: false)
     }
+  }
+
+  private var retry: some View {
+    Button("重新获取书库", systemImage: "arrow.clockwise") { Task { await reader.library.reloadLibraries() } }
+  }
+
+  private func label(_ name: String, menu: Bool) -> some View {
+    HStack(spacing: 4) {
+      Text(name).lineLimit(1).truncationMode(.tail)
+      if menu { Image(systemName: "chevron.down").font(.caption2.bold()) }
+    }
+    .font(compact ? .caption.weight(.medium) : .subheadline.weight(.medium))
+    .frame(minHeight: compact ? 18 : 40)
+    .contentShape(Rectangle())
+    .accessibilityLabel(menu ? "切换书库，当前为\(name)" : "当前书库，\(name)")
   }
 }
 

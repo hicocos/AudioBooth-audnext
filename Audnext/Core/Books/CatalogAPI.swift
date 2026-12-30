@@ -24,13 +24,18 @@ extension ReaderAPI {
 
   func libraries() async throws -> [Library] {
     var seen = Set<ReaderID>()
+    var visited = Set<String>()
     var result: [Library] = []
     var cursor: String?
     repeat {
+      try Task.checkCancellation()
       let current: Page<Library> = try await page("libraries", cursor: cursor, limit: 100)
-      let fresh = current.items.filter { seen.insert($0.id).inserted }
-      if fresh.isEmpty { break }
-      result += fresh
+      if let next = current.nextCursor {
+        guard !next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          visited.insert(next).inserted, visited.count <= 256
+        else { throw ReaderError.invalidResponse }
+      }
+      result += current.items.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
       cursor = current.nextCursor
     } while cursor != nil
     return result

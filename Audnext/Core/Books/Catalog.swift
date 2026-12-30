@@ -175,6 +175,29 @@ struct LibraryHome: Decodable, Sendable {
   let counts: Counts
   let recentlyAdded: [BookSummary]
   let continueSeries: [BookSummary]
+
+  // Each rail owns its own selection and scroll position. The same title
+  // can occur on both rails, but each row ID must be unique within a rail.
+  init(counts: Counts, recentlyAdded: [BookSummary], continueSeries: [BookSummary]) {
+    func unique(_ books: [BookSummary]) -> [BookSummary] {
+      var seen = Set<ReaderID>()
+      return books.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
+    }
+    self.counts = counts
+    self.recentlyAdded = unique(recentlyAdded)
+    self.continueSeries = unique(continueSeries)
+  }
+
+  private enum CodingKeys: CodingKey { case counts, recentlyAdded, continueSeries }
+
+  init(from decoder: Decoder) throws {
+    let data = try decoder.container(keyedBy: CodingKeys.self)
+    try self.init(
+      counts: data.decode(Counts.self, forKey: .counts),
+      recentlyAdded: data.decode([BookSummary].self, forKey: .recentlyAdded),
+      continueSeries: data.decode([BookSummary].self, forKey: .continueSeries)
+    )
+  }
 }
 
 struct ShelfEntry: Decodable, Sendable {
