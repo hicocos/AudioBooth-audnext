@@ -119,16 +119,18 @@ final class ItemEffects {
     return .preparing
   }
 
-  func configure(_ preset: SoundPreset, fast: Bool) {
+  func configure(_ preset: SoundPreset, fast: Bool, meter: Bool) {
     enabled = preset != .original || fast
     if let kernel {
       an_dsp_select(kernel.processor, Int32(preset.rawValue), fast)
+      an_dsp_metering(kernel.processor, meter)
       return
     }
-    guard !hls, enabled, !unsupported, let item else { return }
+    guard !hls, enabled || meter, !unsupported, let item else { return }
     guard let context = EffectKernel() else { unsupported = true; return }
     kernel = context
     an_dsp_select(context.processor, Int32(preset.rawValue), fast)
+    an_dsp_metering(context.processor, meter)
     attaching = Task { [weak self, weak item] in
       guard let item else { return }
       let track = try? await item.asset.loadTracks(withMediaType: .audio).first
@@ -144,6 +146,12 @@ final class ItemEffects {
   }
 
   func reset() { if let kernel { an_dsp_reset(kernel.processor) } }
+
+  func level(at time: Int64) -> Float? {
+    guard let kernel else { return nil }
+    let level = an_dsp_level(kernel.processor, time)
+    return level >= 0 ? level : nil
+  }
 
   func quiet(at time: Int64) -> Bool {
     guard let kernel else { return false }

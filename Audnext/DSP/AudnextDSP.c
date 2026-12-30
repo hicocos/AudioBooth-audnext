@@ -33,11 +33,16 @@ typedef struct {
     float damped;
 } Channel;
 
+enum { MeterCapacity = 128, MeterBits = 12, MeterMax = (1 << MeterBits) - 1 };
+
 struct ANDSP {
     atomic_int preset;
     atomic_bool fast;
     atomic_bool ready;
     atomic_bool reset;
+    atomic_bool meter, clearMeter;
+    _Atomic(uint64_t) measured;
+    _Atomic(uint64_t) levels[MeterCapacity];
     _Atomic(int64_t) silentStart;
     _Atomic(int64_t) silentEnd;
     double rate;
@@ -125,6 +130,10 @@ ANDSP *an_dsp_create(void) {
         atomic_init(&s->fast, false);
         atomic_init(&s->ready, false);
         atomic_init(&s->reset, false);
+        atomic_init(&s->meter, false);
+        atomic_init(&s->clearMeter, true);
+        atomic_init(&s->measured, 0);
+        for (int i = 0; i < MeterCapacity; i++) atomic_init(&s->levels[i], 0);
         atomic_init(&s->silentStart, -1);
         atomic_init(&s->silentEnd, -1);
     }
@@ -134,6 +143,7 @@ ANDSP *an_dsp_create(void) {
 void an_dsp_unprepare(ANDSP *s) {
     if (!s) return;
     atomic_store(&s->ready, false);
+    atomic_store(&s->measured, 0);
     for (int i = 0; i < 2; ++i) {
         free(s->channel[i].ring);
         s->channel[i].ring = NULL;
@@ -153,6 +163,27 @@ void an_dsp_select(ANDSP *s, int preset, bool fast) {
 }
 
 bool an_dsp_ready(const ANDSP *s) { return s && atomic_load(&s->ready); }
+
+void an_dsp_metering(ANDSP *s, bool enabled) {
+    if (s && atomic_exchange(&s->meter, enabled) != enabled) atomic_store(&s->clearMeter, true);
+}
+
+// Audio taps can render ahead. Store only the item-clock timestamp and
+// quantized energy for each buffer. Pack both in one atomic to avoid torn
+// reads when playback and a new render callback overlap.
+float an_dsp_level(const ANDSP *s, int64_t position) {
+    if (!an_dsp_ready(s) || position < 0 || !atomic_load(&s->meter) ||
+        atomic_load(&s->reset) || atomic_load(&s->clearMeter)) return -1;
+    const uint64_t count = atomic_load(&s->measured);
+    for (uint64_t i = 0; i < count && i < MeterCapacity; i++) {
+        uint64_t word = atomic_load(&s->levels[(count - 1 - i) % MeterCapacity]);
+        int64_t at = (int64_t)(word >> MeterBits);
+        if (at > position) continue;
+        if (position - at > 350) return -1;
+        return (float)(word & MeterMax) / (float)MeterMax;
+    }
+    return -1;
+}
 
 void an_dsp_reset(ANDSP *s) {
     if (s) atomic_store(&s->reset, true);
@@ -263,13 +294,16 @@ void an_dsp_render(ANDSP *s, void *left, void *right, int stride, int64_t frames
         (s->channels == 1 && stride != 1) || (s->channels == 2 && stride != (right ? 1 : 2))) return;
     const int preset = atomic_load(&s->preset);
     const bool detect = atomic_load(&s->fast) && startMs >= 0 && startMs < INT64_MAX / 2;
-    if (atomic_exchange(&s->reset, false) || (detect && s->end >= 0 && llabs(startMs - s->end) > 3)) {
+    const bool meter = atomic_load(&s->meter) && startMs >= 0 && (uint64_t)startMs <= (UINT64_MAX >> MeterBits);
+    const bool reset = atomic_exchange(&s->reset, false);
+    if (atomic_exchange(&s->clearMeter, false) || reset) atomic_store(&s->measured, 0);
+    if (reset || (detect && s->end >= 0 && llabs(startMs - s->end) > 3)) {
         s->since = -1;
         clearEffect(s);
         s->effect = Dry;
     }
     if (!detect) s->since = -1;
-    if (preset == Dry && s->effect == Dry && !detect) {
+    if (preset == Dry && s->effect == Dry && !detect && !meter) {
         atomic_store(&s->silentEnd, -1);
         return; // Keep original samples bit-for-bit intact.
     }
@@ -277,11 +311,13 @@ void an_dsp_render(ANDSP *s, void *left, void *right, int stride, int64_t frames
     const bool stereo = s->channels == 2;
     const int extra = right ? 0 : 1;
     void *other = right ? right : left;
+    double energy = 0;
     int64_t lastLoud = -1;
     for (int64_t i = 0; i < frames; ++i) {
         int64_t at = i * stride;
         float l = readSample(left, at, floating);
         float r = stereo ? readSample(other, at + extra, floating) : l;
+        if (meter) energy += (double)(l * l + r * r);
         if (detect && fmaxf(fabsf(l), fabsf(r)) > .0035f) lastLoud = i;
         if (s->effect != preset && s->mix <= s->ramp) {
             clearEffect(s);
@@ -296,6 +332,13 @@ void an_dsp_render(ANDSP *s, void *left, void *right, int stride, int64_t frames
         float gain = compress(s, fmaxf(fabsf(first), fabsf(second)));
         writeSample(left, at, floating, l, first * gain, s->mix);
         if (stereo) writeSample(other, at + extra, floating, r, second * gain, s->mix);
+    }
+    if (meter) {
+        const double rms = sqrt(energy / (2.0 * (double)frames));
+        const uint64_t value = (uint64_t)lround(fmin(rms, 1.0) * (double)MeterMax);
+        const uint64_t count = atomic_load(&s->measured);
+        atomic_store(&s->levels[count % MeterCapacity], ((uint64_t)startMs << MeterBits) | value);
+        atomic_store(&s->measured, count + 1);
     }
     if (detect) {
         if (s->since < 0 || lastLoud >= 0) s->since = startMs + (int64_t)((lastLoud + 1) * 1000.0 / s->rate);

@@ -4,7 +4,6 @@ struct PlayerScreen: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.verticalSizeClass) private var vertical
   @Environment(\.dynamicTypeSize) private var type
-  @Environment(\.readerMotion) private var animate
   @State private var panel: Panel?
   @State private var captured: Position?
   @State private var bookmarkBook: BookDetail?
@@ -126,7 +125,7 @@ struct PlayerScreen: View {
       Spacer()
       HStack(spacing: 6) {
         if player.state == .playing && player.sleep == nil {
-          Image(systemName: "waveform").symbolEffect(.variableColor.iterative, options: .repeating, isActive: animate)
+          SoundWave()
         }
         if let plan = player.sleep {
           Button {
@@ -261,6 +260,7 @@ struct PlayerScreen: View {
     BookArtwork(cover: player.displayedCover, title: player.displayedTitle, size: 480, radius: 23)
       .frame(width: width, height: width * 1.05)
       .shadow(color: Color.black.opacity(0.16), radius: 22, y: 14)
+      .overlay { if player.state == .playing { SoundEdge(radius: 23) } }
       .overlay {
         if reader.settings.coverGestures, let timeline = player.timeline {
           CoverGestures {

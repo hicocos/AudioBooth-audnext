@@ -14,12 +14,16 @@ struct MiniPlayer: View {
           HStack(spacing: 12) {
             BookArtwork(cover: player.displayedCover, title: player.displayedTitle, size: 120, radius: 9)
               .frame(width: 45, height: 45)
+              .overlay { if player.state == .playing { SoundEdge(radius: 9, small: true) } }
             VStack(alignment: .leading, spacing: 3) {
               Text(player.displayedTitle).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
-              Text(
-                player.preparingCard == nil
-                  ? (player.chapter?.title ?? "打开播放器") : (player.wantsPlayback ? "正在准备音频" : "已暂停准备")
-              ).font(.caption).foregroundStyle(Color.muted)
+              HStack(spacing: 5) {
+                if player.state == .playing { SoundWave(small: true) }
+                Text(
+                  player.preparingCard == nil
+                    ? (player.chapter?.title ?? "打开播放器") : (player.wantsPlayback ? "正在准备音频" : "已暂停准备")
+                ).font(.caption).foregroundStyle(Color.muted)
+              }
             }.lineLimit(1)
             Spacer(minLength: 0)
           }.contentShape(Rectangle())

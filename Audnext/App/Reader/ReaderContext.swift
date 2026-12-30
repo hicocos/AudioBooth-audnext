@@ -11,6 +11,7 @@ final class ReaderContext {
   let library: ReaderLibrary
   let lists: ReadingLists
   let player: ReaderPlayer
+  let sound = SoundTrace()
   let covers: CoverStore
   let progress: ProgressQueue
   let sessions: PlaybackSessions

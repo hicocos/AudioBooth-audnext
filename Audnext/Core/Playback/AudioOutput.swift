@@ -94,6 +94,8 @@ protocol AudioOutput: AnyObject {
   var event: ((ReaderID, AudioEvent) -> Void)? { get set }
   var control: ((SystemControl) -> Void)? { get set }
   var mediaMs: Int64? { get }
+  var audioLevel: Float? { get }
+  func setMetering(_ enabled: Bool)
   func fullyBuffered(through endMs: Int64) -> Bool
 
   func setGain(_ gain: Float)
@@ -113,6 +115,8 @@ protocol AudioOutput: AnyObject {
 }
 
 extension AudioOutput {
+  var audioLevel: Float? { nil }
+  func setMetering(_ enabled: Bool) {}
   func fullyBuffered(through endMs: Int64) -> Bool { false }
   func setGain(_ gain: Float) {}
   func mixWithOthers(_ enabled: Bool) {}

@@ -50,11 +50,15 @@ final class SimulatorMediaCheck {
     do {
       try Self.silence().write(to: url)
       let first = ReaderID()
+      output.setMetering(true)
       output.setEffects(.clear, fast: false)
       try output.load(.file(url), at: 1_000, id: first)
       try output.play(rate: 1.0)
       try await wait("playing") { active == first && latest > 1_250 }
       try await wait("processing") { processed }
+      try await wait("silent meter") { output.audioLevel == 0 }
+      output.setMetering(false)
+      guard output.audioLevel == nil else { throw ReaderError.invalidResponse }
       output.pause()
       let paused = output.mediaMs ?? 0
       try await Task.sleep(for: .milliseconds(240))

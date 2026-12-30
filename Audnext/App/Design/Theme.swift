@@ -138,6 +138,7 @@ struct ReaderAppearance: ViewModifier {
     let glass = settings.glass && !reduceTransparency && !night
     let motion = !settings.reduceMotion && !reduceMotion
     let interactive = glass && motion && phase == .active
+    let sound = settings.soundLight && interactive && !settings.nightPlayer
     let source = Source(
       cover: settings.followCover && !settings.nightPlayer ? reader.player.displayedCover : nil,
       online: reader.online,
@@ -151,6 +152,7 @@ struct ReaderAppearance: ViewModifier {
       content
       .background {
         if interactive { GlassContactReader(contact: contact).allowsHitTesting(false) }
+        SoundLightDriver(reader: reader, enabled: sound)
       }
       .dynamicTypeSize(textSize)
       .environment(\.glassTouch, interactive ? contact : nil)
@@ -160,7 +162,7 @@ struct ReaderAppearance: ViewModifier {
       .environment(\.readerBlack, settings.trueBlack || night)
       .environment(\.nightPlayer, night)
       .environment(\.playerTint, playerColor)
-      .environment(\.soundLight, settings.soundLight && glass && motion && !settings.nightPlayer)
+      .environment(\.soundLight, sound)
       .tint(accent)
       .accentColor(accent)
       .preferredColorScheme(night || settings.theme == "dark" ? .dark : settings.theme == "light" ? .light : nil)

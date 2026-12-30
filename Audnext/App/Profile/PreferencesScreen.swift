@@ -87,6 +87,8 @@ struct PreferencesScreen: View {
           GlassPreview().listRowInsets(EdgeInsets(top: 9, leading: 14, bottom: 9, trailing: 14))
         }
         Toggle("减弱动效", isOn: $settings.reduceMotion)
+        Toggle("播放时的声音光效", isOn: $settings.soundLight)
+          .disabled(!settings.glass || settings.reduceMotion || reduced || reduceTransparency)
       } header: {
         Text("触摸与动效")
       } footer: {
@@ -94,8 +96,10 @@ struct PreferencesScreen: View {
           Text("已按系统设置降低透明度，玻璃和触摸变形已暂停。")
         } else if reduced {
           Text("已按系统设置减弱动态效果。")
-        } else if settings.glass && !settings.reduceMotion {
-          Text("拖动预览滑块，可查看刻度放大和背景变化。")
+        } else if !settings.glass || settings.reduceMotion {
+          Text("经典模式或减弱动效时，声音光效和触摸变形会暂停。")
+        } else {
+          Text("拖动滑块预览刻度放大。声音光效跟随本机播放的音频，不使用麦克风。夜间播放器和不支持取样的音源会停用光效。")
         }
       }
       TextSizePreferences()

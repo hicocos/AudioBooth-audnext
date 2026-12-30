@@ -34,6 +34,7 @@ final class AudioPlayer: AudioOutput {
   private var mixing = false
   private var preset = SoundPreset.original
   private var fastPace = false
+  private var metering = false
   private var boosted = false
   private var effects: ItemEffects?
   private var nextEffects: ItemEffects?
@@ -168,7 +169,7 @@ final class AudioPlayer: AudioOutput {
     item.audioTimePitchAlgorithm = .timeDomain
     guard player.canInsert(item, after: current) else { return false }
     nextEffects = ItemEffects(item: item, source: source)
-    nextEffects?.configure(preset, fast: fastPace)
+    nextEffects?.configure(preset, fast: fastPace, meter: metering)
     player.insert(item, after: current)
     upcoming = (id, item)
     return true
@@ -204,11 +205,25 @@ final class AudioPlayer: AudioOutput {
     return true
   }
 
+  func setMetering(_ enabled: Bool) {
+    guard enabled != metering else { return }
+    metering = enabled
+    effects?.configure(preset, fast: fastPace, meter: enabled)
+    nextEffects?.configure(preset, fast: fastPace, meter: enabled)
+  }
+
+  var audioLevel: Float? {
+    guard metering, wantsPlayback, !positioning, !preparing,
+      player.timeControlStatus == .playing, let time = mediaMs, let rms = effects?.level(at: time)
+    else { return nil }
+    return rms * player.volume
+  }
+
   func setEffects(_ value: SoundPreset, fast: Bool) {
     preset = value
     fastPace = fast
-    effects?.configure(value, fast: fast)
-    nextEffects?.configure(value, fast: fast)
+    effects?.configure(value, fast: fast, meter: metering)
+    nextEffects?.configure(value, fast: fast, meter: metering)
     reportProcessing()
     if !fast && boosted {
       boosted = false
