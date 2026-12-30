@@ -115,6 +115,10 @@ final class AppModel {
     if reader?.api.identity.deviceKey == profile.id { await signOut() }
     do {
       try vault.leave(profile.id, removeProfile: true)
+      if let origin = try? Origin(profile.site) {
+        let identity = ReaderIdentity(origin: origin, userId: profile.userId, deviceId: profile.deviceId)
+        await LibraryCache(identity: identity).clear()
+      }
       if lastSite == profile.site && (suggestedUser.isEmpty || suggestedUser == profile.username) {
         lastSite = ""
         suggestedUser = ""

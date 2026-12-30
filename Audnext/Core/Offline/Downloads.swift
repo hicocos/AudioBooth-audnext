@@ -496,6 +496,17 @@ final class Downloads {
     }
   }
 
+  /// Only an explicit denial from the book endpoint invalidates a local
+  /// grant this way. A timeout, quota response or failed page is unrelated.
+  func observeDenial(_ id: ReaderID) {
+    guard !shuttingDown else { return }
+    for (version, item) in registering where item == id { invalidations[version] = ReaderID() }
+    for copy in books.values where copy.book.id == id {
+      if active == copy.id || waiting.contains(copy.id) { pause(copy.id) }
+      flag(ReaderError.downloadDenied, version: copy.id)
+    }
+  }
+
   /// A later offline launch may never revive an edition after an explicit
   /// change of rights or replacement of the server's current audio.
   func observePermissions(_ book: BookDetail) {

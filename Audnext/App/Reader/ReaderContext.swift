@@ -163,6 +163,13 @@ final class ReaderContext {
   var requiresConsent: Bool { site.origin.isLocalHTTP && network.approved != site.origin }
 
   func start() async {
+    await api.onDenied { [weak self] id in
+      guard let self, active else { return }
+      library.deny(id)
+      downloads.observeDenial(id)
+      if player.book?.id == id, player.offline != nil { player.fail(ReaderError.downloadDenied) }
+    }
+    guard active else { return }
     network.changed = { [weak self] in
       Task { @MainActor [weak self] in await self?.updateNetwork() }
     }

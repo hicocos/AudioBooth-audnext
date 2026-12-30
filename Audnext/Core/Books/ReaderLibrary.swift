@@ -15,6 +15,13 @@ final class ReaderLibrary {
       invalidateHome()
     }
   }
+  private(set) var restrictions = ReaderID()
+  private(set) var deniedBooks: [ReaderID: ReaderID] = [:]
+  func deny(_ id: ReaderID) {
+    deniedBooks[id] = ReaderID()
+    favorites[id] = nil
+  }
+
   private(set) var isPreview = false
   @ObservationIgnored var dropArtwork: (@MainActor () -> Void)?
   @ObservationIgnored var warm: (@MainActor ([Cover]) -> Void)?
@@ -41,7 +48,7 @@ final class ReaderLibrary {
     self.rules = rules
     self.settings = settings
     selectedLibrary = settings.library
-    cache = LibraryCache(identity: api.identity)
+    cache = api.cache
   }
 
   var canSwitchLibrary: Bool { libraries.count > 1 }
@@ -102,6 +109,7 @@ final class ReaderLibrary {
     guard !closed else { return }
     invalidateHome()
     homeError = ReaderError.message(error)
+    restrictions = ReaderID()
     dropArtwork?()
     await cache.clear()
   }

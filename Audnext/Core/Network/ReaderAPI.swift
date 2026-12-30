@@ -2,7 +2,9 @@ import Foundation
 
 /// Never enqueue live state in the durable listening journal.
 enum ReaderPresence: String, Sendable {
-  case foreground, playing, backgroundPlaying = "background_playing", idle
+  case foreground, playing
+  case backgroundPlaying = "background_playing"
+  case idle
 
   init(visible: Bool, playing: Bool) {
     self = playing ? (visible ? .playing : .backgroundPlaying) : (visible ? .foreground : .idle)
@@ -21,6 +23,20 @@ enum ReaderPresence: String, Sendable {
 /// the same rotation, including late replies that used the previous cookie.
 actor ReaderAPI {
   nonisolated let identity: ReaderIdentity
+  nonisolated let cache: LibraryCache
+  private(set) var bookRevocations: [ReaderID: ReaderID] = [:]
+  private var denied: (@MainActor @Sendable (ReaderID) -> Void)?
+
+  func onDenied(_ handler: @escaping @MainActor @Sendable (ReaderID) -> Void) {
+    denied = handler
+  }
+
+  func forgetAlbum(_ id: ReaderID) async {
+    guard !loggingOut else { return }
+    bookRevocations[id] = ReaderID()
+    await cache.discardAlbum(id)
+    await denied?(id)
+  }
   enum SignOutReason: Sendable { case expired, passwordChanged }
   nonisolated let expiration: AsyncStream<SignOutReason>
   private let expirationSignal: AsyncStream<SignOutReason>.Continuation
@@ -34,11 +50,12 @@ actor ReaderAPI {
 
   func setConnectivity(_ available: Bool) { connected = available }
 
-  init(site: Site, tokens: Credentials, remember: Bool) {
+  init(site: Site, tokens: Credentials, remember: Bool, cacheRoot: URL? = nil) {
     self.site = site
     self.tokens = tokens
     self.remember = remember
     identity = tokens.identity
+    cache = LibraryCache(identity: tokens.identity, root: cacheRoot)
     (expiration, expirationSignal) = AsyncStream.makeStream()
   }
 
@@ -52,6 +69,7 @@ actor ReaderAPI {
     waitingForNetwork = saved
     connected = false
     identity = ReaderIdentity(origin: site.origin, userId: saved.userId, deviceId: saved.deviceId)
+    cache = LibraryCache(identity: identity)
     (expiration, expirationSignal) = AsyncStream.makeStream()
   }
 
@@ -77,6 +95,7 @@ actor ReaderAPI {
     // The site has revoked every login. A pending rotation must not be
     // allowed to repopulate this device's keychain after invalidation.
     loggingOut = true
+    await cache.clear(closing: true)
     if let rotation { _ = try? await rotation.value }
     invalidate(.passwordChanged)
   }
@@ -113,6 +132,7 @@ actor ReaderAPI {
     guard remember else { try await logout(); return }
     guard !loggingOut else { return }
     loggingOut = true
+    await cache.clear(closing: true)
     if let rotation { _ = try? await rotation.value }
     defer {
       tokens = nil
@@ -125,6 +145,7 @@ actor ReaderAPI {
   func logout() async throws {
     guard !loggingOut else { return }
     loggingOut = true
+    await cache.clear(closing: true)
     defer {
       tokens = nil
       waitingForNetwork = nil

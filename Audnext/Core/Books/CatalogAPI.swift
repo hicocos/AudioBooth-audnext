@@ -88,15 +88,35 @@ extension ReaderAPI {
     return try await page("discovery/entities", query: query, cursor: cursor)
   }
 
-  func book(_ id: ReaderID) async throws -> BookDetail {
-    let item: BookDetail = try await get("items/\(id)")
-    guard id == item.id, !id.isEmpty, !item.title.isEmpty else { throw ReaderError.invalidResponse }
-    if let timeline = item.timeline {
-      guard item.mediaVersionId == timeline.mediaVersionId, item.durationMs == timeline.durationMs else {
-        throw ReaderError.invalidResponse
+  func book(_ id: ReaderID, cacheDetails: Bool = false) async throws -> BookDetail {
+    guard !id.isEmpty else { throw ReaderError.invalidResponse }
+    let before = bookRevocations[id]
+    let ticket = cacheDetails ? await cache.startAlbum(id) : nil
+    do {
+      let item: BookDetail = try await get("items/\(id)")
+      try Task.checkCancellation()
+      // A denied response from another screen supersedes every older grant.
+      guard before == bookRevocations[id] else { throw ReaderError.unavailable }
+      guard id == item.id, !item.title.isEmpty else { throw ReaderError.invalidResponse }
+      if let timeline = item.timeline {
+        guard item.mediaVersionId == timeline.mediaVersionId, item.durationMs == timeline.durationMs else {
+          throw ReaderError.invalidResponse
+        }
       }
+      if let ticket {
+        // Leave the disk write independent of a fast pop gesture. A more
+        // recent read, sign-out or permission denial cancels the ticket.
+        Task(priority: .utility) { [cache] in await cache.storeAlbum(item, ticket: ticket) }
+      }
+      return item
+    } catch {
+      if let failure = error as? ReaderError, failure.deniesBook {
+        await forgetAlbum(id)
+      } else if let ticket {
+        await cache.cancelAlbum(id, ticket: ticket)
+      }
+      throw error
     }
-    return item
   }
 
   func cover(_ cover: Cover, size: Int) async throws -> Data {

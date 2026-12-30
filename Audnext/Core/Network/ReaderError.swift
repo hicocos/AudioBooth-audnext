@@ -29,9 +29,18 @@ enum ReaderError: LocalizedError, Equatable, Sendable {
     }
   }
 
+  var deniesBook: Bool {
+    switch self {
+    case .server(403, _, _), .server(404, _, _), .server(410, _, _): true
+    default: false
+    }
+  }
+
   var removesPreview: Bool {
     switch self {
-    case .loginRequired, .invalidSession, .server(401, _, _), .server(403, _, _), .server(404, _, _): true
+    case .loginRequired, .invalidSession, .server(401, _, _), .server(403, _, _), .server(404, _, _),
+      .server(410, _, _):
+      true
     default: false
     }
   }

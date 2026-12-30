@@ -93,6 +93,7 @@ final class CoverStore {
     warming?.cancel()
     warming = nil
     cache.removeAllObjects()
+    Task { [disk] in await disk.releaseMemory() }
   }
 
   func clear() {

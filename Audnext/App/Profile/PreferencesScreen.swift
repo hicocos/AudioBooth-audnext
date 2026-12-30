@@ -237,10 +237,10 @@ struct PreferencesScreen: View {
       }
       Section {
         Button("清除本机字幕副本", role: .destructive) { clearingCaptions = true }
-        Button("清除封面和首页缓存") {
+        Button("清除封面、首页和详情缓存") {
           Task {
             await reader.covers.clearAll()
-            reader.message = "已清除封面和首页缓存，本机下载会保留。"
+            reader.message = "已清除封面、首页和详情缓存，本机下载会保留。"
           }
         }
       } footer: {

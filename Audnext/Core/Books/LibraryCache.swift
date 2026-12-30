@@ -37,6 +37,11 @@ actor LibraryCache {
   private var records: [String: Record] = [:]
   private let manager = FileManager.default
   private var stopped = false
+  private var albumReads: [ReaderID: ReaderID] = [:]
+  private var memory: [String: AlbumSnapshot] = [:]
+  private var recent: [String] = []
+  private static let albumLimit = 4 * 1024 * 1024
+  private static let rowLimit = 16_000
 
   private struct Record {
     let url: URL
@@ -76,16 +81,27 @@ actor LibraryCache {
   }
 
   private func remove(_ key: String) {
+    if memory.removeValue(forKey: key) != nil { recent.removeAll { $0 == key } }
     if let record = records.removeValue(forKey: key) { try? manager.removeItem(at: record.url) }
   }
 
   private func trim() {
     var space = 48 * 1024 * 1024
+    var albumSpace = 16 * 1024 * 1024
+    var albums = 24
     var homes = 6
     var covers = 240
     for (key, record) in records.sorted(by: { $0.value.date > $1.value.date }) {
       let home = key.hasPrefix("home-")
       let age = Date().timeIntervalSince(record.date)
+      if key.hasPrefix("detail-") {
+        guard (0..<(12 * 3600.0)).contains(age), albums > 0,
+          (1...Self.albumLimit).contains(record.size), record.size <= albumSpace
+        else { remove(key); continue }
+        albums -= 1
+        albumSpace -= record.size
+        continue
+      }
       guard age >= 0 && age < (home ? 12 * 3600 : 7 * 86_400),
         home ? homes > 0 : covers > 0 && record.size <= space
       else { remove(key); continue }
@@ -102,8 +118,9 @@ actor LibraryCache {
     return data
   }
 
-  private func save(_ data: Data, key: String) {
-    guard !stopped && !Task.isCancelled else { return }
+  @discardableResult
+  private func save(_ data: Data, key: String) -> Bool {
+    guard !stopped && !Task.isCancelled else { return false }
     populate()
     let date = Date()
     let target = folder.appendingPathComponent(key + "." + String(Int64(date.timeIntervalSince1970 * 1000)))
@@ -117,7 +134,8 @@ actor LibraryCache {
       if records[key]?.url != target { remove(key) }
       records[key] = Record(url: target, date: date, size: data.count)
       trim()
-    } catch { /* Browsing does not require a writable cache. */  }
+      return records[key] != nil
+    } catch { return false }
   }
 
   private func homeKey(_ library: ReaderID?) -> String { "home-" + (library?.description ?? "all") }
@@ -159,8 +177,92 @@ actor LibraryCache {
     save(data, key: key(cover, size))
   }
 
+  private func albumKey(_ id: ReaderID) -> String { "detail-" + Wire.digest(Data(id.description.utf8)) }
+
+  /// Give the latest open a unique ticket. Clearing or revoking a book
+  /// invalidates even a successful response that has not yet reached disk.
+  func startAlbum(_ id: ReaderID) -> ReaderID? {
+    guard !stopped, !id.isEmpty, !Task.isCancelled else { return nil }
+    let ticket = ReaderID()
+    albumReads[id] = ticket
+    return ticket
+  }
+
+  func cancelAlbum(_ id: ReaderID, ticket: ReaderID) {
+    if albumReads[id] == ticket { albumReads[id] = nil }
+  }
+
+  func discardAlbum(_ id: ReaderID) {
+    guard !stopped else { return }
+    albumReads[id] = nil
+    populate()
+    remove(albumKey(id))
+  }
+
+  private func remember(_ snapshot: AlbumSnapshot, key: String) {
+    recent.removeAll { $0 == key }
+    memory[key] = nil
+    guard snapshot.rowCount <= Self.rowLimit else { return }
+    recent.append(key)
+    memory[key] = snapshot
+    while recent.count > 4 || memory.values.reduce(0, { $0 + $1.rowCount }) > Self.rowLimit {
+      memory[recent.removeFirst()] = nil
+    }
+  }
+
+  private nonisolated func encodedAlbum(_ saved: AlbumSnapshot) async -> Data? {
+    // Skip obviously oversized metadata before allocating a JSON buffer.
+    guard saved.rowCount <= Self.albumLimit / 64,
+      (saved.book.description?.utf8.count ?? 0) < Self.albumLimit,
+      !Task.isCancelled, let data = try? Wire.encode(saved), data.count <= Self.albumLimit
+    else { return nil }
+    return data
+  }
+
+  func storeAlbum(_ book: BookDetail, ticket: ReaderID, now: Date = .now) async {
+    guard !stopped, albumReads[book.id] == ticket else { return }
+    guard let saved = AlbumSnapshot(book, now: now), saved.valid(at: .now) else {
+      discardAlbum(book.id)
+      return
+    }
+    let data = await encodedAlbum(saved)
+    guard !stopped, albumReads[book.id] == ticket else { return }
+    albumReads[book.id] = nil
+    guard !Task.isCancelled else { return }
+    let key = albumKey(book.id)
+    guard let data, save(data, key: key) else { remove(key); return }
+    remember(saved, key: key)
+  }
+
+  func album(_ id: ReaderID, matching preview: AlbumPreview? = nil, now: Date = .now) -> AlbumSnapshot? {
+    guard !stopped, !Task.isCancelled else { return nil }
+    let key = albumKey(id)
+    let saved: AlbumSnapshot
+    if let hit = memory[key] {
+      saved = hit
+    } else {
+      guard let data = read(key, maximum: Self.albumLimit, seconds: 12 * 3600),
+        let decoded = try? Wire.decode(AlbumSnapshot.self, from: data),
+        let clean = AlbumSnapshot(decoded.book, now: decoded.savedAt)
+      else { remove(key); return nil }
+      saved = clean
+    }
+    guard saved.book.id == id, saved.valid(at: now) else { remove(key); return nil }
+    guard preview?.matches(saved.book) != false else { return nil }
+    remember(saved, key: key)
+    return saved
+  }
+
+  func releaseMemory() {
+    memory.removeAll()
+    recent.removeAll()
+  }
+
   func clear(closing: Bool = false) {
+    guard !stopped else { return }
     if closing { stopped = true }
+    albumReads.removeAll()
+    releaseMemory()
     records = [:]
     try? manager.removeItem(at: folder)
   }
