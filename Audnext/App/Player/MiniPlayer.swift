@@ -11,7 +11,7 @@ struct MiniPlayer: View {
           reader.openPlayer(resumePaused: reader.settings.resumeOnOpen)
         } label: {
           HStack(spacing: 12) {
-            BookArtwork(cover: player.displayedCover, title: current.title, size: 120, radius: 9)
+            BookArtwork(cover: player.displayedCover, title: player.displayedTitle, size: 120, radius: 9)
               .frame(width: 45, height: 45)
             VStack(alignment: .leading, spacing: 3) {
               Text(player.displayedTitle).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
