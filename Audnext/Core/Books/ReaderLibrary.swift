@@ -16,12 +16,20 @@ final class ReaderLibrary {
     }
   }
   private(set) var cacheRevision = ReaderID()
-  func clearedPreviews() { cacheRevision = ReaderID() }
+  private(set) var previewReset = ReaderID()
+  func clearedPreviews() {
+    cacheRevision = ReaderID()
+    previewReset = ReaderID()
+    if isPreview {
+      home = nil
+      isPreview = false
+    }
+  }
   private(set) var restrictions = ReaderID()
   private(set) var deniedBooks: [ReaderID: ReaderID] = [:]
   func deny(_ id: ReaderID) {
     deniedBooks[id] = ReaderID()
-    clearedPreviews()
+    cacheRevision = ReaderID()
     favorites[id] = nil
   }
 
@@ -142,9 +150,12 @@ final class ReaderLibrary {
         if homeRequest == id { loadingHome = false; homeTask = nil }
       }
       let library = selectedLibrary
+      let reset = previewReset
       async let recent: Void = loadRecent()
       async let feed = api.home(library: library)
-      if home == nil, let saved = await cache.preview(library), homeRequest == id, !Task.isCancelled {
+      if home == nil, let saved = await cache.preview(library), homeRequest == id,
+        previewReset == reset, !Task.isCancelled
+      {
         home = saved.display
         isPreview = true
       }

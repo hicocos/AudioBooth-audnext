@@ -53,8 +53,13 @@ struct BookScreen: View {
     return reader.online ? onlineBook : localCopy?.book
   }
   private var display: BookDetail? { detail ?? page.snapshot?.book }
+  private var temporaryCopy: OfflineBook? {
+    guard reader.online, reader.rules.webPlayback else { return nil }
+    return page.localAlternative(id, version: version, preview: preview, downloads: reader.downloads)
+  }
   private var header: AlbumPreview? {
     if let display { return AlbumPreview(display) }
+    if let temporaryCopy { return AlbumPreview(temporaryCopy.book) }
     return page.restricted ? nil : preview
   }
   private struct LoadKey: Hashable {
@@ -121,6 +126,7 @@ struct BookScreen: View {
       if !Task.isCancelled { page.expire() }
     }
     .onChange(of: phase) { _, value in if value == .active { page.expire() } }
+    .onChange(of: reader.library.previewReset) { _, _ in page.checkCache(reader.library) }
     .onChange(of: reader.library.restrictions) { _, _ in invalidate() }
     .onChange(of: reader.library.deniedBooks[id]) { _, _ in invalidate() }
     .onChange(of: display?.mediaVersionId) { prior, next in
@@ -272,6 +278,18 @@ struct BookScreen: View {
         } else {
           Label("离线收听 · 本机副本", systemImage: "iphone").font(.subheadline).foregroundStyle(Color.muted)
         }
+      } else if let copy = temporaryCopy {
+        Button {
+          reader.play(PlayRequest(id, title: copy.book.title, download: copy.id))
+        } label: {
+          Label("播放已下载", systemImage: "play.fill")
+        }
+        .buttonStyle(PrimaryButtonStyle())
+        Text(
+          copy.selection.map { "本机可听 \($0.ready.count) 集，联网后可刷新完整目录。" }
+            ?? "使用本机已下载的整本音频。"
+        )
+        .font(.subheadline).foregroundStyle(Color.muted)
       } else if display != nil, page.loading {
         HStack(spacing: 12) {
           ProgressView().controlSize(.small)

@@ -12,10 +12,43 @@ final class AlbumPage {
   private(set) var loading = false
   private(set) var restricted = false
   @ObservationIgnored private var request = ReaderID()
+  @ObservationIgnored private var reset: ReaderID?
+  private var temporaryOutage = false
+
+  /// Display-only previews can outlive a trip to Settings. A manual cache
+  /// reset must also discard them when a suspended navigation stack returns.
+  func checkCache(_ library: ReaderLibrary) {
+    guard reset != library.previewReset else { return }
+    reset = library.previewReset
+    guard snapshot != nil else { return }
+    snapshot = nil
+    if !loading, live == nil, !restricted { problem = "详情缓存已清除，请联网后重试。" }
+  }
+
+  /// Wi-Fi can stay connected through a site outage. Offer a separate local
+  /// action only for an actual, licensed copy of the same edition. The cached
+  /// directory stays read-only and Downloads.start checks the grant again.
+  func localAlternative(
+    _ id: ReaderID,
+    version: ReaderID?,
+    preview: AlbumPreview?,
+    downloads: Downloads
+  ) -> OfflineBook? {
+    guard temporaryOutage, !restricted, !loading, live == nil,
+      let edition = version ?? preview?.version ?? snapshot?.book.mediaVersionId,
+      let copy = downloads.localMatch(PlayRequest(id, title: "", download: edition)),
+      preview?.matches(copy.book) != false
+    else { return nil }
+    if let cached = snapshot?.book, cached.mediaVersionId != edition || cached.libraryId != copy.book.libraryId {
+      return nil
+    }
+    return copy
+  }
 
   func invalidate(_ message: String = "这本书的访问权限已变化，请重新加载。") {
     request = ReaderID()
     restricted = true
+    temporaryOutage = false
     live = nil
     snapshot = nil
     progress = nil
@@ -52,6 +85,9 @@ final class AlbumPage {
       }
       return true
     }
+    checkCache(library)
+    let generation = library.previewReset
+    temporaryOutage = false
     loading = true
     defer { if request == token { loading = false } }
     problem = nil
@@ -61,7 +97,7 @@ final class AlbumPage {
       if !hasLocal, !restricted, snapshot == nil {
         let cached = await library.cache.album(id, matching: preview)
         guard current() else { return }
-        snapshot = cached
+        if generation == library.previewReset { snapshot = cached }
       }
       if !hasLocal {
         problem = snapshot == nil ? "找不到可用的本机副本或详情缓存，请联网后重试。" : "正在浏览缓存，联网后可刷新详情。"
@@ -75,14 +111,14 @@ final class AlbumPage {
     if !restricted, live == nil, snapshot == nil {
       let cached = await library.cache.album(id, matching: preview)
       guard current() else { return }
-      snapshot = cached
+      if generation == library.previewReset { snapshot = cached }
     }
     do {
       let book = try await head
       guard current() else { return }
       restricted = false
       live = book
-      snapshot = AlbumSnapshot(book)
+      snapshot = generation == library.previewReset ? AlbumSnapshot(book) : nil
       permissions(book)
       if library.changes == changes { library.refreshFavorite(book) }
       // Do not block interaction or delay progress behind a slow completion endpoint.
@@ -100,6 +136,7 @@ final class AlbumPage {
         return
       }
       live = nil
+      temporaryOutage = (error as? ReaderError)?.permitsOfflineFallback == true
       expire()
       problem = snapshot == nil ? ReaderError.message(error) : "未能更新详情，仍可浏览缓存和搜索章节。"
     }

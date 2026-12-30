@@ -335,3 +335,79 @@ private extension AlbumFixture {
   #expect(await reopened.albums(now: Date().addingTimeInterval(43_201)).isEmpty)
   #expect(try f.files().isEmpty)
 }
+
+@Test @MainActor func temporaryProxyFailureCanOfferOnlyALicensedMatchingDownload() async throws {
+  let f = AlbumFixture()
+  defer { f.clean() }
+  let edition = Edition()
+  let copy = try authorizedBook(edition)
+  let other = ReaderID()
+  let preview = AlbumPreview(copy.book)
+  let api = try f.api(
+    Stub { request, count in
+      guard request.url?.path.hasSuffix("/\(edition.item)") == true else { throw ReaderError.network }
+      switch count {
+      case 1, 2: return Response(502)
+      case 3: return Response(503)
+      case 4: throw ReaderError.network
+      default: return Response(403)
+      }
+    }
+  )
+  let library = try albumLibrary(api)
+  let files = try DeviceFiles(identity: api.identity, root: f.root)
+  try files.save(copy, as: copy.file)
+  let downloads = try Downloads(
+    api: api,
+    files: files,
+    sessions: PlaybackSessions(api: api, files: files),
+    progress: ProgressQueue(api: api, files: files)
+  )
+  try await f.save(copy.book, to: api.cache)
+  let page = AlbumPage()
+  func local(_ version: ReaderID? = nil) -> OfflineBook? {
+    page.localAlternative(edition.item, version: version, preview: preview, downloads: downloads)
+  }
+  #expect(local() == nil)
+  await page.load(edition.item, preview: preview, library: library, online: true)
+  #expect(page.live == nil && page.snapshot?.book.canPlay == false)
+  #expect(local()?.id == copy.id && local(other) == nil)
+  let start = try await downloads.start(#require(local()?.id))
+  #expect(start.version == copy.id)
+  await page.load(edition.item, preview: preview, library: library, online: true)
+  #expect(local() == nil)
+  await page.load(edition.item, preview: preview, library: library, online: true)
+  #expect(local()?.id == copy.id)
+  downloads.connectivity(true, permitsDownloads: false)
+  #expect(local() == nil)
+  downloads.connectivity(true, permitsDownloads: true)
+  downloads.observeDenial(edition.item)
+  #expect(local() == nil)
+  await page.load(edition.item, preview: preview, library: library, online: true)
+  #expect(page.restricted && local() == nil)
+}
+
+@Test @MainActor func clearingCachedAlbumsAlsoDropsOpenPreviewsButKeepsLiveBooks() async throws {
+  let f = AlbumFixture()
+  defer { f.clean() }
+  let edition = Edition()
+  let api = try f.api(Stub { _, _ in Response(200, data: edition.detail) })
+  let library = try albumLibrary(api)
+  let page = AlbumPage()
+  try await f.save(f.make(edition), to: api.cache)
+  await page.load(edition.item, preview: nil, library: library, online: false)
+  library.deny(ReaderID())
+  page.checkCache(library)
+  #expect(page.snapshot?.book.id == edition.item)
+  await library.cache.clear()
+  library.clearedPreviews()
+  page.checkCache(library)
+  #expect(page.live == nil && page.snapshot == nil && !page.restricted && page.problem?.contains("清除") == true)
+  await page.load(edition.item, preview: nil, library: library, online: true)
+  await library.cache.clear()
+  library.clearedPreviews()
+  page.checkCache(library)
+  #expect(page.live?.canPlay == true && page.snapshot == nil && page.problem == nil)
+  await page.load(edition.item, preview: nil, library: library, online: false)
+  #expect(page.snapshot == nil && page.live == nil)
+}
