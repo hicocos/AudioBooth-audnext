@@ -49,6 +49,9 @@ final class ReaderContext {
   @ObservationIgnored private var networkGeneration = ReaderID()
   @ObservationIgnored private var unreadRequest = ReaderID()
   @ObservationIgnored private var pendingHomeRefresh = false
+  @ObservationIgnored private var visible = false
+  @ObservationIgnored private var presence: ReaderPresence?
+  @ObservationIgnored private var presenceTask: Task<Void, Never>?
 
   init(
     api: ReaderAPI,
@@ -82,6 +85,8 @@ final class ReaderContext {
       downloads: downloads
     )
     player.skipStore = skips
+    // A lock-screen pause may not trigger a SwiftUI render.
+    player.playingChanged = { [weak self] in self?.updatePresence() }
     skips.changed = { [weak self] value, result in
       guard let self, active else { return }
       if player.book?.id == value.itemId { player.skip = value }
@@ -134,6 +139,27 @@ final class ReaderContext {
 
   var rules: SiteRules { library.rules }
 
+  func setVisible(_ value: Bool) {
+    visible = value
+    updatePresence()
+  }
+
+  private func updatePresence() {
+    let enabled = active && online && !offlineOnly && rules.presenceState == true && site.permitted
+    let next = enabled ? ReaderPresence(visible: visible, playing: player.state == .playing) : nil
+    guard next != presence else { return }
+    presenceTask?.cancel()
+    presence = next
+    guard let next else { return }
+    presenceTask = Task { [weak self, api] in
+      while !Task.isCancelled && self?.presence == next {
+        await api.reportPresence(next)
+        guard let delay = next.interval else { return }
+        do { try await Task.sleep(for: delay) } catch { return }
+      }
+    }
+  }
+
   var requiresConsent: Bool { site.origin.isLocalHTTP && network.approved != site.origin }
 
   func start() async {
@@ -181,8 +207,10 @@ final class ReaderContext {
     }
     if requiresConsent { player.suspendLocalNetwork() }
     await api.setConnectivity(connected)
+    updatePresence()
     guard active, connected, generation == networkGeneration, network.online != false, site.permitted else { return }
     online = true
+    updatePresence()
     progress.connected = true
     player.networkAvailable = true
     downloads.connectivity(true, permitsDownloads: rules.webPlayback && rules.webDownload != false)
@@ -259,6 +287,7 @@ final class ReaderContext {
       try? downloads.files.save(latest, as: "site.json")
     }
     guard current(), online else { return }
+    updatePresence()
     player.supportsFavorites = rules.trackFavorites == true
     if !rules.webPlayback, player.current != nil {
       player.stop()
@@ -399,7 +428,11 @@ final class ReaderContext {
   }
 
   func close() async {
+    let wasReporting = presence != nil
     active = false
+    updatePresence()
+    // Switching a remembered profile can leave the old login valid.
+    if wasReporting { Task { [api] in await api.reportPresence(.idle) } }
     network.changed = nil
     bookmarks.stop()
     skips.close()

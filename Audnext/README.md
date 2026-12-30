@@ -4,16 +4,16 @@
 
 ## 安装发行版 IPA
 
-1. 从 [0.0.4 发布页](https://github.com/hicocos/AudioBooth-audnext/releases/tag/v0.0.4) 下载 [Audnext-0.0.4-unsigned.ipa](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.4/Audnext-0.0.4-unsigned.ipa)。此包为 iPhone 真机编译，最低系统版本为 iOS 17。
+1. 从 [0.0.5 发布页](https://github.com/hicocos/AudioBooth-audnext/releases/tag/v0.0.5) 下载 [Audnext-0.0.5-unsigned.ipa](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.5/Audnext-0.0.5-unsigned.ipa)。此包为 iPhone 真机编译，最低系统版本为 iOS 17。
 2. 发行版不含 Apple 签名和描述文件。可以在自己的 Mac 或 Windows 电脑上用 [Sideloadly](https://sideloadly.io/) 选择 iPhone 和 IPA，使用自己的 Apple ID 进行签名安装。也可在已配置 [AltStore Classic](https://faq.altstore.io/) 的设备上导入 IPA。
 3. 按系统提示信任自己的开发者证书，必要时在“设置 → 隐私与安全性”开启开发者模式并重启设备。免费个人签名通常需要每 7 天续签。账号和签名材料请仅在你信任的设备上使用。
 
 从 0.0.3 或更早版本升级时，使用与已安装版本相同的开发团队和应用标识（Bundle ID），避免 iOS 将新版本视作另一款应用。建议先同步进度，再覆盖安装。请勿为升级提前卸载旧版，卸载会删除本机下载等数据。
 
-可将 IPA 和同名的 [.sha256 校验文件](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.4/Audnext-0.0.4-unsigned.ipa.sha256) 放在同一目录，在 Mac 上校验下载是否完整。
+可将 IPA 和同名的 [.sha256 校验文件](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.5/Audnext-0.0.5-unsigned.ipa.sha256) 放在同一目录，在 Mac 上校验下载是否完整。
 
 ```bash
-shasum -a 256 -c Audnext-0.0.4-unsigned.ipa.sha256
+shasum -a 256 -c Audnext-0.0.5-unsigned.ipa.sha256
 ```
 
 [iPhone 安装与升级](https://docs.audnext.com/docs/reader/ios/) · [播放和离线收听图解](https://docs.audnext.com/docs/reader/ios-player/) · [下载离线 PDF 指南](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.4/Audnext-iOS-0.0.4-guide.pdf)
@@ -93,6 +93,8 @@ xcodebuild -workspace Audnext.xcworkspace -scheme Audnext \
 - 「我的 → 积分与会员」按站点规则显示签到、听书奖励、续期码和积分续期。预览续期码不消耗次数。积分续期可选 1 至 3650 天，确认前需核对账号、天数与扣分上限。若请求结果不明，先刷新近期账单，再核对并重试原申请，应用会沿用原申请编号。
 
 ## 本机数据和同步
+
+- 登录后，支持在线统计的站点会收到前台、播放或闲置状态。浏览时每分钟更新，播放时每 30 秒更新。锁屏继续收听也会计入，停止播放并进入后台后停止定时上报。请求只包含平台和状态，不附带书名、位置或音频。离线期间没有待补传的在线状态。
 
 - 密码只用于当次提交，不写入本机存储。系统钥匙串保存设备登记号，勾选保持登录后还保存一次性刷新凭据。刷新请求串行执行，若站点已消费凭据而响应丢失，需重新登录。退出清除登录凭据并保留设备登记。
 - 进度、书签、连播记录、字幕、本机收听历史和下载按站点、账号、设备隔离，放在应用沙盒的 Application Support 目录并排除系统备份。退出会停止播放和传输，已下载文件、待同步记录和本机偏好会保留。同一账号用原设备登记登录后可继续处理。卸载前请先完成同步。

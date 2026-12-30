@@ -2,7 +2,7 @@
 
 Audnext 是面向 iOS 17 及以上系统的原生有声书客户端。使用自己的 Audnext 站点账号，在 iPhone、网页、Android 和桌面端之间接着听。
 
-**[下载 Audnext 0.0.4 IPA](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.4/Audnext-0.0.4-unsigned.ipa)** · [发行说明与校验文件](https://github.com/hicocos/AudioBooth-audnext/releases/tag/v0.0.4) · [安装与构建](Audnext/README.md) · [更新日志](Audnext/CHANGELOG.md) · [许可证](LICENSE)
+**[下载 Audnext 0.0.5 IPA](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.5/Audnext-0.0.5-unsigned.ipa)** · [发行说明与校验文件](https://github.com/hicocos/AudioBooth-audnext/releases/tag/v0.0.5) · [安装与构建](Audnext/README.md) · [更新日志](Audnext/CHANGELOG.md) · [许可证](LICENSE)
 
 [安装与升级图解](https://docs.audnext.com/docs/reader/ios/) · [iPhone 播放与离线收听](https://docs.audnext.com/docs/reader/ios-player/) · [下载 15 页 PDF](https://github.com/hicocos/AudioBooth-audnext/releases/download/v0.0.4/Audnext-iOS-0.0.4-guide.pdf)
 

@@ -143,8 +143,8 @@ struct AboutScreen: View {
 
   private var version: String {
     let info = Bundle.main.infoDictionary
-    let number = info?["CFBundleShortVersionString"] as? String ?? "0.0.4"
-    let build = info?["CFBundleVersion"] as? String ?? "4"
+    let number = info?["CFBundleShortVersionString"] as? String ?? "0.0.5"
+    let build = info?["CFBundleVersion"] as? String ?? "5"
     return "\(number) (\(build))"
   }
 

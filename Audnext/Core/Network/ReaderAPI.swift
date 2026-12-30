@@ -1,5 +1,22 @@
 import Foundation
 
+/// Never enqueue live state in the durable listening journal.
+enum ReaderPresence: String, Sendable {
+  case foreground, playing, backgroundPlaying = "background_playing", idle
+
+  init(visible: Bool, playing: Bool) {
+    self = playing ? (visible ? .playing : .backgroundPlaying) : (visible ? .foreground : .idle)
+  }
+
+  var interval: Duration? {
+    switch self {
+    case .foreground: .seconds(60)
+    case .playing, .backgroundPlaying: .seconds(30)
+    case .idle: nil
+    }
+  }
+}
+
 /// A client belongs to exactly one login. Concurrent 401 responses wait for
 /// the same rotation, including late replies that used the previous cookie.
 actor ReaderAPI {
@@ -182,6 +199,12 @@ actor ReaderAPI {
 
   func perform(_ request: Request) async throws {
     _ = try await data(request)
+  }
+
+  func reportPresence(_ state: ReaderPresence) async {
+    guard !Task.isCancelled, connected, !loggingOut, site.permitted else { return }
+    let query = ["client": "ios", "state": state.rawValue]
+    try? await perform(Request(.put, "me/presence", query: query, status: 204))
   }
 }
 

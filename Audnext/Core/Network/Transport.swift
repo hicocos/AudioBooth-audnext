@@ -48,7 +48,7 @@ struct Request: Sendable {
     request.httpMethod = method.rawValue
     request.httpShouldHandleCookies = false
     if origin.isLocalHTTP { request.allowsCellularAccess = false }
-    if path.hasSuffix("/close") || path.hasSuffix("/logout") {
+    if path.hasSuffix("/close") || path.hasSuffix("/logout") || path.hasSuffix("/presence") {
       request.timeoutInterval = 6
     } else if method == .get && path.hasSuffix("/skip-settings") {
       // Optional playback rules should not hold the audio slot for a full

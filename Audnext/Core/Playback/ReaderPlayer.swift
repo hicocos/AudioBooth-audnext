@@ -51,8 +51,12 @@ final class ReaderPlayer {
   var savedQueue: SavedPlaybackQueue?
   @ObservationIgnored var queueFiles: DeviceFiles?
   @ObservationIgnored var growingSelection: ReaderID?
+  @ObservationIgnored var playingChanged: (@MainActor () -> Void)?
   var state: PlayerState = .idle {
-    didSet { if state != .playing && oldValue == .playing { updateClock(force: true) } }
+    didSet {
+      if state != .playing && oldValue == .playing { updateClock(force: true) }
+      if (state == .playing) != (oldValue == .playing) { playingChanged?() }
+    }
   }
   var resumeChoice: OfflineResumeChoice?
   /// The scrubber, caption tracking and saved positions use the precise

@@ -20,6 +20,9 @@ struct AudnextApp: App {
             .id(reader.api.identity.deviceKey)
             .modifier(ReaderAppearance(settings: reader.settings, playerOpen: reader.tab == .player))
             .task { await reader.start() }
+            .onChange(of: phase, initial: true) { _, current in
+              reader.setVisible(current != .background)
+            }
             .task {
               for await reason in reader.api.expiration {
                 guard !Task.isCancelled, model.reader === reader else { return }

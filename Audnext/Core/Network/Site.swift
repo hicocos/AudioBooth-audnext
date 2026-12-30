@@ -17,6 +17,7 @@ struct SiteRules: Codable, Sendable {
   let geetest: VerificationRules?
   var registration: String? = nil
   var registrationEmailRequired: Bool? = nil
+  var presenceState: Bool? = nil
 
   var canRegister: Bool { registration == "open" || registration == "invite" }
 

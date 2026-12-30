@@ -3,6 +3,35 @@ import Testing
 
 @testable import AudnextCore
 
+@Test func presenceFollowsPlaybackAndDoesNotQueueOffline() async throws {
+  let site = Data(#"{"name":"test","setup_required":false,"maintenance":false,"web_playback":true}"#.utf8)
+  #expect(try Wire.decode(SiteRules.self, from: site).presenceState == nil)
+  let modern = Data(#"{"name":"test","setup_required":false,"maintenance":false,"web_playback":true,"presence_state":true}"#.utf8)
+  #expect(try Wire.decode(SiteRules.self, from: modern).presenceState == true)
+  let stub = Stub { request, _ in
+    #expect(request.httpMethod == "PUT")
+    #expect(request.httpBody == nil)
+    #expect(request.value(forHTTPHeaderField: "Origin") == Fixture.origin.value)
+    #expect(request.value(forHTTPHeaderField: "Cookie")?.hasPrefix(Credentials.accessName + "=") == true)
+    #expect(request.url?.path == "/api/v1/me/presence")
+    return Response(204, data: Data())
+  }
+  let api = try Fixture.client(stub)
+  for (visible, playing, expected) in [
+    (true, false, ReaderPresence.foreground), (true, true, .playing),
+    (false, true, .backgroundPlaying), (false, false, .idle),
+  ] {
+    let state = ReaderPresence(visible: visible, playing: playing)
+    #expect(state == expected)
+    #expect(state.interval == (playing ? .seconds(30) : visible ? .seconds(60) : nil))
+    await api.reportPresence(state)
+  }
+  await api.setConnectivity(false)
+  await api.reportPresence(.playing)
+  let queries = await stub.all().map { $0.url?.query ?? "" }
+  #expect(queries == ["foreground", "playing", "background_playing", "idle"].map { "client=ios&state=" + $0 })
+}
+
 @Test func validateOriginCookiesAndQuery() throws {
   let origin = try Origin(" BOOKS.example.org:443/ ")
   #expect(origin.value == "https://books.example.org")
