@@ -88,7 +88,12 @@ struct SimulatorPreview: View {
             }
             let start = try await api.favoriteStart(album: album.id, visible: Page(items: entries, nextCursor: "later"))
             view.player.current = start.current
-            view.player.replaceFollowing(start.following, after: start.current, favorites: start.source)
+            view.player.replaceFollowing(
+              start.following,
+              after: start.current,
+              precededBy: start.earlier,
+              favorites: start.source
+            )
           }
           if mode == "skip" { view.player.positionMs = 78_300 }
           if mode == "undo" {
