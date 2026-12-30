@@ -60,7 +60,7 @@ struct ListeningHistorySheet: View {
 
   private func play(_ position: Position) {
     dismiss()
-    reader.play(PlayRequest(book.id, title: book.title, position: position))
+    reader.play(PlayRequest(book.id, title: book.title, position: position), preview: AlbumPreview(book))
   }
 
   private func load(_ more: Bool) async {

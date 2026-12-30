@@ -100,6 +100,19 @@ struct PageFooter<Item: Decodable & Identifiable & Sendable>: View {
   }
 }
 
+extension ContinuingBook {
+  var card: AlbumPreview {
+    AlbumPreview(
+      id: id,
+      title: title,
+      version: position.mediaVersionId,
+      cover: preview?.cover,
+      duration: preview?.durationMs,
+      position: position.bookMs
+    )
+  }
+}
+
 struct ContinuingRow: View {
   @Environment(ReaderContext.self) private var reader
   @State private var removing: ContinuingBook?
@@ -115,7 +128,8 @@ struct ContinuingRow: View {
       cover: book.preview?.cover,
       time: book.position.bookMs,
       duration: book.preview?.durationMs,
-      playable: playable
+      playable: playable,
+      card: book.card
     )
     .contextMenu {
       if reader.online {

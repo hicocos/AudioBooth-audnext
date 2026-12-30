@@ -12,7 +12,7 @@ struct PlayerBackdrop: View {
   }
 
   var body: some View {
-    let source = Source(cover: reduceTransparency ? nil : reader.player.book?.cover, online: reader.online)
+    let source = Source(cover: reduceTransparency ? nil : reader.player.displayedCover, online: reader.online)
     ZStack {
       ReaderBackdrop()
       if !reduceTransparency, let tint {
@@ -365,5 +365,33 @@ struct CoverGestures: View {
   private func show(_ text: String) {
     feedback = text
     interaction &+= 1
+  }
+}
+
+struct PreparationProgress: View {
+  let card: AlbumPreview
+
+  var body: some View {
+    VStack(spacing: 0) {
+      ProgressView(value: ListeningTime.fraction(card.positionMs ?? 0, of: card.durationMs))
+        .frame(height: 31).accessibilityHidden(true)
+      HStack {
+        if let point = card.positionMs {
+          Text(ListeningTime.clock(point))
+        } else {
+          Text("等待收听位置")
+        }
+        Spacer()
+        if let point = card.positionMs, let total = card.durationMs {
+          Text("全书 " + ListeningTime.percent(point, of: total))
+          Spacer()
+        }
+        if let total = card.durationMs { Text(ListeningTime.clock(total)) }
+      }
+      .font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+      .lineLimit(1).minimumScaleFactor(0.75).frame(minHeight: 34)
+    }
+    .accessibilityElement(children: .combine)
+    .accessibilityHint("音频准备好后可拖动进度")
   }
 }

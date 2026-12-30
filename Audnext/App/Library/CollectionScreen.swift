@@ -195,7 +195,19 @@ struct CollectionScreen: View {
   private func play(from item: CollectionEntry) {
     guard let playback, let index = playback.index(for: item.id) else { return }
     let items = playback.requests
-    reader.play(items[index], then: Array(items.dropFirst(index + 1)), precededBy: Array(items.prefix(index)))
+    let card = AlbumPreview(
+      id: item.itemId,
+      title: item.title,
+      version: item.mediaVersionId,
+      cover: item.preview?.cover,
+      duration: item.preview?.durationMs
+    )
+    reader.play(
+      items[index],
+      then: Array(items.dropFirst(index + 1)),
+      precededBy: Array(items.prefix(index)),
+      preview: card
+    )
   }
 
   private func load() async {

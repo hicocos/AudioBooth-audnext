@@ -121,7 +121,9 @@ struct BookActions: View {
 
   var body: some View {
     if reader.rules.webPlayback && book.availability == "available" {
-      Button("播放", systemImage: "play.fill") { reader.play(PlayRequest(book.id, title: book.title)) }
+      Button("播放", systemImage: "play.fill") {
+        reader.play(PlayRequest(book.id, title: book.title), preview: AlbumPreview(book))
+      }
     }
     if let favorite = reader.library.favorites[book.id] ?? book.card?.favorite {
       Button(favorite ? "移出书架" : "加入书架", systemImage: favorite ? "books.vertical.fill" : "books.vertical") {
@@ -178,7 +180,7 @@ struct BookRow: View {
       if playable {
         SymbolButton("播放 \(title)", "play.fill") {
           reader.settings.remember(search)
-          reader.play(PlayRequest(item, title: title, download: version))
+          reader.play(PlayRequest(item, title: title, download: version), preview: preview)
         }
         .background(Color.foam, in: Circle())
         .contextMenu {

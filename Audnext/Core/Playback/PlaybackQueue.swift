@@ -357,6 +357,12 @@ extension ReaderPlayer {
     }
   }
 
+  func restoreBeforeOpening(_ previous: SavedPlaybackQueue?) {
+    sequenceID = ReaderID()
+    growingSelection = nil
+    if let previous { persist(previous) } else { forgetQueue() }
+  }
+
   func forgetQueue() {
     savedQueue = nil
     try? queueFiles?.remove(SavedPlaybackQueue.Cursor.file)

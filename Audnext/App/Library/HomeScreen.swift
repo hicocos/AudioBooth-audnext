@@ -204,11 +204,11 @@ private struct ResumeFeature: View {
             {
               reader.resumeList(list)
             } else if reader.online {
-              reader.play(PlayRequest(book.id, title: book.title))
+              reader.play(PlayRequest(book.id, title: book.title), preview: book.preview)
             } else if let copy = reader.downloads.localMatch(
               PlayRequest(book.id, title: book.title, download: book.version)
             ) {
-              reader.play(PlayRequest(book.id, title: book.title, download: copy.id))
+              reader.play(PlayRequest(book.id, title: book.title, download: copy.id), preview: book.preview)
             } else {
               reader.message = "此版本未下载或许可已过期，请联网后重试。"
             }

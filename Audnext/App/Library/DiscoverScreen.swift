@@ -179,7 +179,10 @@ private struct FeaturedRecommendation: View {
           Text(ListeningTime.duration(book.durationMs)).font(.caption).foregroundStyle(Color.muted)
         }
         Button("听一听", systemImage: "play.fill") {
-          reader.play(PlayRequest(book.id, title: book.title, download: offline ? book.mediaVersionId : nil))
+          reader.play(
+            PlayRequest(book.id, title: book.title, download: offline ? book.mediaVersionId : nil),
+            preview: AlbumPreview(book)
+          )
         }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(!reader.rules.webPlayback)
       }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -210,7 +213,10 @@ private struct OfflineRail: View {
         LazyHStack(alignment: .top, spacing: 15) {
           ForEach(books) { book in
             Button {
-              reader.play(PlayRequest(book.id, title: book.title, download: book.mediaVersionId))
+              reader.play(
+                PlayRequest(book.id, title: book.title, download: book.mediaVersionId),
+                preview: AlbumPreview(book)
+              )
             } label: {
               VStack(alignment: .leading, spacing: 8) {
                 BookArtwork(cover: book.cover, title: book.title).frame(width: 108, height: 130)

@@ -24,6 +24,7 @@ final class ReaderContext {
   var shelfTab: ShelfScreen.ShelfTab = .books
   var shelfSequence = 0
   var playSequence = 0
+  @ObservationIgnored private var lastReadingTab: ReaderTab?
   var announcement: String {
     rules.announcement?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
   }
@@ -348,7 +349,8 @@ final class ReaderContext {
     _ entry: PlayRequest,
     then queue: [PlayRequest]? = nil,
     precededBy earlier: [PlayRequest] = [],
-    continuingDownload: ReaderID? = nil
+    continuingDownload: ReaderID? = nil,
+    preview: AlbumPreview? = nil
   ) {
     guard active else { return }
     guard rules.webPlayback else {
@@ -362,10 +364,20 @@ final class ReaderContext {
       return
     }
     if queue != nil || (!player.jumpWithinCurrent(entry) && !player.jumpToQueuedEpisode(entry)) {
-      player.play(entry, then: queue, precededBy: earlier, continuingDownload: continuingDownload)
+      let local = entry.download.flatMap { downloads.books[$0] }
+      let card =
+        preview ?? local.map { AlbumPreview($0.book, at: downloads.positions[$0.id]?.position.bookMs) }
+        ?? library.listening.items.first(where: { $0.id == entry.itemId })?.card
+      player.play(entry, then: queue, precededBy: earlier, continuingDownload: continuingDownload, preview: card)
     }
+    if tab != .player { lastReadingTab = tab }
     playSequence += 1
     tab = .player
+  }
+
+  func cancelPreparation(_ id: ReaderID) {
+    guard active, player.cancelPreparation(id) else { return }
+    if let lastReadingTab, tab == .player && !(lastReadingTab == .home && offlineOnly) { tab = lastReadingTab }
   }
 
   func resumeList(_ list: SavedPlaybackQueue) {
@@ -400,6 +412,7 @@ final class ReaderContext {
     if resumePaused && player.state == .paused && player.resumeChoice == nil && !player.interruptionResume {
       player.resume()
     }
+    if tab != .player { lastReadingTab = tab }
     playSequence += 1
     tab = .player
   }

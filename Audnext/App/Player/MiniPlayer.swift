@@ -5,17 +5,20 @@ struct MiniPlayer: View {
 
   var body: some View {
     let player = reader.player
-    if let current = player.current {
+    if player.current != nil {
       HStack(spacing: 4) {
         Button {
           reader.openPlayer(resumePaused: reader.settings.resumeOnOpen)
         } label: {
           HStack(spacing: 12) {
-            BookArtwork(cover: player.book?.cover, title: current.title, size: 120, radius: 9)
+            BookArtwork(cover: player.displayedCover, title: current.title, size: 120, radius: 9)
               .frame(width: 45, height: 45)
             VStack(alignment: .leading, spacing: 3) {
-              Text(player.book?.title ?? current.title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
-              Text(player.chapter?.title ?? "打开播放器").font(.caption).foregroundStyle(Color.muted)
+              Text(player.displayedTitle).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+              Text(
+                player.preparingCard == nil
+                  ? (player.chapter?.title ?? "打开播放器") : (player.wantsPlayback ? "正在准备音频" : "已暂停准备")
+              ).font(.caption).foregroundStyle(Color.muted)
             }.lineLimit(1)
             Spacer(minLength: 0)
           }.contentShape(Rectangle())
@@ -57,10 +60,11 @@ struct MiniPlayer: View {
       .background(.regularMaterial)
       .overlay(alignment: .top) {
         ProgressView(
-          value: ListeningTime.fraction(
-            player.clockMs - player.range.lowerBound,
-            of: player.range.upperBound - player.range.lowerBound
-          )
+          value: player.preparingCard.map { ListeningTime.fraction($0.positionMs ?? 0, of: $0.durationMs) }
+            ?? ListeningTime.fraction(
+              player.clockMs - player.range.lowerBound,
+              of: player.range.upperBound - player.range.lowerBound
+            )
         )
         .scaleEffect(x: 1, y: 0.55).accessibilityHidden(true)
       }

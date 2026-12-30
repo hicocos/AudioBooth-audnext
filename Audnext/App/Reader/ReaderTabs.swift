@@ -42,7 +42,11 @@ struct ReaderTabs: View {
   }
 
   var body: some View {
-    let icon = CoverKey(cover: reader.player.book?.cover, playing: reader.player.wantsPlayback, online: reader.online)
+    let icon = CoverKey(
+      cover: reader.player.displayedCover,
+      playing: reader.player.wantsPlayback,
+      online: reader.online
+    )
     TabView(
       selection: Binding(
         get: { reader.tab },

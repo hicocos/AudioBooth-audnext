@@ -209,7 +209,10 @@ struct BookScreen: View {
         let available = reader.online || reader.downloads.hasPosition(point, item: id)
         Button {
           ignoredPosition = true
-          reader.play(PlayRequest(id, title: book.title, position: point, download: localCopy?.id))
+          reader.play(
+            PlayRequest(id, title: book.title, position: point, download: localCopy?.id),
+            preview: AlbumPreview(book)
+          )
         } label: {
           Label(
             available ? "从分享位置 \(ListeningTime.clock(point.bookMs)) 收听" : "分享位置尚未下载",
@@ -342,7 +345,7 @@ private struct AlbumControls: View {
     VStack(spacing: 12) {
       HStack(spacing: 12) {
         Button {
-          reader.play(PlayRequest(id, title: book.title, download: local))
+          reader.play(PlayRequest(id, title: book.title, download: local), preview: AlbumPreview(book, at: currentMs))
         } label: {
           Label(
             local == nil ? (resume ? "继续收听" : "开始收听") : (resume ? "本机续听" : "本机播放"),

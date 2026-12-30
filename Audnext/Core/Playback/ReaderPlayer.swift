@@ -38,6 +38,7 @@ final class ReaderPlayer {
   var syncLease: PlaybackLease? { activeLease ?? offline?.sync }
   var hasSession: Bool { activeLease != nil || offline != nil }
 
+  var preparation: PlaybackPreparation?
   var book: BookDetail?
   var current: PlayRequest? {
     didSet {
@@ -269,7 +270,8 @@ final class ReaderPlayer {
     then following: [PlayRequest]? = nil,
     precededBy earlier: [PlayRequest] = [],
     decision: OfflineResumeChoice.Decision? = nil,
-    continuingDownload: ReaderID? = nil
+    continuingDownload: ReaderID? = nil,
+    preview: AlbumPreview? = nil
   ) {
     // Resolve the implicit cursor only after checking the site's progress.
     // A direct tap on the same local selection must not reload a stale
@@ -299,7 +301,12 @@ final class ReaderPlayer {
       resume()
       return
     }
+    let pending = preparation
+    let hint =
+      preview ?? (book?.id == entry.itemId ? book.map { AlbumPreview($0, at: displayedMs) } : nil)
+      ?? pending?.preview
     let old = retire()
+    preparation = PlaybackPreparation(entry, card: hint, previous: pending == nil ? savedQueue : pending?.previous)
     resumeAtChapter = false
     resumeChoice = nil
     pausedSeek = nil
@@ -346,6 +353,7 @@ final class ReaderPlayer {
       try await openDownloaded(copy.id, entry: entry)
       return
     }
+    async let settings = fetchSkip(entry.itemId)
     let detail = try await api.book(entry.itemId)
     try Task.checkCancellation()
     downloads?.observePermissions(detail)
@@ -364,7 +372,6 @@ final class ReaderPlayer {
     timeline = layout
     positionMs = requested ?? range.lowerBound
     watchCompletion(entry.itemId)
-    async let settings = fetchSkip(entry.itemId)
 
     // With a single slot, the release has completed before reaching here.
     // Give a previous branch of this same book a chance to save its position.
@@ -435,6 +442,7 @@ final class ReaderPlayer {
   /// Seal the listening interval before handing the lease back. The close
   /// request can now finish in the background without touching a new player.
   private func retire() -> PlaybackLease? {
+    preparation = nil
     clearReturnPoint()
     settle()
     let old = activeLease
@@ -459,6 +467,17 @@ final class ReaderPlayer {
     hearts.reset()
     output.update(nil)
     return old
+  }
+
+  /// A late tap on the close button must not stop a different book or a
+  /// session which has already started playing.
+  @discardableResult
+  func cancelPreparation(_ id: ReaderID) -> Bool {
+    guard let pending = preparation, pending.id == id else { return false }
+    endPlayback(keepList: true)
+    restoreBeforeOpening(pending.previous)
+    notice = nil
+    return true
   }
 
   func stop() {

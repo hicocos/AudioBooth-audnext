@@ -23,7 +23,10 @@ struct BookDownload: View {
             }
             if usingLocal {
               Button("在线播放", systemImage: "network") {
-                reader.play(PlayRequest(book.id, title: book.title, stream: reader.settings.preference))
+                reader.play(
+                  PlayRequest(book.id, title: book.title, stream: reader.settings.preference),
+                  preview: AlbumPreview(book, at: startMs)
+                )
               }
             } else if saved.valid && reader.downloads.allowed {
               Button("本机播放", systemImage: "iphone") {

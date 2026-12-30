@@ -134,7 +134,8 @@ struct ChapterSheet: View {
                   let point = timeline.position(at: chapter.startMs)
                   let local = onDevice ? timeline.mediaVersionId : nil
                   reader.play(
-                    PlayRequest(book.id, title: book.title, position: point, download: local, fromDirectory: true)
+                    PlayRequest(book.id, title: book.title, position: point, download: local, fromDirectory: true),
+                    preview: AlbumPreview(book)
                   )
                 } label: {
                   ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position, browsing: browsing)
@@ -550,6 +551,6 @@ struct TrackPicker: View {
     }
     dismiss()
     completed?()
-    reader.play(first, then: Array(entries.dropFirst()))
+    reader.play(first, then: Array(entries.dropFirst()), preview: AlbumPreview(book))
   }
 }

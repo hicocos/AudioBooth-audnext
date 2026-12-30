@@ -177,7 +177,8 @@ struct AlbumSections: View {
           position: point,
           download: onDevice ? timeline.mediaVersionId : nil,
           fromDirectory: true
-        )
+        ),
+        preview: AlbumPreview(book)
       )
     } label: {
       ChapterRow(book: book, chapter: chapter, number: index + 1, progress: position, browsing: browsing)

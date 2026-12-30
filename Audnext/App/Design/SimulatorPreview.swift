@@ -91,6 +91,15 @@ struct SimulatorPreview: View {
             view.player.setSleep(minutes: 25)
           }
         }
+        if mode == "preparing" {
+          let book = try await api.book(fixture.book)
+          let entry = PlayRequest(book.id, title: book.title)
+          view.tab = .player
+          view.player.current = entry
+          view.player.preparation = PlaybackPreparation(entry, card: AlbumPreview(book, at: 1_172_000), previous: nil)
+          view.player.state = .loading
+          view.player.wantsPlayback = true
+        }
         if ["journal", "profile", "captions"].contains(mode) {
           try await fixtures(view, book: api.book(fixture.book))
         }

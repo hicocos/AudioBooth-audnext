@@ -117,7 +117,8 @@ struct BookmarkSheet: View {
             title: book.title,
             position: mark.position,
             download: reader.online ? nil : mark.position.mediaVersionId
-          )
+          ),
+          preview: AlbumPreview(book)
         )
       } label: {
         VStack(alignment: .leading, spacing: 8) {
@@ -393,7 +394,10 @@ struct PendingNoteRow: View {
           let version = reader.online ? reader.player.offline?.version : note.point.mediaVersionId
           let local = available && version == note.point.mediaVersionId ? version : nil
           if dismissOnPlay { dismiss() }
-          reader.play(PlayRequest(book.id, title: book.title, position: note.point, download: local))
+          reader.play(
+            PlayRequest(book.id, title: book.title, position: note.point, download: local),
+            preview: AlbumPreview(book)
+          )
         }
         .disabled(!reader.online && !available)
         .buttonStyle(.borderless).font(.subheadline.weight(.medium))

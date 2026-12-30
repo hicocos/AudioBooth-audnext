@@ -142,7 +142,10 @@ struct PlayerScreen: View {
       }
       .font(.subheadline.weight(.semibold)).foregroundStyle(Color.muted)
       Spacer()
-      if player.hasSequence {
+      if let preparation = player.preparation {
+        SymbolButton("取消播放准备", "xmark") { reader.cancelPreparation(preparation.id) }
+          .background(Color.foam, in: Circle())
+      } else if player.hasSequence {
         SymbolButton("当前连播", "list.number") { panel = .queue }
       } else if reader.online && !reader.site.origin.isLocalHTTP && player.book != nil {
         SymbolButton("分享当前进度", "square.and.arrow.up") { panel = .share }
@@ -251,7 +254,7 @@ struct PlayerScreen: View {
   }
 
   private func artwork(_ current: PlayRequest, width: CGFloat) -> some View {
-    BookArtwork(cover: player.book?.cover, title: current.title, size: 480, radius: 23)
+    BookArtwork(cover: player.displayedCover, title: player.displayedTitle, size: 480, radius: 23)
       .frame(width: width, height: width * 1.05)
       .shadow(color: Color.black.opacity(0.16), radius: 22, y: 14)
       .overlay {
@@ -277,9 +280,14 @@ struct PlayerScreen: View {
     VStack(spacing: compact ? 8 : 14) {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 6) {
-          Text(player.chapter?.title ?? current.title).font(.title2.bold()).foregroundStyle(Color.ink)
+          let title = player.preparingCard == nil ? player.chapter?.title : current.selection?.track.title
+          Text(title ?? player.displayedTitle).font(.title2.bold()).foregroundStyle(Color.ink)
             .lineLimit(2).minimumScaleFactor(0.81)
-          if let book = player.book, reader.online || player.offline != nil {
+          if let hint = player.preparingCard {
+            let subtitle = [hint.authors, hint.narrators].filter { !$0.isEmpty }.joined(separator: " · ")
+            Text(title != nil ? hint.title : (subtitle.isEmpty ? "正在读取收听位置" : subtitle))
+              .lineLimit(1).font(.subheadline).foregroundStyle(Color.muted)
+          } else if let book = player.book, reader.online || player.offline != nil {
             NavigationLink(
               value: ReaderRoute.book(book.id, version: player.offline?.version, preview: AlbumPreview(book))
             ) {
@@ -322,7 +330,11 @@ struct PlayerScreen: View {
         }
         .readerCard(inset: 16)
       } else {
-        PlayerScrubber { showTimeJump() }
+        if let card = player.preparingCard {
+          PreparationProgress(card: card)
+        } else {
+          PlayerScrubber { showTimeJump() }
+        }
         if let loop = player.loop {
           HStack(spacing: 6) {
             Button {
