@@ -3,13 +3,15 @@ import SwiftUI
 struct ReadingHistoryScreen: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.readerMotion) private var motion
-  @State private var selection: Tab = .completed
+  @State private var selection: Tab
+  @State private var visited: Set<Tab>
   @State private var drafts: [Tab: String] = [:]
   @State private var terms: [Tab: String] = [:]
-  private enum Tab: String, CaseIterable {
-    case completed = "已听完"
-    case active = "在听"
-    case local = "本机记录"
+  private enum Tab: Hashable { case unfinished, completed, local }
+  init(completed: Bool = false) {
+    let first: Tab = completed ? .completed : .unfinished
+    _selection = State(initialValue: first)
+    _visited = State(initialValue: [first])
   }
   private struct Search: Equatable {
     let tab: Tab
@@ -21,13 +23,13 @@ struct ReadingHistoryScreen: View {
     let search = Search(tab: tab, text: drafts[tab, default: ""])
     VStack(spacing: 8) {
       if reader.online {
-        Picker("记录来源", selection: $selection) {
-          ForEach(Tab.allCases, id: \.self) { tab in Text(tab.rawValue).tag(tab) }
+        Picker("收听状态", selection: $selection) {
+          Text("未听完").tag(Tab.unfinished)
+          Text("已听完").tag(Tab.completed)
         }.pickerStyle(.segmented).padding(.horizontal, 18).padding(.top, 8)
         TabView(selection: $selection) {
-          ServerHistory(state: .completed, term: terms[.completed, default: ""]).tag(Tab.completed)
-          ServerHistory(state: .inProgress, term: terms[.active, default: ""]).tag(Tab.active)
-          DeviceHistory(term: terms[.local, default: ""]).tag(Tab.local)
+          page(.unfinished, filter: .inProgress).tag(Tab.unfinished)
+          page(.completed, filter: .completed).tag(Tab.completed)
         }.tabViewStyle(.page(indexDisplayMode: .never))
           .animation(motion ? .easeOut(duration: 0.2) : nil, value: selection)
       } else {
@@ -50,7 +52,15 @@ struct ReadingHistoryScreen: View {
       // queries must never be sent by an off-screen server history page.
       if !Task.isCancelled { terms[search.tab] = search.text.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
-    .onChange(of: reader.online, initial: true) { if !reader.online { selection = .local } }
+    .onChange(of: selection) { _, value in visited.insert(value) }
+  }
+
+  @ViewBuilder private func page(_ tab: Tab, filter: CatalogFilter.Listening) -> some View {
+    if visited.contains(tab) || selection == tab {
+      ServerHistory(state: filter, term: terms[tab, default: ""])
+    } else {
+      Color.clear
+    }
   }
 }
 

@@ -73,7 +73,12 @@ struct ShelfScreen: View {
       ScrollView {
         LazyVStack(spacing: 5) {
           HStack {
-            LibraryPicker(); Spacer()
+            LibraryPicker()
+            Spacer()
+            NavigationLink(value: ReaderRoute.completedHistory) {
+              Label("已听完", systemImage: "checkmark.circle").font(.subheadline.weight(.medium))
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
           }
           ForEach(reader.library.listening.items) { book in ContinuingRow(book: book) }
           PageFooter(store: reader.library.listening, empty: "还没有在听的书") { more in

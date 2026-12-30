@@ -266,11 +266,7 @@ private struct LibraryCounts: View {
       Divider()
       count("在听", counts.inProgressItems, .continuing)
       Divider()
-      count(
-        "已听完",
-        counts.completedItems,
-        .catalog("已听完", CatalogFilter(library: reader.library.selectedLibrary, listening: .completed))
-      )
+      count("已听完", counts.completedItems, .completedHistory)
     }
     .fixedSize(horizontal: false, vertical: true)
     .padding(.vertical, 3)
