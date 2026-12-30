@@ -843,3 +843,38 @@ struct PlaybackRig {
   #expect(snapshot.current.position?.bookMs == 75_000 && snapshot.preceding == [episodes[0], other])
   await player.shutDown()
 }
+
+@Test @MainActor func swipingBetweenResumeCardsDoesNotChangeAudioOrDuplicateTheLiveBook() async throws {
+  let rig = try PlaybackRig()
+  defer { rig.clean() }
+  let player = rig.player
+  player.play(rig.whole)
+  await player.operation?.value
+  rig.output.tick(18_400)
+  let second = ReaderID()
+  let third = ReaderID()
+  func recent(_ id: ReaderID) -> ContinuingBook {
+    ContinuingBook(
+      itemId: id,
+      title: id.description,
+      position: rig.layout.position(at: 44_500),
+      revision: 1,
+      preview: nil
+    )
+  }
+  let current = rig.output.current
+  let revision = player.sequenceID
+  let next = [second, second, rig.edition.item, third, rig.edition.item].map(recent)
+  let cards = HomeResume.cards(library: nil, player: player, recent: next)
+  #expect(cards.map(\.id) == [rig.edition.item, second, third])
+  #expect(cards.first?.live == true && cards.last?.savedMs == 44_500)
+  #expect(HomeResume.cards(library: ReaderID(), player: player, recent: [recent(second)]).map(\.id) == [second])
+  #expect(
+    HomeResume.cards(library: nil, player: player, recent: (0..<1_000).map { _ in recent(ReaderID()) }).count == 24
+  )
+  #expect(
+    rig.output.current == current && player.sequenceID == revision && player.positionMs == 18_400
+      && player.state == .playing
+  )
+  await player.shutDown()
+}

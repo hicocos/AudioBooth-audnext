@@ -3,14 +3,17 @@ import SwiftUI
 struct HomeScreen: View {
   @Environment(ReaderContext.self) private var reader
   private var library: ReaderLibrary { reader.library }
+  @State private var previewID: ReaderID?
 
   var body: some View {
-    let featured = HomeResume(
+    let cards = HomeResume.cards(
       library: library.selectedLibrary,
       player: reader.player,
-      recent: library.listening.items.first
+      recent: library.listening.items
     )
+    let featured = cards.first(where: { $0.id == previewID }) ?? cards.first
     let others = library.listening.items.prefix(4).filter { $0.id != featured?.id }.prefix(3)
+    let recent = library.home?.recentlyAdded.filter { $0.id != featured?.id } ?? []
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 20) {
         header
@@ -21,10 +24,11 @@ struct HomeScreen: View {
             Image(systemName: "chevron.right")
           }.font(.subheadline.weight(.semibold)).readerCard()
         }
-        if let lead = featured {
-          ResumeFeature(book: lead)
-        } else if library.listening.loading
-          || !library.listening.loaded && library.listening.problem == nil && library.homeError == nil
+        if let featured {
+          ResumePager(cards: cards, selected: featured, position: $previewID)
+        } else if reader.online
+          && (library.listening.loading
+            || !library.listening.loaded && library.listening.problem == nil && library.homeError == nil)
         {
           PlaceholderFeature()
         } else {
@@ -44,10 +48,10 @@ struct HomeScreen: View {
           StatusLine(error) { Task { await library.reloadHome(force: true) } }
         }
         if let home = library.home {
-          if !home.recentlyAdded.isEmpty {
+          if !recent.isEmpty {
             BookRail(
               title: "最近入库",
-              books: home.recentlyAdded,
+              books: recent,
               route: .catalog(
                 "浏览书库",
                 CatalogFilter(
@@ -89,7 +93,11 @@ struct HomeScreen: View {
     }
     .toolbar(.hidden, for: .navigationBar)
     .background { ReaderBackdrop() }
-    .task(id: library.selectedLibrary) { await library.reloadHome() }
+    .onChange(of: library.selectedLibrary) { previewID = nil }
+    .onChange(of: cards.map(\.id)) { old, next in
+      if old.first != next.first || previewID.map({ !next.contains($0) }) == true { previewID = next.first }
+    }
+    .task(id: library.selectedLibrary) { if reader.online { await library.reloadHome() } }
     .refreshable { await reader.refresh(forceHome: true) }
   }
 
@@ -155,10 +163,91 @@ private struct PlaceholderFeature: View {
   }
 }
 
+/// The scroll position belongs to this rail. Only the play button hands a
+/// book to the player. Resizing or changing pages cannot trigger playback.
+private struct ResumePager: View {
+  @Environment(\.readerMotion) private var motion
+  @Environment(\.dynamicTypeSize) private var type
+  let cards: [HomeResume]
+  let selected: HomeResume
+  @Binding var position: ReaderID?
+
+  private var page: Int { cards.firstIndex { $0.id == selected.id } ?? 0 }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        NavigationLink(value: ReaderRoute.continuing) {
+          HStack(spacing: 6) {
+            Image(systemName: "headphones")
+            Text(selected.live ? "当前在听" : "继续收听")
+            Image(systemName: "chevron.right").font(.caption2)
+          }
+          .font(.subheadline.weight(.semibold)).frame(minHeight: 42)
+        }.accessibilityHint("查看全部在听书目")
+        Spacer(minLength: 4)
+        if cards.count > 1 { indicator }
+      }.padding(.horizontal, 17)
+      if cards.count > 1 {
+        ScrollView(.horizontal) {
+          LazyHStack(spacing: 0) {
+            ForEach(cards) { card in
+              ResumeFeature(book: card, paging: true)
+                .padding(.horizontal, 16)
+                .containerRelativeFrame(.horizontal)
+                .id(card.id)
+            }
+          }.scrollTargetLayout()
+        }
+        .scrollIndicators(.hidden)
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $position)
+      } else {
+        ResumeFeature(book: selected, paging: false).padding(.horizontal, 16)
+      }
+    }
+    .padding(.top, 3).padding(.bottom, 16)
+    .background {
+      LinearGradient(
+        colors: [Color.forest.opacity(0.16), Color.forest.opacity(0.07), Color.forest.opacity(0.025)],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+      ).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+    .readerSurface(radius: 24)
+  }
+
+  private var indicator: some View {
+    HStack(spacing: 6) {
+      if !type.isAccessibilitySize && cards.count <= 7 {
+        ForEach(cards) { card in
+          Capsule().fill(Color.forest.opacity(card.id == selected.id ? 1 : 0.23))
+            .frame(width: card.id == selected.id ? 16 : 6, height: 6)
+        }
+      } else {
+        Text("\(page+1) / \(cards.count)").font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+      }
+    }
+    .animation(motion ? .easeOut(duration: 0.19) : nil, value: selected.id)
+    .frame(minWidth: 44, minHeight: 42).contentShape(Rectangle())
+    .onTapGesture { setPage((page + 1) % cards.count) }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("续听预览")
+    .accessibilityValue("第 \(page+1) 本，共 \(cards.count) 本")
+    .accessibilityAdjustableAction { direction in setPage(page + (direction == .increment ? 1 : -1)) }
+  }
+
+  private func setPage(_ index: Int) {
+    guard cards.indices.contains(index) else { return }
+    withAnimation(motion ? .easeInOut(duration: 0.23) : nil) { position = cards[index].id }
+  }
+}
+
 private struct ResumeFeature: View {
   @Environment(ReaderContext.self) private var reader
   @Environment(\.dynamicTypeSize) private var type
   let book: HomeResume
+  let paging: Bool
 
   private var ms: Int64 {
     book.isCurrent(reader.player) ? reader.player.clockMs : book.savedMs ?? 0
@@ -174,19 +263,18 @@ private struct ResumeFeature: View {
     let layout =
       type.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-      : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+      : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
     layout {
       NavigationLink(value: ReaderRoute.book(book.id, preview: book.preview)) {
         BookArtwork(cover: book.cover, title: book.title, size: 360, radius: 16)
-          .frame(width: 109, height: 123)
+          .frame(width: 100, height: 132)
           .shadow(color: Color.black.opacity(0.12), radius: 8, y: 5)
       }.buttonStyle(.plain).accessibilityLabel("查看专辑")
       VStack(alignment: .leading, spacing: 8) {
-        NavigationLink(value: ReaderRoute.continuing) {
-          Label(book.live ? "当前在听" : "上次听到", systemImage: "waveform").font(.caption.weight(.semibold))
-        }
         NavigationLink(value: ReaderRoute.book(book.id, preview: book.preview)) {
-          Text(book.title).font(.title3.bold()).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(Color.ink)
+          Text(book.title).font(.title3.bold())
+            .lineLimit(type.isAccessibilitySize ? 3 : 2, reservesSpace: paging)
+            .minimumScaleFactor(0.82).multilineTextAlignment(.leading).foregroundStyle(Color.ink)
         }
         if let total = book.duration, total > 0 {
           Text("听至 \(ListeningTime.clock(ms)) · \(ListeningTime.percent(ms, of: total))")
@@ -216,16 +304,17 @@ private struct ResumeFeature: View {
             Label(action, systemImage: "play.fill").font(
               .subheadline.bold()
             )
-            .padding(.horizontal, 15).frame(minHeight: 40)
+            .padding(.horizontal, 15).frame(minHeight: 44)
             .foregroundStyle(Color.onForest).background(Color.forest, in: Capsule())
           }
         } else {
           NavigationLink("查看详情", value: ReaderRoute.book(book.id, preview: book.preview))
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
-    }.frame(minHeight: 128).readerCard()
+    }.frame(minHeight: 132)
   }
 }
+
 private struct WelcomeFeature: View {
   @Environment(ReaderContext.self) private var reader
 

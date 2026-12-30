@@ -214,7 +214,7 @@ final class ReaderLibrary {
 /// Presentation only. A local session can precede its first server receipt.
 /// Read the live clock in the card so the whole home page need not refresh
 /// on every player time observation.
-struct HomeResume: Sendable {
+struct HomeResume: Identifiable, Sendable {
   let id: ReaderID
   let version: ReaderID
   let title: String
@@ -225,8 +225,28 @@ struct HomeResume: Sendable {
   let resumeList: SavedPlaybackQueue?
   var live: Bool { savedMs == nil }
 
-  @MainActor init?(library: ReaderID?, player: ReaderPlayer, recent: ContinuingBook?) {
-    if let book = player.book, let timeline = player.timeline, book.id == player.current?.itemId,
+  /// Keep the live entry stable, then the most recent page in server order.
+  /// Swiping reads these value types only. It never changes a playback cursor.
+  @MainActor static func cards(library: ReaderID?, player: ReaderPlayer, recent: [ContinuingBook]) -> [Self] {
+    var result = [Self]()
+    var seen = Set<ReaderID>()
+    if let live = Self(library: library, player: player, recent: nil) {
+      result.append(live)
+      seen.insert(live.id)
+    }
+    for candidate in recent where !candidate.id.isEmpty && !candidate.title.isEmpty {
+      if seen.insert(candidate.id).inserted,
+        let value = Self(library: library, player: player, recent: candidate, preferLive: false)
+      {
+        result.append(value)
+        if result.count >= 24 { break }
+      }
+    }
+    return result
+  }
+
+  @MainActor init?(library: ReaderID?, player: ReaderPlayer, recent: ContinuingBook?, preferLive: Bool = true) {
+    if preferLive, let book = player.book, let timeline = player.timeline, book.id == player.current?.itemId,
       book.mediaVersionId == timeline.mediaVersionId, book.canPlay,
       player.hasSession || (player.state == .paused && player.resumeChoice == nil),
       library == nil || library == book.libraryId

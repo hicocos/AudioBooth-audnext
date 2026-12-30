@@ -26,6 +26,7 @@ struct SimulatorPreview: View {
       guard reader == nil, mode != "login" else { return }
       do {
         let fixture = try PreviewTransport(
+          longTitle: ["long-home", "large-home", "large-book"].contains(mode),
           longIntroduction: mode == "intro",
           completed: mode == "history",
           extendedTracks: ["choose-download", "large-choose-download", "review-tracks"].contains(mode)
@@ -41,7 +42,7 @@ struct SimulatorPreview: View {
         }
         let view = try ReaderContext(api: api, site: site, rules: rules, network: model.network)
         view.settings.blueAccent = mode == "search" || mode == "night"
-        view.settings.theme = mode == "night" ? "dark" : "light"
+        view.settings.theme = ["night", "long-home"].contains(mode) ? "dark" : "light"
         view.library.account = try await api.account()
         view.unread = 2
         await view.library.reloadHome()
@@ -307,7 +308,12 @@ private struct PreviewTransport: Transport {
   let samples: [BookSummary]
 
   @MainActor
-  init(longIntroduction: Bool = false, completed: Bool = false, extendedTracks: Bool = false) throws {
+  init(
+    longTitle: Bool = false,
+    longIntroduction: Bool = false,
+    completed: Bool = false,
+    extendedTracks: Bool = false
+  ) throws {
     let device = ReaderID()
     let user = ReaderID()
     let fields: [String: Any] = [
@@ -317,7 +323,10 @@ private struct PreviewTransport: Transport {
     let cookies =
       "\(Credentials.accessName)=\(String(repeating:"a",count:43)); Path=/api/v1; Max-Age=300; Secure; HttpOnly; SameSite=Strict, \(Credentials.refreshName)=\(String(repeating:"b",count:43)); Path=/api/v1/auth/refresh; Max-Age=3600; Secure; HttpOnly; SameSite=Strict"
     login = Response(200, data: try JSONSerialization.data(withJSONObject: fields), cookies: cookies)
-    let titles = ["海风来信", "时间的山谷", "月光航线", "岛屿漫游", "风停之前", "雾中灯塔", "远山来客", "沉睡的港口", "一路向南", "第七封信", "秋日札记", "星野手帖"]
+    let titles = [
+      longTitle ? "天光与潮汐 · 在一万二千公里海岸线上寻找归来的风" : "海风来信", "时间的山谷", "月光航线", "岛屿漫游", "风停之前", "雾中灯塔", "远山来客", "沉睡的港口",
+      "一路向南", "第七封信", "秋日札记", "星野手帖",
+    ]
     let authors = ["林野", "星河", "顾远", "夏至", "许白", "南舟"]
     var cards = [BookSummary]()
     var index = [String: Data]()
@@ -431,7 +440,17 @@ private struct PreviewTransport: Transport {
       ] as [String: Any]
     )
     index["me/notifications/summary"] = try json(["unread": 2])
-    index["me/continue"] = try json(["items": [first]])
+    var listening = [first]
+    for card in cards.dropFirst().prefix(3) {
+      guard let version = card.mediaVersionId, let cover = card.cover else { continue }
+      let cursor = Position(mediaVersionId: version, trackId: ReaderID(), trackMs: 45_000, bookMs: 45_000)
+      listening.append([
+        "item_id": card.id.description, "title": card.title, "revision": 1,
+        "position": try JSONSerialization.jsonObject(with: Wire.encode(cursor)),
+        "preview": ["playable": true, "duration_ms": 5_400_000, "cover_url": cover.url] as [String: Any],
+      ])
+    }
+    index["me/continue"] = try json(["items": listening])
     index["me/library-home"] = try json(
       [
         "counts": ["readable_items": 243, "in_progress_items": 7, "completed_items": 26],
