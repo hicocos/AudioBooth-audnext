@@ -244,6 +244,8 @@ private struct ResumePager: View {
 }
 
 private struct ResumeFeature: View {
+  @State private var source = ReaderID()
+  @Environment(\.coverSpace) private var coverSpace
   @Environment(ReaderContext.self) private var reader
   @Environment(\.dynamicTypeSize) private var type
   let book: HomeResume
@@ -265,13 +267,17 @@ private struct ResumeFeature: View {
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
       : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
     layout {
-      NavigationLink(value: ReaderRoute.book(book.id, preview: book.preview)) {
+      NavigationLink(value: ReaderRoute.book(book.id, preview: book.preview, source: coverSpace == nil ? nil : source))
+      {
         BookArtwork(cover: book.cover, title: book.title, size: 360, radius: 16)
           .frame(width: 100, height: 132)
           .shadow(color: Color.black.opacity(0.12), radius: 8, y: 5)
+          .modifier(CoverSource(id: source, radius: 16))
       }.buttonStyle(.plain).accessibilityLabel("查看专辑")
       VStack(alignment: .leading, spacing: 8) {
-        NavigationLink(value: ReaderRoute.book(book.id, preview: book.preview)) {
+        NavigationLink(
+          value: ReaderRoute.book(book.id, preview: book.preview, source: coverSpace == nil ? nil : source)
+        ) {
           Text(book.title).font(.title3.bold())
             .lineLimit(type.isAccessibilitySize ? 3 : 2, reservesSpace: paging)
             .minimumScaleFactor(0.82).multilineTextAlignment(.leading).foregroundStyle(Color.ink)
@@ -308,7 +314,10 @@ private struct ResumeFeature: View {
             .foregroundStyle(Color.onForest).background(Color.forest, in: Capsule())
           }
         } else {
-          NavigationLink("查看详情", value: ReaderRoute.book(book.id, preview: book.preview))
+          NavigationLink(
+            "查看详情",
+            value: ReaderRoute.book(book.id, preview: book.preview, source: coverSpace == nil ? nil : source)
+          )
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
     }.frame(minHeight: 132)

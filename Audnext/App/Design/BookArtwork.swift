@@ -2,6 +2,7 @@ import SwiftUI
 
 struct BookArtwork: View {
   @Environment(ReaderContext.self) private var reader
+  @Environment(\.readerGlass) private var glass
   let cover: Cover?
   let title: String
   var size = 240
@@ -10,11 +11,13 @@ struct BookArtwork: View {
   var showFallbackTitle = true
   @State private var artwork: UIImage?
   @State private var displayed: Cover?
+  @State private var edge: Color?
 
   private struct ArtworkKey: Equatable {
     let cover: Cover?
     let size: Int
     let online: Bool
+    let color: Bool
   }
 
   private var thumbnail: UIImage? {
@@ -57,6 +60,7 @@ struct BookArtwork: View {
   }
 
   var body: some View {
+    let color = glass && !fit && size >= 240 && size < 480 && reader.settings.followCover
     Rectangle().fill(fit ? Color.clear : Color.mist)
       .overlay {
         if let artwork = thumbnail {
@@ -71,26 +75,55 @@ struct BookArtwork: View {
       .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
       .overlay {
         if !fit, radius > 0 {
-          RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(.black.opacity(0.07), lineWidth: 0.5)
+          let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+          if color, displayed == cover, let edge {
+            shape.strokeBorder(
+              LinearGradient(
+                colors: [.white.opacity(0.46), edge.opacity(0.32), edge.opacity(0.65)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+              ),
+              lineWidth: 1
+            )
+          } else {
+            shape.strokeBorder(.black.opacity(0.07), lineWidth: 0.5)
+          }
         }
       }
       .accessibilityHidden(true)
-      .task(id: ArtworkKey(cover: cover, size: size, online: reader.online)) {
+      .task(id: ArtworkKey(cover: cover, size: size, online: reader.online, color: color)) {
+        if displayed != cover { edge = nil }
         displayed = cover
         artwork = reader.covers.cached(cover, size: size)
-        guard let cover, artwork == nil else { return }
-        let next = try? await reader.covers.image(cover, size: size)
-        if !Task.isCancelled { artwork = next }
+        guard let cover else { return }
+        if artwork == nil {
+          let next = try? await reader.covers.image(cover, size: size)
+          guard !Task.isCancelled else { return }
+          artwork = next
+        }
+        if color, artwork != nil {
+          let tint = await reader.covers.tint(cover, size: size)
+          if !Task.isCancelled { edge = tint }
+        }
       }
   }
 }
 
 struct BookTile: View {
+  @State private var source = ReaderID()
+  @Environment(\.coverSpace) private var coverSpace
   let book: BookSummary
   var search: LibrarySearch?
 
   var body: some View {
-    NavigationLink(value: ReaderRoute.book(book.id, search: search, preview: AlbumPreview(book))) {
+    NavigationLink(
+      value: ReaderRoute.book(
+        book.id,
+        search: search,
+        preview: AlbumPreview(book),
+        source: coverSpace == nil ? nil : source
+      )
+    ) {
       VStack(alignment: .leading, spacing: 8) {
         BookArtwork(cover: book.cover, title: book.title, size: 360)
           .aspectRatio(0.82, contentMode: .fit)
@@ -102,6 +135,7 @@ struct BookTile: View {
             }
           }
           .shadow(color: Color.black.opacity(0.08), radius: 5, y: 3)
+          .modifier(CoverSource(id: source, radius: 12))
         VStack(alignment: .leading, spacing: 3) {
           Text(book.title).lineLimit(2).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
           Text(book.author).lineLimit(1).font(.caption).foregroundStyle(Color.muted)
@@ -139,6 +173,8 @@ struct BookActions: View {
 }
 
 struct BookRow: View {
+  @State private var source = ReaderID()
+  @Environment(\.coverSpace) private var coverSpace
   @Environment(ReaderContext.self) private var reader
   let item: ReaderID
   let title: String
@@ -157,9 +193,18 @@ struct BookRow: View {
 
   var body: some View {
     HStack(spacing: 10) {
-      NavigationLink(value: ReaderRoute.book(item, version: version, search: search, preview: preview)) {
+      NavigationLink(
+        value: ReaderRoute.book(
+          item,
+          version: version,
+          search: search,
+          preview: preview,
+          source: coverSpace == nil ? nil : source
+        )
+      ) {
         HStack(spacing: 14) {
           BookArtwork(cover: cover, title: title, radius: 10).frame(width: 61, height: 72)
+            .modifier(CoverSource(id: source, radius: 10))
           VStack(alignment: .leading, spacing: 6) {
             Text(title).foregroundStyle(Color.ink).font(.body.weight(.medium)).lineLimit(2)
             if !subtitle.isEmpty {

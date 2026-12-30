@@ -201,6 +201,7 @@ struct BookScreen: View {
         }
       }
     }
+    .modifier(AlbumAccent(cover: header?.cover))
   }
 
   private func sharedMoment(_ link: BookLink, book: BookDetail) -> some View {

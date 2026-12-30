@@ -65,16 +65,41 @@ struct MiniPlayer: View {
       .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 10)
       .background(.regularMaterial)
       .overlay(alignment: .top) {
-        ProgressView(
-          value: player.preparingCard.map { ListeningTime.fraction($0.positionMs ?? 0, of: $0.durationMs) }
-            ?? ListeningTime.fraction(
-              player.clockMs - player.range.lowerBound,
-              of: player.range.upperBound - player.range.lowerBound
-            )
-        )
-        .tint(tint)
-        .scaleEffect(x: 1, y: 0.55).accessibilityHidden(true)
+        MiniProgress(player: player)
       }
     }
+  }
+}
+
+private struct MiniProgress: View {
+  let player: ReaderPlayer
+  @Environment(\.playerTint) private var tint
+  @Environment(\.readerGlass) private var glass
+  @Environment(\.readerMotion) private var motion
+  @Environment(\.layoutDirection) private var direction
+
+  var body: some View {
+    let progress =
+      player.preparingCard.map { ListeningTime.fraction($0.positionMs ?? 0, of: $0.durationMs) }
+      ?? ListeningTime.fraction(
+        player.clockMs - player.range.lowerBound,
+        of: player.range.upperBound - player.range.lowerBound
+      )
+    GeometryReader { proxy in
+      let end = proxy.size.width * CGFloat(progress)
+      ZStack(alignment: .leading) {
+        Rectangle().fill(tint.opacity(0.13))
+        Rectangle().fill(tint).frame(width: end)
+        if glass, progress > 0, progress < 1 {
+          Capsule().fill(tint).frame(width: 14, height: 3)
+            .shadow(color: tint.opacity(0.6), radius: 4)
+            .overlay { Capsule().fill(.white.opacity(0.66)).frame(width: 6, height: 1.4) }
+            .offset(x: (direction == .rightToLeft ? -1 : 1) * max(0, min(proxy.size.width - 14, end - 7)))
+        }
+      }
+    }
+    .frame(height: 2)
+    .animation(motion ? .easeOut(duration: 0.35) : nil, value: progress)
+    .allowsHitTesting(false).accessibilityHidden(true)
   }
 }

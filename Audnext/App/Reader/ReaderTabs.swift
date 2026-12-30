@@ -2,7 +2,13 @@ import Combine
 import SwiftUI
 
 enum ReaderRoute: Hashable {
-  case book(ReaderID, version: ReaderID? = nil, search: LibrarySearch? = nil, preview: AlbumPreview? = nil)
+  case book(
+    ReaderID,
+    version: ReaderID? = nil,
+    search: LibrarySearch? = nil,
+    preview: AlbumPreview? = nil,
+    source: ReaderID? = nil
+  )
   case shared(BookLink)
   case catalog(String, CatalogFilter, search: LibrarySearch? = nil)
   case search
@@ -161,6 +167,9 @@ struct ReaderTabs: View {
 private struct ReaderStack<Content: View>: View {
   @Environment(ReaderContext.self) private var reader
   @State private var path: [ReaderRoute] = []
+  @Namespace private var covers
+  @Environment(\.readerMotion) private var motion
+  @Environment(\.verticalSizeClass) private var vertical
   let mini: Bool
   let content: Content
 
@@ -173,6 +182,7 @@ private struct ReaderStack<Content: View>: View {
     NavigationStack(path: $path) {
       content.navigationDestination(for: ReaderRoute.self, destination: destination)
     }
+    .environment(\.coverSpace, motion && vertical != .compact ? covers : nil)
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if mini, reader.player.current != nil { MiniPlayer() }
     }
@@ -184,8 +194,10 @@ private struct ReaderStack<Content: View>: View {
   @ViewBuilder
   private func destination(_ route: ReaderRoute) -> some View {
     switch route {
-    case .book(let id, let version, let search, let preview):
-      BookScreen(id: id, version: version, preview: preview).id(id).onAppear { reader.settings.remember(search) }
+    case .book(let id, let version, let search, let preview, let source):
+      BookScreen(id: id, version: version, preview: preview)
+        .id(id).modifier(CoverDestination(id: source, space: covers))
+        .onAppear { reader.settings.remember(search) }
     case .shared(let link):
       if link.origin == reader.site.origin { BookScreen(id: link.item, shared: link) }
     case .catalog(let title, let filter, let search):

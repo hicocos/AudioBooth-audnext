@@ -10,6 +10,8 @@ struct BookHeader: View {
   let book: BookDetail?
   let browsing: Bool
   @State private var inspecting = false
+  @Environment(\.readerGlass) private var glass
+  @Environment(\.readerMotion) private var motion
   @Environment(\.readerBlack) private var black
   @Environment(\.colorScheme) private var scheme
   private var paper: Color { black && scheme == .dark ? .black : .paper }
@@ -33,6 +35,7 @@ struct BookHeader: View {
                 endPoint: .bottom
               )
             }
+            .overlay { if glass && motion && vertical != .compact && preview.cover != nil { CoverGleam() } }
             .overlay(alignment: .topTrailing) {
               Image(systemName: "arrow.up.left.and.arrow.down.right")
                 .font(.footnote.weight(.medium)).foregroundStyle(.white)

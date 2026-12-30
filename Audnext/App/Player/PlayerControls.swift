@@ -65,6 +65,7 @@ struct PlayerTransport: View {
       transport("下一集", "forward.end.fill") { player.next() }.disabled(!player.canNext)
     }
     .foregroundStyle(Color.ink)
+    .overlay { TransportHighlight() }
   }
 
   private func transport(_ label: String, _ symbol: String, action: @escaping @MainActor () -> Void) -> some View {
@@ -387,5 +388,34 @@ struct PreparationProgress: View {
     }
     .accessibilityElement(children: .combine)
     .accessibilityHint("音频准备好后可拖动进度")
+  }
+}
+
+/// Let the existing buttons and their accessibility actions own every tap.
+private struct TransportHighlight: View {
+  @Environment(\.glassTouch) private var contact
+  @Environment(\.playerTint) private var tint
+
+  var body: some View {
+    GeometryReader { proxy in
+      if let contact, contact.down {
+        let frame = proxy.frame(in: .global)
+        let point = contact.point
+        if frame.contains(point) {
+          let center = UnitPoint(
+            x: (point.x - frame.minX) / max(1, frame.width),
+            y: (point.y - frame.minY) / max(1, frame.height)
+          )
+          RadialGradient(
+            colors: [.white.opacity(0.32), tint.opacity(0.13), .clear],
+            center: center,
+            startRadius: 0,
+            endRadius: 62
+          )
+          .clipShape(Capsule())
+        }
+      }
+    }
+    .allowsHitTesting(false).accessibilityHidden(true)
   }
 }
